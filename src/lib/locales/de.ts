@@ -47,6 +47,8 @@ const DE: Strings &
 	shared: 'Geteilt',
 	linkCopied: 'Link kopiert',
 	shareFailed: 'Teilen nicht möglich',
+	moreOptions: 'Weitere Optionen',
+	report: 'Diese Folge melden',
 	transcript: 'Transkript',
 	poweredBy: 'Bereitgestellt von',
 	facadeTitle: 'Podcastfolge abspielen',

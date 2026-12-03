@@ -65,10 +65,16 @@ jobs:
       - name: JSX typings compile (React, Preact, Solid)
         run: pnpm jsx:check
 
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      # Every spec runs in Chromium; the video and audio playback spec runs
+      # in Firefox and WebKit too.
+      - name: Install the browsers
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
 
-      - name: Browser measurements (contract heights)
+      # The playback spec makes its tiny HLS package and MP3 with ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Browser tests (contract heights, playback)
         run: pnpm test:browser
 
       # Always: test-results/ holds the screenshots of every element at each

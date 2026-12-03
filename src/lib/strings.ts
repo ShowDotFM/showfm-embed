@@ -50,6 +50,10 @@ export const EN = {
 	shared: 'Shared',
 	linkCopied: 'Link copied',
 	shareFailed: 'Unable to share',
+	/** The More button, which opens the player's menu of further actions. */
+	moreOptions: 'More options',
+	/** The menu item that opens the episode's report page. */
+	report: 'Report this episode',
 	/** The player's transcript button, and the transcript's name. */
 	transcript: 'Transcript',
 	poweredBy: 'Powered by',

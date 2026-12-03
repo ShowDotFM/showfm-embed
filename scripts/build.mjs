@@ -3,7 +3,8 @@
  *
  *   dist/svelte/    Svelte 5 source and pure modules (svelte-package)
  *   dist/cdn/v1.js  classic script that registers the elements (vite.cdn.config.ts)
- *   dist/cdn/chunks/*.js  lazy chunks v1.js loads next to itself (the episode list, the transcript)
+ *   dist/cdn/chunks/*.js  lazy chunks v1.js loads next to itself (the episode list, the play
+ *                   button, the transcript, the video mode and hls.js)
  *   dist/cdn/click-loader.js  the inline load="click" loader (vite.loader.config.ts)
  *   dist/cdn/click-loader-local.js  the same loader for self-hosters, with no CDN default
  *   dist/cdn/v1-fallback.css  optional styles for elements before they upgrade
@@ -74,10 +75,32 @@ const v1 = readFileSync('dist/cdn/v1.js', 'utf-8');
 // The lazy chunks register factories that v1.js runs on demand. The root
 // cannot fetch them next to itself, so it carries them, registered before
 // the elements: a list then mounts without a request.
-const chunks = readdirSync('dist/cdn/chunks')
+//
+// Except hls.js, which only a video outside Safari needs and which is
+// larger than everything else together. The root registers a stand-in for
+// it whose `load()` imports the chunk file (a dynamic import a bundler
+// splits off), runs the factory that file registers, and gives its exports.
+// The video chunk (VideoControls.svelte) calls `load()` when it finds it.
+const CHUNK_REGISTRY = "globalThis[Symbol.for('showfm.chunks.v1')]";
+const chunkFiles = readdirSync('dist/cdn/chunks')
 	.filter((file) => file.endsWith('.js'))
-	.sort()
-	.map((file) => readFileSync(`dist/cdn/chunks/${file}`, 'utf-8').trimEnd());
+	.sort();
+/** @param {string} file */
+const deferred = (file) => file.startsWith('hls-');
+const chunks = chunkFiles.map((file) =>
+	deferred(file)
+		? [
+				`\t(${CHUNK_REGISTRY} ||= {})[${JSON.stringify(`chunks/${file}`)}] ||= function (require, exports) {`,
+				'\t\tlet loading;',
+				`\t\texports.load = () => (loading ||= import(${JSON.stringify(`./cdn/chunks/${file}`)}).then(() => {`,
+				'\t\t\tconst loaded = {};',
+				`\t\t\t${CHUNK_REGISTRY}[${JSON.stringify(`chunks/${file}`)}](require, loaded);`,
+				'\t\t\treturn loaded;',
+				'\t\t}));',
+				'\t};'
+			].join('\n')
+		: readFileSync(`dist/cdn/chunks/${file}`, 'utf-8').trimEnd()
+);
 writeFileSync(
 	'dist/index.js',
 	[

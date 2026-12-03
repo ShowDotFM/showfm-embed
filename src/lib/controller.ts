@@ -78,7 +78,8 @@ export interface CreditClaim {
 /** One attached audio and what the controller knows about it. */
 export interface AudioEntry {
 	owner: object;
-	audio: HTMLAudioElement;
+	/** The element's media: an `<audio>`, or a player's `<video>` in video mode. */
+	audio: HTMLMediaElement;
 	episode: ControllerEpisode | null;
 	state: PlaybackState;
 	message?: SharedMessage | null;
@@ -121,7 +122,7 @@ export class PageAudioController {
 	}
 
 	/** Attach an element's own audio. Returns the function that detaches it. */
-	attach(owner: object, audio: HTMLAudioElement, episode: ControllerEpisode | null = null) {
+	attach(owner: object, audio: HTMLMediaElement, episode: ControllerEpisode | null = null) {
 		const entry: AudioEntry = { owner, audio, episode, state: 'idle' };
 		const onEvent = (event: Event) => {
 			const state = AUDIO_EVENTS[event.type];
@@ -159,7 +160,7 @@ export class PageAudioController {
 			this.attach(this, audio);
 			this.shared = [...this.entries].pop()!;
 		}
-		return this.shared.audio;
+		return this.shared.audio as HTMLAudioElement;
 	}
 
 	/**
@@ -220,7 +221,7 @@ export class PageAudioController {
 	}
 
 	/** Pause every attached audio, or every one except `keep`. */
-	pauseAll(keep?: HTMLAudioElement) {
+	pauseAll(keep?: HTMLMediaElement) {
 		for (const { audio } of this.entries) {
 			if (audio !== keep && !audio.paused) audio.pause();
 		}

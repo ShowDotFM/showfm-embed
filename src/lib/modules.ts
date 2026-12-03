@@ -3,7 +3,13 @@
  * package entries re-export this file, so `@showfm/embed` and
  * `@showfm/embed/svelte` expose the same helpers and constants.
  */
-export type { PlayerEpisodeData, PlayerSize, PlayerTheme } from './types.js';
+export type {
+	PlayerEpisodeData,
+	PlayerSize,
+	PlayerTheme,
+	PlayerVideo,
+	PlayerVideoLayout
+} from './types.js';
 export { PLAYER_MIN_HEIGHTS, IFRAME_HEIGHTS } from './heights.js';
 export {
 	MARKETING_APEX_URL,
@@ -70,4 +76,6 @@ export type {
 export { ELEMENT_STRING_MAX_LENGTHS, ELEMENT_STRING_TABLES } from './element-strings.js';
 export { TRANSCRIPT_STRING_MAX_LENGTHS } from './transcript-strings.js';
 export type { TranscriptStringKey, TranscriptStrings } from './transcript-strings.js';
+export { VIDEO_STRING_MAX_LENGTHS } from './video-strings.js';
+export type { VideoStringKey, VideoStrings } from './video-strings.js';
 export type { ElementStringKey, ElementStrings } from './element-strings.js';

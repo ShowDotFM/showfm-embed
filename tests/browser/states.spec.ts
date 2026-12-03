@@ -24,6 +24,9 @@ import { API_ORIGIN, serveList } from './episodes-harness';
 import { serveTranscript } from './transcript-harness';
 import { episodeItem, sampleEpisodes } from '../fixtures/episodes';
 import { TRANSCRIPT_VTT, transcriptEpisode } from '../fixtures/transcript';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { VIDEO_FIXTURE } from './video-fixture';
 
 const EPISODES = sampleEpisodes();
 const EPISODE = EPISODES[0];
@@ -277,6 +280,33 @@ const capturePlays = (page: Page) =>
 		};
 	});
 
+/** The HLS package of the playback spec, on the video host; anything else 404s. */
+const serveVideo = (page: Page) =>
+	page.route('https://v.cdn.media/**', (route) => {
+		const path = new URL(route.request().url()).pathname;
+		const headers = { 'access-control-allow-origin': '*' };
+		if (!path.startsWith('/fixture/')) return route.fulfill({ status: 404, headers, body: '' });
+		return route.fulfill({
+			headers,
+			body: readFileSync(resolve(VIDEO_FIXTURE, path.slice('/fixture/'.length)))
+		});
+	});
+
+/** The first episode with a video (at `path` on the video host) and a report link. */
+const withVideo = (path: string) => [
+	{
+		...EPISODE,
+		video: {
+			url: `https://v.cdn.media/${path}/master.m3u8`,
+			poster_url: null,
+			width: 640,
+			height: 360,
+			captions: true
+		},
+		links: { ...EPISODE.links, report: 'https://show.fm/the-long-table/content-reports/1' }
+	}
+];
+
 const rowsReady = (page: Page) =>
 	page.waitForFunction(() =>
 		[...document.querySelectorAll('showfm-episodes')].every((host) =>
@@ -351,6 +381,38 @@ for (const [name, look] of Object.entries(LOOKS)) {
 			await serveList(page, player(), {}, { head });
 			await page.locator('showfm-player [part="play"]').click();
 			await expect(page.getByText('Your browser blocked audio playback.')).toBeVisible();
+			await expectPalette(page, ['showfm-player'], 3);
+		});
+
+		test('the player with a video: the stage, More, the quality menu, the fall back', async ({
+			page
+		}) => {
+			await serveVideo(page);
+			await serveList(page, player(), { episodes: withVideo('fixture') }, { head });
+			const host = page.locator('showfm-player');
+			await expect(host.locator('video')).toHaveCount(1);
+			await host.locator('summary[aria-label="More options"]').click();
+			await expect(host.getByRole('link', { name: 'Report this episode' })).toBeVisible();
+			await expectPalette(page, ['showfm-player'], 3);
+			await host.locator('summary[aria-label="More options"]').click();
+
+			await host.getByRole('button', { name: 'Play', exact: true }).click();
+			const quality = host.getByRole('button', { name: /^Quality, currently/ });
+			await quality.click();
+			await expect(host.getByRole('button', { name: '180p', exact: true })).toBeVisible();
+			await host.getByRole('button', { name: 'Captions', exact: true }).click();
+			await expect(host.getByRole('button', { name: 'Captions', exact: true })).toHaveAttribute(
+				'aria-pressed',
+				'true'
+			);
+			await expectPalette(page, ['showfm-player'], 5, 1);
+
+			await serveList(page, player(), { episodes: withVideo('missing') }, { head });
+			await expect(host.locator('video')).toHaveCount(1);
+			await host.getByRole('button', { name: 'Play', exact: true }).click();
+			await expect(host.locator('[part="subtitle"]')).toHaveText(
+				'The video can’t play right now. Here’s the audio.'
+			);
 			await expectPalette(page, ['showfm-player'], 3);
 		});
 

@@ -8,6 +8,7 @@ import type { ListStringKey } from './list-strings.js';
 import type { PlayStringKey } from './play-strings.js';
 import type { StringKey } from './strings.js';
 import type { TranscriptStringKey } from './transcript-strings.js';
+import type { VideoStringKey } from './video-strings.js';
 
 /** Attributes of <showfm-player> (and its alias <podcasterplus-player>). */
 export interface ShowfmPlayerAttributes {
@@ -75,8 +76,8 @@ export interface ShowfmPlayerElement extends HTMLElement {
 	load: string;
 	transcript: string;
 	speakerPhotos: string;
-	/** Overrides for visible strings, by key (see the README). */
-	strings: Partial<Record<StringKey, string>> | undefined;
+	/** Overrides for visible strings, by key, the video mode's too (see the README). */
+	strings: Partial<Record<StringKey | VideoStringKey, string>> | undefined;
 	/**
 	 * Opens the transcript: the reader with `transcript="reader"`, the panel
 	 * with `on` or `open`. False when the player is not ready or offers no

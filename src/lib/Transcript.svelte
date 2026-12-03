@@ -36,6 +36,7 @@
 	import ReaderHead from './ReaderHead.svelte';
 	import { safeUrl } from './fallback';
 	import styles from './transcript.css?inline';
+	import readerStyles from './reader.css?inline';
 	import { pageController, type AudioEntry, type ControllerEpisode } from './controller';
 	import { PLAYER_DEFAULT_API_URL } from './hosts';
 	import { elementGet, episodeEndpoint } from './api';
@@ -575,6 +576,11 @@
 		const style = document.createElement('style');
 		style.textContent = styles;
 		root.append(style);
+		// The dialog's own layout, in the player's tree (reader.css): a
+		// child of the header's host, which shows only its shadow root.
+		const frame = document.createElement('style');
+		frame.textContent = readerStyles;
+		head.append(frame);
 		const app = mount(ReaderHead, {
 			target: root,
 			props: {
@@ -603,6 +609,7 @@
 			page.overflow = overflow;
 			void unmount(app);
 			style.remove();
+			frame.remove();
 		};
 	});
 

@@ -48,12 +48,14 @@ afterAll(async () => {
 });
 
 describe('the build', () => {
-	it('has three chunks: the episode list, the play button with the mini-player, the transcript', () => {
-		expect(CHUNKS).toHaveLength(3);
+	it('has five chunks: the episode list, the play button with the mini-player, the transcript, the video mode and hls.js', () => {
+		expect(CHUNKS).toHaveLength(5);
 		expect(CHUNK).toMatch(/^episodes-[\w-]+\.js$/);
 		const others = CHUNKS.filter((file) => file !== CHUNK).sort();
-		expect(others[0]).toMatch(/^play-[\w-]+\.js$/);
-		expect(others[1]).toMatch(/^transcript-[\w-]+\.js$/);
+		expect(others[0]).toMatch(/^hls-[\w-]+\.js$/);
+		expect(others[1]).toMatch(/^play-[\w-]+\.js$/);
+		expect(others[2]).toMatch(/^transcript-[\w-]+\.js$/);
+		expect(others[3]).toMatch(/^video-[\w-]+\.js$/);
 	});
 
 	it('keeps the list out of v1.js', () => {
