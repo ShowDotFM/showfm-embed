@@ -17,9 +17,9 @@ type MiniPlayerHost = HTMLElement & {
 	/** The element that opened it, kept until the chunk is here. */
 	showfmOpener?: Element;
 	/** A player's own audio to take over, kept until the chunk is here. */
-	showfmFollow?: HTMLAudioElement | null;
+	showfmFollow?: HTMLMediaElement | null;
 	/** Set by the chunk once mounted. */
-	showfmOpen?: (opener: Element, follow?: HTMLAudioElement | null) => void;
+	showfmOpen?: (opener: Element, follow?: HTMLMediaElement | null) => void;
 };
 
 const chunk = () => import('./play.svelte.js');
@@ -30,7 +30,7 @@ function openMiniPlayer(event: Event) {
 	// when it scrolls out of view while it plays. The player is the audio's
 	// shadow host, not the target: the page may have the player inside a
 	// shadow root of its own.
-	const follow = (event as CustomEvent).detail as HTMLAudioElement | null;
+	const follow = (event as CustomEvent).detail as HTMLMediaElement | null;
 	const opener = (follow ? (follow.getRootNode() as ShadowRoot).host : event.target) as Element;
 	if (follow && opener?.getAttribute('mini-player') !== 'on') return;
 	let mini = document.querySelector<MiniPlayerHost>('showfm-mini-player');

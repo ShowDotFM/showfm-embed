@@ -76,6 +76,7 @@
 	import { creditWanted, pageController, type CreditClaim } from './controller';
 	import { createLook } from './look.svelte';
 	import { languageFromTag, languageTagFor, resolveStrings, type StringOverrides } from './strings';
+	import type { VideoStringKey } from './video-strings';
 	import { loadLocale } from './locales/index';
 
 	let {
@@ -109,7 +110,7 @@
 		transcript?: string;
 		/** Attribute string: `off` shows initials in the reader, not photos */
 		speakerPhotos?: string;
-		strings?: StringOverrides;
+		strings?: StringOverrides & Partial<Record<VideoStringKey, string>>;
 	} = $props();
 
 	const hostElement: HTMLElement | undefined = $host();
@@ -345,7 +346,7 @@
 		credit={hostElement ? creditGranted : wantsCredit}
 		headingLevel={Number.isInteger(level) ? level : null}
 		lang={languageTag}
-		strings={s}
+		strings={{ ...strings, ...s }}
 		{transcript}
 		speakerPhotos={speakerPhotos !== 'off'}
 		sourceTag="embed"

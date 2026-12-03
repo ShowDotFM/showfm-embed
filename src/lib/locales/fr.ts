@@ -47,6 +47,8 @@ const FR: Strings &
 	shared: 'Partagé',
 	linkCopied: 'Lien copié',
 	shareFailed: 'Partage impossible',
+	moreOptions: 'Plus d’options',
+	report: 'Signaler cet épisode',
 	transcript: 'Transcription',
 	poweredBy: 'Propulsé par',
 	facadeTitle: 'Lire l’épisode du podcast',

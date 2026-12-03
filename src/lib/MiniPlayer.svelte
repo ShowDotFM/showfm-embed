@@ -55,7 +55,7 @@
 		 * Renewed by play.svelte.ts each time an element opens the mini-player.
 		 * A player's request carries its own audio (`follow`): watched, not opened.
 		 */
-		request: { opener: Element | null; follow?: HTMLAudioElement | null; count: number };
+		request: { opener: Element | null; follow?: HTMLMediaElement | null; count: number };
 	} = $props();
 
 	const controller = pageController();
@@ -119,7 +119,7 @@
 	 * same audio (nothing restarts or loads again). One player at a time.
 	 * The attribute is read again then, so taking it away stops the hand-off.
 	 */
-	function watch(player: Element, media: HTMLAudioElement) {
+	function watch(player: Element, media: HTMLMediaElement) {
 		observer?.disconnect();
 		if (typeof IntersectionObserver === 'undefined') return;
 		watched = player;

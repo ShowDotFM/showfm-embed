@@ -4,7 +4,8 @@
  * This is the file served as /player/v1.js. It started as the build the
  * show.fm app used before the player moved here, option for option. Since
  * 1.1 it minifies the component CSS and uses terser, to stay inside the
- * 31 kB budget (30 kB until 1.7 added the transcript reader).
+ * 31.5 kB budget (30 kB until 1.7 added the transcript reader, 31 kB until
+ * 1.8 added video mode's stage and the More menu).
  * configFile: false keeps it independent of svelte.config.js: only this
  * build (and the ESM build) compiles with customElement: true.
  * Versioning: compatible changes update v1.js in place; breaking player
@@ -150,9 +151,20 @@ const classicChunks: Plugin = {
 				if (shared.length) {
 					throw new Error(`${file.fileName} imports ${shared.join(', ')}; only v1.js is shared`);
 				}
+				// A chunk that loads another (the video chunk loads hls.js) names it
+				// relative to itself, but loadChunk resolves every path against
+				// v1.js and registers it by that path: rewrite it so.
+				let own = file.code;
+				for (const name of file.dynamicImports) {
+					const relative = JSON.stringify(`./${name.split('/').pop()}`);
+					if (!own.includes(relative)) {
+						throw new Error(`classic-chunks: ${file.fileName} does not name ${name}`);
+					}
+					own = own.replaceAll(relative, JSON.stringify(`./${name}`));
+				}
 				code =
 					`(globalThis[${CHUNK_REGISTRY}]||(globalThis[${CHUNK_REGISTRY}]={}))[${JSON.stringify(file.fileName)}]=function(require,exports){\n` +
-					file.code +
+					own +
 					'\n};\n';
 			}
 			const mangled = await minify(code, { ecma: 2020, compress: { passes: 2 }, mangle: true });
@@ -170,14 +182,15 @@ export default defineConfig({
 		svelte({
 			configFile: false,
 			preprocess: [vitePreprocess(), minifyStyles],
-			compilerOptions: { customElement: true },
+			// No version stamp on window: v1.js has no bytes to spare for it.
+			compilerOptions: { customElement: true, discloseVersion: false },
 			// The episode list, the play button, the mini-player and the
 			// transcript are mounted into their elements by hand
 			// (episodes.svelte.ts, play.svelte.ts, transcript.svelte.ts), so they
 			// need no custom-element wrapper; their CSS still goes into the
 			// shadow root they are mounted in.
 			dynamicCompileOptions: ({ filename }) =>
-				/\/(EpisodeList|PlayButton|MiniPlayer|Transcript)\.svelte$/.test(filename)
+				/\/(EpisodeList|PlayButton|MiniPlayer|Transcript|VideoControls)\.svelte$/.test(filename)
 					? { customElement: false, css: 'injected' }
 					: undefined
 		})

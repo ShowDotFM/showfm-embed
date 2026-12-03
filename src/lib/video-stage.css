@@ -1,0 +1,42 @@
+/*
+ * The video stage's rules in the player's own tree (PlayerCore.svelte draws
+ * the stage; video.svelte.ts adds the <video> and puts these on the stage).
+ * v1.js carries only the stage's height and the bar's place.
+ */
+.video-stage > video {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	cursor: pointer;
+}
+/* The player's actions sit on the picture: chips in the player's colours. */
+.video-bar .action-btn {
+	background: var(--pp-bg);
+	color: var(--pp-fg-strong);
+}
+.video-bar .action-btn:hover {
+	background: var(--pp-ctrl-hover);
+}
+/* Full screen shows the whole player: the stage grows, the controls stay. */
+[data-showfm-fullscreen] {
+	display: flex;
+	flex-direction: column;
+	border-radius: 0;
+}
+[data-showfm-fullscreen] > .video-stage {
+	flex: 1;
+	max-height: none;
+}
+/* A narrow stage wraps the chips onto a second row rather than over its edge. */
+.video-bar {
+	left: 8px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+/* The poster above stands for the artwork, and a phone needs the width for
+   the controls. Only a player with a stage: on a Svelte page these rules
+   reach the whole document. */
+.player:has(> .video-stage) .compact-row > .artwork {
+	display: none;
+}

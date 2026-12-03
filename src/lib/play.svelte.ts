@@ -104,8 +104,8 @@ export function mountPlay(host: HTMLElement): (connected: boolean) => void {
 export function mountMiniPlayer(host: HTMLElement): (connected: boolean) => void {
 	const mini = host as HTMLElement & {
 		showfmOpener?: Element;
-		showfmFollow?: HTMLAudioElement | null;
-		showfmOpen?: (opener: Element, follow?: HTMLAudioElement | null) => void;
+		showfmFollow?: HTMLMediaElement | null;
+		showfmOpen?: (opener: Element, follow?: HTMLMediaElement | null) => void;
 	};
 	const request = $state({
 		opener: mini.showfmOpener ?? null,

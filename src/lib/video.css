@@ -1,0 +1,91 @@
+/*
+ * The video controls' styles (VideoControls.svelte). video.svelte.ts adds
+ * them to the controls' shadow root, where they are alone, so nothing needs
+ * scoping. They sit on the video, so each control is a chip in the player's
+ * own colours (the --pp-* properties inherit from the player), legible on any
+ * frame. Nothing transitions or animates.
+ */
+:host {
+	display: contents;
+}
+.bar {
+	display: flex;
+	gap: 6px;
+	font-family: var(--showfm-font, inherit);
+	font-size: 13px;
+	line-height: 1;
+}
+.btn,
+.option {
+	appearance: none;
+	margin: 0;
+	border: 0;
+	font: inherit;
+	cursor: pointer;
+	color: var(--pp-fg-strong);
+}
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border-radius: 8px;
+	background: var(--pp-bg);
+}
+.btn:hover {
+	background: var(--pp-ctrl-hover);
+}
+.btn[aria-pressed='true'] {
+	color: var(--pp-accent-fg);
+	background: var(--pp-accent);
+}
+.btn:focus-visible,
+.option:focus-visible {
+	outline: 2px solid var(--pp-focus);
+	outline-offset: 2px;
+}
+.menu-wrap {
+	position: relative;
+}
+.menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	right: 0;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	min-width: 112px;
+	padding: 4px;
+	background: var(--pp-bg);
+	border: 1px solid var(--pp-border);
+	border-radius: 10px;
+	box-shadow: var(--pp-shadow);
+}
+.option {
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: transparent;
+	text-align: left;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.option:hover {
+	background: var(--pp-ctrl-hover);
+}
+.option[aria-pressed='true'] {
+	font-weight: 700;
+	color: var(--pp-accent-text);
+}
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}

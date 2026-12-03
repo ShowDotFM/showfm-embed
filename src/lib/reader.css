@@ -1,0 +1,61 @@
+/*
+ * The reader's dialog (the player's `transcript="reader"`, frames 2d and 2e).
+ * The dialog, its header host (.rd-head) and its transcript host (.rd-tr)
+ * are the player's (PlayerCore.svelte), so these rules must be in the
+ * player's tree: Transcript.svelte adds them there, beside the header host,
+ * when it opens the reader, and takes them away when it closes. They are
+ * here rather than in PlayerCore so that v1.js does not carry them.
+ */
+/* One grid for the dialog, its header and the transcript: their hosts
+   take no box (display: contents), so the close button, the titles, the
+   search row and the text are its items. transcript.css places them on
+   these rows and columns. On a phone: close and titles, the player, the
+   search row, the text. From 720px: titles, search and close in a row,
+   then the player, then the text. */
+/* [open]: author CSS outranks the browser's dialog:not([open]) rule, and
+   the dialog stays in the page for a moment after it closes. */
+.rd[open] {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 12px 14px 0;
+	border: 0;
+	display: grid;
+	grid-template: auto auto auto minmax(0, 1fr) / auto minmax(0, 1fr);
+	gap: 10px;
+	align-items: center;
+	color: var(--pp-fg);
+	background: var(--pp-bg);
+}
+/* The header band's rule. */
+.rd::before {
+	content: '';
+	grid-area: 1 / 1 / 4 / -1;
+	align-self: stretch;
+	margin: -12px -14px -10px;
+	border-bottom: 1px solid var(--pp-border);
+}
+.rd > .body {
+	grid-area: 2 / 1 / 3 / -1;
+	border: 1px solid var(--pp-border);
+	border-radius: clamp(0px, var(--showfm-radius, 14px), 28px);
+}
+.rd-head,
+.rd-tr {
+	display: contents;
+}
+@media (min-width: 720px) {
+	.rd[open] {
+		padding: 14px 24px 0;
+		grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 260px) auto;
+		gap: 14px 18px;
+	}
+	.rd::before {
+		grid-area: 1 / 1 / 2 / -1;
+		margin: -14px -24px -7px;
+	}
+}

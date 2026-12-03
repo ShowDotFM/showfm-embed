@@ -2,7 +2,7 @@
 	{
 		"name": "dist/cdn/v1.js (the classic script, gzipped)",
 		"path": "dist/cdn/v1.js",
-		"limit": "31 KB",
+		"limit": "31.5 KB",
 		"gzip": true
 	},
 	{
@@ -21,6 +21,18 @@
 		"name": "dist/cdn/chunks/transcript-*.js (the transcript, loaded by v1.js when a <showfm-transcript> appears, gzipped)",
 		"path": "dist/cdn/chunks/transcript-*.js",
 		"limit": "15 KB",
+		"gzip": true
+	},
+	{
+		"name": "dist/cdn/chunks/video-*.js (the video mode: the stage, captions, quality, picture in picture, full screen and the fall back to the audio, loaded by v1.js for an episode with a video in the standard size, gzipped)",
+		"path": "dist/cdn/chunks/video-*.js",
+		"limit": "5 KB",
+		"gzip": true
+	},
+	{
+		"name": "dist/cdn/chunks/hls-*.js (hls.js, loaded by the video chunk on the first play of a video, everywhere but Safari and iOS, gzipped)",
+		"path": "dist/cdn/chunks/hls-*.js",
+		"limit": "185 KB",
 		"gzip": true
 	},
 	{

@@ -7,6 +7,13 @@
 	waveform canvas needs the resolved theme), host accent via the `accent`
 	attribute, `wave={false}` falls back to a plain bar + knob.
 
+	Video mode: when the episode has a `video` block and the size is standard,
+	the media element is a <video> on a stage above the compact body, and the
+	same controls drive it. The video's own controls (captions, quality, picture
+	in picture, full screen) and hls.js are a lazy chunk (video.svelte.ts), so
+	audio episodes load none of it. If the video cannot play, the player falls
+	back to the episode's audio with a notice.
+
 	Constraints (this component compiles into the standalone custom element):
 	- Scoped hand-written CSS ONLY. No Tailwind, no app CSS, no lucide imports —
 	  in shadow DOM none of those reach the component, and every dependency
@@ -18,12 +25,13 @@
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import type { PlayerEpisodeData, PlayerSize, PlayerTheme } from './types';
+	import type { PlayerEpisodeData, PlayerSize, PlayerTheme, PlayerVideoLayout } from './types';
 	import { createLook } from './look.svelte';
 	import { genPeaks, drawWave } from './waveform';
 	import { downloadFilename, downloadHref } from './download';
 	import { MARKETING_APEX_URL, isShowfmMediaUrl, mediaHosts } from './hosts';
 	import { formatString, languageFromTag, resolveStrings, type StringOverrides } from './strings';
+	import type { VideoStringKey } from './video-strings';
 	import { pageController } from './controller';
 	import { safeUrl } from './fallback';
 	import { loadChunk } from './lazy-element';
@@ -42,6 +50,7 @@
 		transcript = null,
 		speakerPhotos = true,
 		ontranscriptclose = undefined,
+		videoLayout = 'fixed',
 		currentTime = $bindable(0)
 	}: {
 		episode: PlayerEpisodeData;
@@ -59,8 +68,8 @@
 		headingLevel?: number | null;
 		/** Language tag for strings and dates, such as `de-DE`. Null is English. */
 		lang?: string | null;
-		/** Overrides for individual strings (see strings.ts). */
-		strings?: StringOverrides;
+		/** Overrides for individual strings (see strings.ts and, for video, video-strings.ts). */
+		strings?: StringOverrides & Partial<Record<VideoStringKey, string>>;
 		/**
 		 * The transcript option: `on` adds a Transcript button that opens the
 		 * follow-along transcript under the player, `open` opens it at once,
@@ -82,6 +91,12 @@
 		 * the `showfm:transcript-close` event.
 		 */
 		ontranscriptclose?: () => void;
+		/**
+		 * How a video episode takes its room (see PlayerVideoLayout): `fixed`
+		 * keeps the height contract, `fluid` shows the video full width at its
+		 * own aspect ratio. The elements are always `fixed`.
+		 */
+		videoLayout?: PlayerVideoLayout;
 		/**
 		 * Playback position in seconds, readable by a parent. Bindable so the
 		 * listen page's transcript reader can follow along and highlight the
@@ -153,7 +168,8 @@
 	const s = $derived(resolveStrings(languageFromTag(lang), strings));
 	const language = $derived(languageFromTag(lang));
 
-	let audioEl = $state<HTMLAudioElement | null>(null);
+	// The media element: the <audio>, or the <video> in video mode.
+	let audioEl = $state<HTMLMediaElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
 	let playButtonEl = $state<HTMLButtonElement | null>(null);
 	let retryButtonEl = $state<HTMLButtonElement | null>(null);
@@ -207,8 +223,18 @@
 	let opener: HTMLElement | null = null;
 	let held = $state(0);
 
+	// Video mode: the standard size with a playable video URL, until the
+	// video fails (videoFailed), when the audio takes over with `notice`.
+	let videoFailed = $state(false);
+	let notice = $state('');
+	let stageEl = $state<HTMLElement | null>(null);
+	const videoUrl = $derived(
+		size === 'standard' && !videoFailed ? safeUrl(episode.video?.url) : null
+	);
+
 	// In the reader the player is compact, pinned at the top (frames 2d, 2e).
-	const isCompact = $derived(size === 'compact' || reading);
+	// A video's controls are the compact row under the stage.
+	const isCompact = $derived(size === 'compact' || reading || !!videoUrl);
 	const duration = $derived(metadataDuration ?? episode.audio.duration_seconds ?? 0);
 	const playbackRate = $derived(RATES[rateIndex]);
 	const sliderValue = $derived(
@@ -231,6 +257,7 @@
 	// values. A link that fails is dropped; the rest of the player still works.
 	const listenUrl = $derived(safeUrl(episode.links.listen));
 	const artworkUrl = $derived(safeUrl(episode.artwork.url));
+	const reportUrl = $derived(safeUrl(episode.links.report));
 	const audioSrc = $derived.by(() => {
 		const url = safeUrl(episode.audio.url);
 		if (!url) return null;
@@ -255,8 +282,10 @@
 		typeof window === 'undefined' ||
 		(typeof HTMLDialogElement === 'function' && 'showModal' in HTMLDialogElement.prototype);
 	const reader = $derived(transcript === 'reader' && modal);
+	// A video shows captions instead of the panel; the reader still opens.
 	const offerTranscript = $derived(
 		(transcript === 'on' || transcript === 'open' || transcript === 'reader') &&
+			(reader || !videoUrl) &&
 			hostedAudio &&
 			isShowfmMediaUrl(episode.transcript?.url, mediaHosts())
 	);
@@ -305,6 +334,44 @@
 		return () => {
 			live = false;
 			connection?.(false);
+		};
+	});
+	// Video mode: the chunk adds the <video> and its own controls to the
+	// stage and owns the video's life: it plays the HLS (natively, or with
+	// hls.js on the first play), and if the video cannot play it calls
+	// `fallback`, which turns this player back into the audio player with its
+	// notice where the show's name and date go, then plays the audio from
+	// the same point. A chunk that does not load falls back with no notice.
+	// It mounts again for a new episode.
+	$effect(() => {
+		const target = stageEl;
+		const url = videoUrl;
+		if (!target || !url) return;
+		let live = true;
+		const fallback = (message: string) => {
+			videoFailed = true;
+			notice = announcement = message;
+			isPlaying = isBuffering = false;
+		};
+		const current = loadChunk<typeof import('./video.svelte.js')>(import('./video.svelte.js')).then(
+			(chunk) =>
+				live &&
+				chunk.mountVideo(target, {
+					url,
+					poster: safeUrl(episode.video?.poster_url) ?? artworkUrl,
+					captions: !!episode.video?.captions,
+					media: (element) => (audioEl = element),
+					toggle: togglePlay,
+					root: () => rootEl,
+					lang: () => lang,
+					strings: () => strings,
+					fallback
+				}),
+			() => fallback('')
+		);
+		return () => {
+			live = false;
+			void current.then((destroy) => destroy && destroy());
 		};
 	});
 	const heading = $derived(
@@ -495,6 +562,69 @@
 			hasError = true;
 		}
 	}
+
+	// The media element's events, the same for the <audio> and the <video>
+	// (added by the effect below: a spread of handlers would cost v1.js
+	// Svelte's whole attribute-spreading runtime). A video's errors never
+	// reach `error` here: the chunk stops them and falls back to the audio.
+	const mediaEvents: Record<string, () => void> = {
+		play: () => {
+			isPlaying = true;
+			// Playing out of the blocked card unmounts the Try again that
+			// was just pressed, so focus follows to the Play replacing it.
+			// Armed HERE, next to the line that causes the swap, rather
+			// than before play(): a plain success from the normal player
+			// only relabels Play→Pause, swaps nothing, and must not arm.
+			if (blocked) swapFocus = true;
+			blocked = false;
+			announcement = s.playing;
+			// For <showfm-player mini-player="on">: the page's mini-player
+			// (play-element.ts) may take this audio over once the player
+			// scrolls out of view. It ignores players without the attribute.
+			rootEl!.dispatchEvent(
+				new CustomEvent('showfm:mini-player', {
+					bubbles: true,
+					composed: true,
+					detail: audioEl
+				})
+			);
+		},
+		pause: () => {
+			isPlaying = false;
+			announcement = s.paused;
+		},
+		ended: () => {
+			isPlaying = false;
+			announcement = s.finished;
+		},
+		timeupdate: () => {
+			if (audioEl && !scrubbing) currentTime = audioEl.currentTime;
+		},
+		loadedmetadata: () => {
+			if (audioEl && Number.isFinite(audioEl.duration)) metadataDuration = audioEl.duration;
+		},
+		waiting: () => (isBuffering = true),
+		playing: () => (isBuffering = false),
+		canplay: () => (isBuffering = false),
+		error: () => {
+			// Arrives on its own (a failed load, a dropped connection), with
+			// no press behind it — moving focus here would yank it from
+			// wherever the visitor actually is on the host page.
+			swapFocus = false;
+			blocked = false;
+			hasError = true;
+			isPlaying = false;
+		}
+	};
+
+	$effect(() => {
+		const media = audioEl;
+		if (!media) return;
+		for (const type in mediaEvents) media.addEventListener(type, mediaEvents[type]);
+		return () => {
+			for (const type in mediaEvents) media.removeEventListener(type, mediaEvents[type]);
+		};
+	});
 
 	// Remounts the <audio> element so a transient failure (network blip while
 	// loading) isn't terminal. preload="none" means this costs nothing until
@@ -697,6 +827,96 @@
 	{/if}
 {/snippet}
 
+{#snippet actions()}
+	<div class="actions">
+		{#if downloadUrl}
+			<a
+				class="icon-btn action-btn"
+				href={downloadUrl}
+				download={downloadName}
+				aria-label={s.download}
+				part="download"
+			>
+				<svg
+					width="19"
+					height="19"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.75"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M12 3v13"></path>
+					<path d="m7 11 5 5 5-5"></path>
+					<path d="M5 20h14"></path>
+				</svg>
+			</a>
+		{/if}
+		<!-- Share needs the listen page; with no safe URL there is nothing to share. -->
+		{#if listenUrl}
+			<button
+				type="button"
+				class="icon-btn action-btn"
+				onclick={share}
+				aria-label={s.share}
+				part="share"
+			>
+				{#if shared}
+					<svg
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M20 6 9 17l-5-5"></path>
+					</svg>
+				{:else}
+					<svg
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.75"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<circle cx="18" cy="5" r="2.6"></circle>
+						<circle cx="6" cy="12" r="2.6"></circle>
+						<circle cx="18" cy="19" r="2.6"></circle>
+						<path d="m8.3 13.4 7.4 4.2"></path>
+						<path d="m15.7 6.4-7.4 4.2"></path>
+					</svg>
+				{/if}
+			</button>
+		{/if}
+		{#if reportUrl}
+			<!-- More: a native disclosure, which costs v1.js no script. It
+			     holds what the player offers beyond its buttons. -->
+			<details class="more">
+				<summary class="icon-btn action-btn" aria-label={s.moreOptions}>
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+						<circle cx="5" cy="12" r="1.9"></circle>
+						<circle cx="12" cy="12" r="1.9"></circle>
+						<circle cx="19" cy="12" r="1.9"></circle>
+					</svg>
+				</summary>
+				<div class="menu">
+					<a href={reportUrl} target="_blank" rel="noopener noreferrer">{s.report}</a>
+				</div>
+			</details>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet scrubber()}
 	<div class="wave" class:wave-compact={isCompact}>
 		<canvas bind:this={canvasEl} aria-hidden="true"></canvas>
@@ -768,7 +988,7 @@
 	<!-- Exactly one body renders. Order encodes precedence: a broken media
 	     element outranks a refused play attempt (the two states are already
 	     kept mutually exclusive in script, this makes it structural). -->
-	{#if !audioSrc || hasError}
+	{#if !(audioSrc || videoUrl) || hasError}
 		{@render messageCard(s.error, audioSrc ? retryPlayback : null)}
 	{:else if blocked}
 		<!-- Try again re-attempts play() on the still-mounted element rather
@@ -786,79 +1006,9 @@
 					{:else}
 						{@render titleLink('title')}
 					{/if}
-					<span class="meta" part="subtitle">{metaLine}</span>
+					<span class="meta" part="subtitle">{notice || metaLine}</span>
 				</div>
-				<div class="actions">
-					{#if downloadUrl}
-						<a
-							class="icon-btn action-btn"
-							href={downloadUrl}
-							download={downloadName}
-							aria-label={s.download}
-							part="download"
-						>
-							<svg
-								width="19"
-								height="19"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="1.75"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<path d="M12 3v13"></path>
-								<path d="m7 11 5 5 5-5"></path>
-								<path d="M5 20h14"></path>
-							</svg>
-						</a>
-					{/if}
-					<!-- Share needs the listen page; with no safe URL there is nothing to share. -->
-					{#if listenUrl}
-						<button
-							type="button"
-							class="icon-btn action-btn"
-							onclick={share}
-							aria-label={s.share}
-							part="share"
-						>
-							{#if shared}
-								<svg
-									width="18"
-									height="18"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									aria-hidden="true"
-								>
-									<path d="M20 6 9 17l-5-5"></path>
-								</svg>
-							{:else}
-								<svg
-									width="18"
-									height="18"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="1.75"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									aria-hidden="true"
-								>
-									<circle cx="18" cy="5" r="2.6"></circle>
-									<circle cx="6" cy="12" r="2.6"></circle>
-									<circle cx="18" cy="19" r="2.6"></circle>
-									<path d="m8.3 13.4 7.4 4.2"></path>
-									<path d="m15.7 6.4-7.4 4.2"></path>
-								</svg>
-							{/if}
-						</button>
-					{/if}
-				</div>
+				{@render actions()}
 			</div>
 
 			<div class="wave-block" part="seek">
@@ -1035,59 +1185,23 @@
 	     unmount it, or the listener's position and buffer die with it. Only a
 	     genuine media error (hasError) unmounts, because retryPlayback's whole
 	     job is to remount and reload. -->
-	{#if audioSrc && !hasError}
-		<audio
-			bind:this={audioEl}
-			src={audioSrc}
-			preload="none"
-			onplay={() => {
-				isPlaying = true;
-				// Playing out of the blocked card unmounts the Try again that
-				// was just pressed, so focus follows to the Play replacing it.
-				// Armed HERE, next to the line that causes the swap, rather
-				// than before play(): a plain success from the normal player
-				// only relabels Play→Pause, swaps nothing, and must not arm.
-				if (blocked) swapFocus = true;
-				blocked = false;
-				announcement = s.playing;
-				// For <showfm-player mini-player="on">: the page's mini-player
-				// (play-element.ts) may take this audio over once the player
-				// scrolls out of view. It ignores players without the attribute.
-				rootEl!.dispatchEvent(
-					new CustomEvent('showfm:mini-player', {
-						bubbles: true,
-						composed: true,
-						detail: audioEl
-					})
-				);
-			}}
-			onpause={() => {
-				isPlaying = false;
-				announcement = s.paused;
-			}}
-			onended={() => {
-				isPlaying = false;
-				announcement = s.finished;
-			}}
-			ontimeupdate={() => {
-				if (audioEl && !scrubbing) currentTime = audioEl.currentTime;
-			}}
-			onloadedmetadata={() => {
-				if (audioEl && Number.isFinite(audioEl.duration)) metadataDuration = audioEl.duration;
-			}}
-			onwaiting={() => (isBuffering = true)}
-			onplaying={() => (isBuffering = false)}
-			oncanplay={() => (isBuffering = false)}
-			onerror={() => {
-				// Arrives on its own (a failed load, a dropped connection), with
-				// no press behind it — moving focus here would yank it from
-				// wherever the visitor actually is on the host page.
-				swapFocus = false;
-				blocked = false;
-				hasError = true;
-				isPlaying = false;
-			}}
-		></audio>
+	{#if videoUrl}
+		<!-- The stage: the video chunk adds the <video> and its own controls
+		     (beside the player's actions). Outside the reader, like the <audio>,
+		     so opening it never moves or restarts the video. -->
+		<div
+			bind:this={stageEl}
+			class="video-stage"
+			class:stage-fluid={videoLayout === 'fluid'}
+			class:stage-short={!showCredit}
+			style={videoLayout === 'fluid'
+				? `aspect-ratio:${episode.video?.width || 16}/${episode.video?.height || 9}`
+				: undefined}
+		>
+			<div class="video-bar">{@render actions()}</div>
+		</div>
+	{:else if audioSrc && !hasError}
+		<audio bind:this={audioEl} src={audioSrc} preload="none"></audio>
 	{/if}
 
 	{#if reading}
@@ -1237,6 +1351,7 @@
 	}
 	:where(.player) button:focus-visible,
 	:where(.player) a:focus-visible,
+	:where(.player) summary:focus-visible,
 	:where(.player) input:focus-visible {
 		outline: 2px solid var(--pp-focus);
 		outline-offset: 2px;
@@ -1513,59 +1628,66 @@
 		}
 	}
 
-	/* ── the reader (frames 2d and 2e) ───────── */
-	/* One grid for the dialog, its header and the transcript: their hosts
-	   take no box (display: contents), so the close button, the titles, the
-	   search row and the text are its items. transcript.css places them on
-	   these rows and columns. On a phone: close and titles, the player, the
-	   search row, the text. From 720px: titles, search and close in a row,
-	   then the player, then the text. */
-	/* [open]: author CSS outranks the browser's dialog:not([open]) rule, and
-	   the dialog stays in the page for a moment after it closes. */
-	.rd[open] {
-		position: fixed;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		max-width: none;
-		max-height: none;
-		margin: 0;
-		padding: 12px 14px 0;
-		border: 0;
-		display: grid;
-		grid-template: auto auto auto minmax(0, 1fr) / auto minmax(0, 1fr);
-		gap: 10px;
-		align-items: center;
-		color: var(--pp-fg);
+	/* The reader's dialog is styled by reader.css, which the transcript's
+	   chunk adds when it opens the reader: v1.js does not carry it. */
+
+	/* ── More ─────────────────────────────────── */
+	.more {
+		position: relative;
+	}
+	.more summary {
+		list-style: none;
+	}
+	.more summary::-webkit-details-marker {
+		display: none;
+	}
+	.menu {
+		position: absolute;
+		top: calc(100% + 4px);
+		right: 0;
+		z-index: 1;
+		padding: 4px;
 		background: var(--pp-bg);
-	}
-	/* The header band's rule. */
-	.rd::before {
-		content: '';
-		grid-area: 1 / 1 / 4 / -1;
-		align-self: stretch;
-		margin: -12px -14px -10px;
-		border-bottom: 1px solid var(--pp-border);
-	}
-	.rd > .body {
-		grid-area: 2 / 1 / 3 / -1;
 		border: 1px solid var(--pp-border);
-		border-radius: clamp(0px, var(--showfm-radius, 14px), 28px);
+		border-radius: 10px;
+		box-shadow: var(--pp-shadow);
 	}
-	.rd-head,
-	.rd-tr {
-		display: contents;
+	.menu a {
+		display: block;
+		padding: 8px 10px;
+		border-radius: 6px;
+		font-size: 13px;
+		white-space: nowrap;
+		color: var(--pp-fg-strong);
+		text-decoration: none;
 	}
-	@media (min-width: 720px) {
-		.rd[open] {
-			padding: 14px 24px 0;
-			grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 260px) auto;
-			gap: 14px 18px;
-		}
-		.rd::before {
-			grid-area: 1 / 1 / 2 / -1;
-			margin: -14px -24px -7px;
-		}
+	.menu a:hover {
+		background: var(--pp-ctrl-hover);
+	}
+
+	/* ── video: the stage over the compact body ─ */
+	/* Stage + compact body = the standard heights (291 and 252, heights.ts):
+	   190 + 101 with the credit, 169 + 83 without. The rest of its styles,
+	   the video's and full screen's, come with the video chunk
+	   (video-stage.css). */
+	.video-stage {
+		position: relative;
+		height: 190px;
+		background: #000;
+	}
+	.stage-short {
+		height: 169px;
+	}
+	.stage-fluid {
+		height: auto;
+		max-height: 80vh;
+	}
+	.video-bar {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		display: flex;
+		gap: 6px;
 	}
 
 	/* ── error / blocked card ─────────────────── */
