@@ -15,7 +15,8 @@
  * MP3 when the playlist 404s; reduced motion; a phone width; the fluid
  * layout of the Svelte entry; one press of a `load="click"` facade playing
  * the video; the reader opened from the video's controls; Report in the
- * compact player, at its contract heights; axe throughout.
+ * compact player, at its contract heights; another episode in the same
+ * Svelte-entry player after a fall back; axe throughout.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -683,6 +684,40 @@ test.describe('the Svelte entry, fluid', () => {
 		expect(controlsTop).toBeGreaterThanOrEqual(stageBottom - 0.5);
 		await page.getByRole('button', { name: 'Play', exact: true }).click();
 		await played(page, 'video');
+		await expectNoAxeViolations(page);
+	});
+
+	test('gives another episode its own video after one fell back to the MP3', async ({ page }) => {
+		const props = { episode: payload(BROKEN_ID), sourceTag: 'listen' };
+		const served = await serve(
+			page,
+			`<div id="app"></div><script>window.showfmHarness=${JSON.stringify(props)}</script><script type="module" src="/harness/harness.js"></script>`
+		);
+		await expect(media(page, 'video')).toHaveCount(1);
+		// Muted, so headless Firefox plays it (quietForFirefox); it carries over.
+		await page.getByRole('button', { name: 'Mute', exact: true }).click();
+		await page.getByRole('button', { name: 'Play', exact: true }).click();
+		const notice = page.locator('[part="subtitle"]', {
+			hasText: 'The video can’t play right now. Here’s the audio.'
+		});
+		await expect(notice).toBeVisible();
+		await played(page, 'audio');
+		// The same player, another episode: the app's media tab does this.
+		await page.evaluate(
+			(episode) =>
+				(
+					window as unknown as { showfmHarnessSet: (next: { episode: unknown }) => void }
+				).showfmHarnessSet({ episode }),
+			payload(VIDEO_ID)
+		);
+		await expect(media(page, 'video')).toHaveCount(1);
+		await expect(media(page, 'audio')).toHaveCount(0);
+		await expect(notice).toHaveCount(0);
+		const play = page.getByRole('button', { name: 'Play', exact: true });
+		await expect(play).toBeVisible();
+		await play.click();
+		await played(page, 'video', 0.3);
+		expect(served.requests).toContain(`${VIDEO_ORIGIN}/fixture/master.m3u8`);
 		await expectNoAxeViolations(page);
 	});
 });

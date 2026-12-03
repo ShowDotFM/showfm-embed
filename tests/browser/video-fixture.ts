@@ -154,7 +154,7 @@ async function bundleHarness(dir: string) {
 			emptyOutDir: true,
 			minify: false,
 			lib: {
-				entry: resolve(ROOT, 'tests/browser/video-harness.ts'),
+				entry: resolve(ROOT, 'tests/browser/video-harness.svelte.ts'),
 				formats: ['es'],
 				fileName: () => 'harness.js'
 			}
