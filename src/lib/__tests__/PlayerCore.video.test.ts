@@ -7,6 +7,8 @@
  * - the player's controls driving the <video>;
  * - native HLS (the source set at once) and hls.js (loaded on the first
  *   play, attached, then the playlist), with a fake hls.js;
+ * - a play asked for before the video is here (a `load="click"` press, or
+ *   Play while the video's chunk loads), which plays it once it is;
  * - captions: offered only when the payload says so, off by default, on by
  *   the viewer's choice and remembered;
  * - the quality menu (Auto and each rendition, Escape, the choice spoken);
@@ -398,6 +400,44 @@ describe('native HLS', () => {
 		expect(container.querySelector('[part="error"]')).toBeNull();
 		video.dispatchEvent(new Event('error'));
 		await waitFor(() => expect(container.querySelector('[part="error"]')).not.toBeNull());
+	});
+});
+
+describe('a play asked for before the video is here', () => {
+	// The video's element comes with its chunk, a moment after the player.
+	it('plays once it is (a load="click" press), with hls.js', async () => {
+		const { container, component } = render(PlayerCore, { props: { episode: makeEpisode() } });
+		expect(container.querySelector('video')).toBeNull();
+		component.play();
+		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+		const video = container.querySelector('video')!;
+		expect(hlsState.instances[0].media).toBe(video);
+		expect(play.mock.contexts).toEqual([video]);
+	});
+
+	it('plays once it is, natively', async () => {
+		nativeHls();
+		const { container, component } = render(PlayerCore, { props: { episode: makeEpisode() } });
+		component.play();
+		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+		expect(play.mock.contexts).toEqual([container.querySelector('video')]);
+	});
+
+	it('plays from a Play pressed while the chunk loads', async () => {
+		const { container } = render(PlayerCore, { props: { episode: makeEpisode() } });
+		expect(container.querySelector('video')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+		expect(play).toHaveBeenCalledTimes(1);
+	});
+
+	it('plays the audio at once, as before, without a video', async () => {
+		const { container, component } = render(PlayerCore, {
+			props: { episode: makeEpisode({ video: undefined }) }
+		});
+		component.play();
+		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+		expect(play.mock.contexts).toEqual([container.querySelector('audio')]);
 	});
 });
 

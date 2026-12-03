@@ -189,6 +189,9 @@
 	// Plain, not $state — it is read only inside the effect the button
 	// bindings already drive.
 	let swapFocus = false;
+	// Play pressed (or play() called) before there is a media element: a
+	// video's comes with its chunk. The effect that takes the element plays.
+	let playAsked = false;
 	let isPlaying = $state(false);
 	let isBuffering = $state(false);
 	let hasError = $state(false);
@@ -525,6 +528,7 @@
 	}
 
 	async function togglePlay() {
+		playAsked = !audioEl;
 		if (!audioEl) return;
 		if (isPlaying) {
 			audioEl.pause();
@@ -621,6 +625,7 @@
 		const media = audioEl;
 		if (!media) return;
 		for (const type in mediaEvents) media.addEventListener(type, mediaEvents[type]);
+		if (playAsked) void togglePlay();
 		return () => {
 			for (const type in mediaEvents) media.removeEventListener(type, mediaEvents[type]);
 		};
