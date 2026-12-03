@@ -86,7 +86,7 @@ The package also ships a [Custom Elements Manifest](https://custom-elements-mani
 
 ### The classic script
 
-`@showfm/embed/cdn/v1.js` is the same file the CDN serves, if you want to host it yourself. Put `@showfm/embed/cdn/locales/` and `@showfm/embed/cdn/chunks/` next to it: `v1.js` loads its German and French strings, the episode list's, the play button's and the transcript's code from there.
+`@showfm/embed/cdn/v1.js` is the same file the CDN serves, if you want to host it yourself. Put `@showfm/embed/cdn/locales/` and `@showfm/embed/cdn/chunks/` next to it: `v1.js` loads its German and French strings, the episode list's, the play button's, the transcript's and the video's code from there, and hls.js for the video.
 
 ## Attributes
 
@@ -176,6 +176,39 @@ With `mini-player="on"`, when the visitor scrolls the player out of view while i
 - One audio plays at a time, as always: a list or a play button starting takes the mini-player over, and pauses the player.
 - `mini-player-position` and the [styling hooks](#styling-hooks) set on the player reach the mini-player, as they do from a list.
 - The iframe pages leave it off: a mini-player cannot leave a frame.
+
+### Video
+
+When an episode has a video, the standard player plays it. Nothing changes on the page: the same element, the same attributes and the same reserved height. An episode without one, and every compact player, is the audio player as before.
+
+- **The layout.** The picture fills the top of the player (190px, or 169px without "Powered by"), letterboxed on black, with the compact controls under it, so the player keeps the [height contract](#the-height-contract). Download, Share and More sit on the picture, with the video's own buttons.
+- **Before play.** The poster shows (the episode's artwork if the video has none). Nothing else loads, and nothing plays by itself.
+- **Playing.** Safari and iOS play the video's HLS themselves. Other browsers play it with [hls.js](https://github.com/video-dev/hls.js), which the player loads from next to itself on the first press of Play (about 180 kB gzipped), never before and never for audio. Chrome and Edge play HLS too, but without its captions or its choice of quality, so they get hls.js as well.
+- **Controls.** Play, seek, skip, speed and mute drive the video as they drive the audio, with the same keys, and a click on the picture plays or pauses. On the picture:
+  - **Captions**, when the video has them. Off by default. The choice is remembered for the next video on the same site (see [Privacy](#privacy)).
+  - **Quality**: Auto, or one of the video's sizes. Safari picks the size itself, so it has no menu.
+  - **Picture in picture**, where the browser offers it.
+  - **Full screen**: the whole player, controls included. On an iPhone, the system's own player.
+- **When the video cannot play** (its playlist does not load, or the browser can play neither HLS nor hls.js), the player plays the episode's audio instead, from the same point, and says so where the show's name and date were, and to screen readers: "The video can't play right now. Here's the audio." The play counts as before.
+- **The transcript.** Captions take the place of the transcript under the player, so `transcript="on"` and `"open"` offer no panel with a video. `transcript="reader"` still opens the reader.
+- **In an iframe**, Full screen and Picture in picture need `allow="fullscreen; picture-in-picture"` on the `<iframe>`. Without it the buttons are not offered.
+- **A Content Security Policy** must allow the video's host in `connect-src` and `media-src` (hls.js fetches the playlist and its segments), `blob:` in `media-src` (hls.js feeds the video through one), and the video's poster host in `img-src`. hls.js runs without a worker, so `worker-src` needs nothing.
+- From Svelte: `<PlayerCore {episode} videoLayout="fluid" />` lets the picture take the player's whole width at the video's own shape, with the controls under it, for a page of your own. The default, `fixed`, is the embed's layout.
+
+### Report this episode
+
+When the episode data carries a report link (`links.report`), every player has a More button (three dots) beside Share, with "Report this episode" in it. The link opens show.fm's report form for that episode in a new tab. Without the link there is no More button.
+
+### The episode data
+
+`PlayerCore` takes the public API's episode payload (`GET /v1/episodes/{id}`, the `data` member). The video mode and Report read two fields, both optional:
+
+| Field          | Shape                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `video`        | `{ url, poster_url, width, height, captions }` or `null`: the HLS playlist, its poster (or `null`), its size in pixels, and whether its playlist carries captions |
+| `links.report` | the URL of the episode's report form                                                                                                                              |
+
+A URL that is not `http` or `https` is ignored, as with the audio.
 
 ## The episode list
 
@@ -486,7 +519,7 @@ The constants are exported as `PLAYER_MIN_HEIGHTS` and `IFRAME_HEIGHTS`. CI meas
 
 ## Privacy
 
-The player, the list, the play button, the mini-player and the transcript set no cookies and use no storage. The transcript fetches the episode's WebVTT from show.fm's media host. The transcript reader also loads the speakers' photos from the addresses in the episode's credits; with `speaker-photos="off"` it loads none. They request episode data from the show.fm API, and the audio only loads when the listener presses play (`preload="none"`). With `load="click"` an element requests nothing at all until the visitor presses it.
+The player, the list, the play button, the mini-player and the transcript set no cookies. They use no storage, with one exception: a video's Captions button remembers the viewer's choice, at their press, in the page's `localStorage` (`showfm.captions`, `on` or `off`). Inside the iframe, that is show.fm's origin. A video's poster loads with the player; its playlist and segments load only when the viewer presses play. The transcript fetches the episode's WebVTT from show.fm's media host. The transcript reader also loads the speakers' photos from the addresses in the episode's credits; with `speaker-photos="off"` it loads none. They request episode data from the show.fm API, and the audio only loads when the listener presses play (`preload="none"`). With `load="click"` an element requests nothing at all until the visitor presses it.
 
 ## Origin
 

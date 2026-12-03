@@ -16,7 +16,7 @@ The events are how the elements work with the page's mini-player and with each o
 
 ## `<showfm-player>`
 
-The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one.
+The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one. When the episode has a video, the standard size plays it in the same space, with captions, quality, picture in picture and full screen, and falls back to the audio if the video cannot play; the compact size stays audio. When the episode has a report link, a More button offers "Report this episode".
 
 ### Attributes
 
@@ -25,14 +25,14 @@ The show.fm podcast player. Set `episode` to play one episode, or `podcast` to p
 | `episode` | `string` | - | Episode UUID. Plays that one episode and wins over `podcast`. |
 | `podcast` | `string` | - | Podcast slug or UUID. Plays the latest released episode. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | - | Pins the theme. Absent follows the show's player theme setting. |
-| `size` | `'standard' \| 'compact'` | `'standard'` | Player size. The height contract depends on it. |
+| `size` | `'standard' \| 'compact'` | `'standard'` | Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio. |
 | `accent` | `string` | - | Accent colour as a hex value. Absent follows the show's player colour. |
 | `wave` | `'true' \| 'false'` | - | Pins the waveform on or off. Absent follows the show's waveform setting. |
 | `api` | `string` | `'https://api.show.fm'` | API origin override, for development and testing only. |
 | `heading-level` | `'2' \| '3' \| '4' \| '5' \| '6'` | - | Wraps the episode title in a heading of this level. Absent, the title is a link and no heading is emitted. |
 | `credit` | `'auto' \| 'on' \| 'off'` | `'auto'` | The "Powered by show.fm" footer. `auto` and `off` hide it only when the show's plan includes branding removal and the show has turned it off (the API's `branding.show_powered_by` is false); with no payload it shows. `on` always shows it. With `platform="wordpress"`, `off` hides it for any show. It shows once per page, on the first embed that shows it. |
 | `load` | `'click'` | - | `click` draws a facade and requests nothing from show.fm until the visitor presses it. `showfm.load()` loads every facade at once. |
-| `transcript` | `'on' \| 'open' \| 'reader'` | - | `on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button. |
+| `transcript` | `'on' \| 'open' \| 'reader'` | - | `on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button. |
 | `speaker-photos` | `'on' \| 'off'` | `'on'` | The reader (`transcript="reader"`) shows each speaker's photo from the episode's credits beside their lines. `off` shows their initials instead, as for a speaker with no photo. |
 | `strings` | `Partial<Record<string, string>>` | - | Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element. |
 | `mini-player` | `'on' \| 'off'` | `'off'` | `on`: when the visitor scrolls the player out of view while it plays, the page's mini-player takes over its audio, so playback carries on with seek, skip, speed and the time left. Off by default. |
@@ -107,14 +107,14 @@ The pre-rebrand name of `showfm-player`. It stays registered so embeds already o
 | `episode` | `string` | - | Episode UUID. Plays that one episode and wins over `podcast`. |
 | `podcast` | `string` | - | Podcast slug or UUID. Plays the latest released episode. |
 | `theme` | `'auto' \| 'light' \| 'dark'` | - | Pins the theme. Absent follows the show's player theme setting. |
-| `size` | `'standard' \| 'compact'` | `'standard'` | Player size. The height contract depends on it. |
+| `size` | `'standard' \| 'compact'` | `'standard'` | Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio. |
 | `accent` | `string` | - | Accent colour as a hex value. Absent follows the show's player colour. |
 | `wave` | `'true' \| 'false'` | - | Pins the waveform on or off. Absent follows the show's waveform setting. |
 | `api` | `string` | `'https://api.show.fm'` | API origin override, for development and testing only. |
 | `heading-level` | `'2' \| '3' \| '4' \| '5' \| '6'` | - | Wraps the episode title in a heading of this level. Absent, the title is a link and no heading is emitted. |
 | `credit` | `'auto' \| 'on' \| 'off'` | `'auto'` | The "Powered by show.fm" footer. `auto` and `off` hide it only when the show's plan includes branding removal and the show has turned it off (the API's `branding.show_powered_by` is false); with no payload it shows. `on` always shows it. With `platform="wordpress"`, `off` hides it for any show. It shows once per page, on the first embed that shows it. |
 | `load` | `'click'` | - | `click` draws a facade and requests nothing from show.fm until the visitor presses it. `showfm.load()` loads every facade at once. |
-| `transcript` | `'on' \| 'open' \| 'reader'` | - | `on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button. |
+| `transcript` | `'on' \| 'open' \| 'reader'` | - | `on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button. |
 | `speaker-photos` | `'on' \| 'off'` | `'on'` | The reader (`transcript="reader"`) shows each speaker's photo from the episode's credits beside their lines. `off` shows their initials instead, as for a speaker with no photo. |
 | `strings` | `Partial<Record<string, string>>` | - | Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element. |
 | `mini-player` | `'on' \| 'off'` | `'off'` | `on`: when the visitor scrolls the player out of view while it plays, the page's mini-player takes over its audio, so playback carries on with seek, skip, speed and the time left. Off by default. |

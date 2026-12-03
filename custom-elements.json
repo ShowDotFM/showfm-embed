@@ -11,7 +11,7 @@
 					"name": "ShowfmPlayer",
 					"tagName": "showfm-player",
 					"customElement": true,
-					"description": "The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one.",
+					"description": "The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one. When the episode has a video, the standard size plays it in the same space, with captions, quality, picture in picture and full screen, and falls back to the audio if the video cannot play; the compact size stays audio. When the episode has a report link, a More button offers \"Report this episode\".",
 					"attributes": [
 						{
 							"name": "episode",
@@ -43,7 +43,7 @@
 								"text": "'standard' | 'compact'"
 							},
 							"default": "'standard'",
-							"description": "Player size. The height contract depends on it.",
+							"description": "Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio.",
 							"fieldName": "size"
 						},
 						{
@@ -101,7 +101,7 @@
 							"type": {
 								"text": "'on' | 'open' | 'reader'"
 							},
-							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button.",
+							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button.",
 							"fieldName": "transcript"
 						},
 						{
@@ -180,7 +180,7 @@
 								"text": "'standard' | 'compact'"
 							},
 							"default": "'standard'",
-							"description": "Player size. The height contract depends on it.",
+							"description": "Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio.",
 							"attribute": "size"
 						},
 						{
@@ -245,7 +245,7 @@
 							"type": {
 								"text": "'on' | 'open' | 'reader'"
 							},
-							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button.",
+							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button.",
 							"attribute": "transcript"
 						},
 						{
@@ -454,7 +454,7 @@
 								"text": "'standard' | 'compact'"
 							},
 							"default": "'standard'",
-							"description": "Player size. The height contract depends on it.",
+							"description": "Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio.",
 							"fieldName": "size"
 						},
 						{
@@ -512,7 +512,7 @@
 							"type": {
 								"text": "'on' | 'open' | 'reader'"
 							},
-							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button.",
+							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button.",
 							"fieldName": "transcript"
 						},
 						{
@@ -591,7 +591,7 @@
 								"text": "'standard' | 'compact'"
 							},
 							"default": "'standard'",
-							"description": "Player size. The height contract depends on it.",
+							"description": "Player size. The height contract depends on it. A video plays only in the standard size; the compact player plays its audio.",
 							"attribute": "size"
 						},
 						{
@@ -656,7 +656,7 @@
 							"type": {
 								"text": "'on' | 'open' | 'reader'"
 							},
-							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. Absent, there is no button.",
+							"description": "`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button.",
 							"attribute": "transcript"
 						},
 						{

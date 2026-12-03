@@ -1,0 +1,5 @@
+---
+'@showfm/embed': minor
+---
+
+Add video to the player. When an episode's data carries a `video` (an HLS playlist with its poster, size and whether it has captions), the standard player plays it in the same space, at the same height: the picture on top, the compact controls under it. Safari and iOS play the HLS natively; other browsers load hls.js, a chunk of its own, on the first play. Captions (off by default, the choice remembered), quality, picture in picture and full screen sit on the picture, all by keyboard. If the video cannot play, the player plays the episode's audio from the same point, with a notice. The compact player, and every episode without a video, is the audio player as before. `PlayerCore` takes `videoLayout="fluid"` to let the picture span the width at the video's own shape. When the episode's `links.report` is set, every player has a More button with "Report this episode". hls.js (Apache-2.0) is the package's one runtime dependency. `v1.js`'s size budget moves from 31 kB to 31.5 kB.
