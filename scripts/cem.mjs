@@ -67,7 +67,7 @@ const ATTRIBUTES = {
 	transcript: {
 		type: "'on' | 'open' | 'reader'",
 		description:
-			"`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, `reader` still does. Absent, there is no button."
+			"`on` adds a Transcript button that opens the follow-along transcript under the player, which grows downwards; `open` opens it at once. `reader` makes the button open a full-screen reader instead: a modal dialog with the player pinned on top, search, and speakers' photos; a browser without a modal dialog gets the panel instead. Only the standard size has the button, and only when the audio and the transcript are on show.fm. With a video, captions take the panel's place: `on` and `open` offer no button, and with `reader` the button sits on the picture with the video's own buttons. Absent, there is no button."
 	},
 	'speaker-photos': {
 		type: "'on' | 'off'",

@@ -23,6 +23,8 @@
  * of it is here so v1.js carries only the stage's reserved height.
  */
 import { mount, unmount } from 'svelte';
+import type { PlayerEpisodeData } from './types';
+import { safeUrl } from './fallback';
 import VideoControls from './VideoControls.svelte';
 import styles from './video.css?inline';
 import stageStyles from './video-stage.css?inline';
@@ -31,19 +33,20 @@ import stageStyles from './video-stage.css?inline';
 export interface VideoOptions {
 	/** The master playlist, already through the URL allow-list. */
 	url: string;
-	/** The frame before play (the payload's poster, else the artwork). */
-	poster: string | null;
-	/** The payload says the package has WebVTT subtitles. */
-	captions: boolean;
+	/** The episode: its video's poster and captions, and its artwork. */
+	episode: PlayerEpisodeData;
 	/** Hands the player the `<video>`, its media element from now on. */
 	media: (video: HTMLVideoElement) => void;
 	/** Play or pause, as the player's Play button does (a click on the video). */
 	toggle: () => unknown;
-	/** The player's root: what full screen shows. */
-	root: () => HTMLElement | undefined;
-	/** The player's language tag and string overrides (getters: both are live). */
-	lang: () => string | null;
-	strings: () => unknown;
+	/** The player's language tag and string overrides (a getter: both are live). */
+	locale: () => [lang: string | null, strings: unknown];
+	/**
+	 * While the player offers the reader (`transcript="reader"`), what opens
+	 * it, as the player's Transcript button does; else false. A video has no
+	 * panel, so the controls' Transcript button is the reader's way in.
+	 */
+	reader: () => false | (() => unknown);
 	/**
 	 * The video cannot play: the player becomes the audio player and shows
 	 * `notice` (and says it). The chunk then plays the audio itself.
@@ -61,7 +64,10 @@ export function mountVideo(stage: HTMLElement, options: VideoOptions): () => voi
 	const video = document.createElement('video');
 	video.preload = 'none';
 	video.playsInline = true;
-	if (options.poster) video.poster = options.poster;
+	// The video's poster, else the artwork, through the URL allow-list.
+	const { video: block, artwork } = options.episode;
+	const poster = safeUrl(block?.poster_url) ?? safeUrl(artwork.url);
+	if (poster) video.poster = poster;
 	video.addEventListener('click', () => void options.toggle());
 	// The controls come first in the bar, then the player's actions.
 	const host = document.createElement('div');
@@ -73,7 +79,11 @@ export function mountVideo(stage: HTMLElement, options: VideoOptions): () => voi
 	(stage.querySelector('.video-bar') ?? stage).prepend(host);
 	// The controls listen first (they stop a video's errors before the
 	// player hears them), then the player takes the video.
-	const app = mount(VideoControls, { target: root, props: { options, video } }) as {
+	// The stage is a child of the player's root, which full screen shows.
+	const app = mount(VideoControls, {
+		target: root,
+		props: { options, video, player: stage.parentElement! }
+	}) as {
 		destroy(): void;
 	};
 	options.media(video);

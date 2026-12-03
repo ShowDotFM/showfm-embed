@@ -13,6 +13,8 @@
 	- Picture in picture, where the browser offers it.
 	- Full screen: the whole player, controls and all, or the browser's own
 	  video full screen where only that exists (iPhone).
+	- Transcript, when the player offers the reader: it opens the reader,
+	  as the audio player's Transcript button does.
 
 	Every control is a button with a name; the two menus open as
 	disclosures, close on Escape (focus back on their button) and when focus
@@ -28,11 +30,20 @@
 	import type Hls from 'hls.js';
 	import type { Level } from 'hls.js';
 	import { loadChunk } from './lazy-element';
-	import { formatString, languageFromTag } from './strings';
+	import { formatString, languageFromTag, resolveStrings } from './strings';
 	import { resolveVideoStrings } from './video-strings';
 	import type { VideoOptions } from './video.svelte';
 
-	let { options, video }: { options: VideoOptions; video: HTMLVideoElement } = $props();
+	let {
+		options,
+		video,
+		player
+	}: {
+		options: VideoOptions;
+		video: HTMLVideoElement;
+		/** The player's root: what full screen shows. */
+		player: HTMLElement;
+	} = $props();
 
 	type HlsModule = typeof import('hls.js') & {
 		/** The npm root's stand-in (scripts/build.mjs): imports the chunk on demand. */
@@ -48,7 +59,15 @@
 	const { url } = options;
 	// svelte-ignore state_referenced_locally
 	const media = video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
-	const s = $derived(resolveVideoStrings(languageFromTag(options.lang()), options.strings()));
+	const s = $derived.by(() => {
+		const [lang, strings] = options.locale();
+		const language = languageFromTag(lang);
+		// The Transcript button's name is the player's own string.
+		return {
+			...resolveVideoStrings(language, strings),
+			transcript: resolveStrings(language, strings).transcript
+		};
+	});
 
 	// Native HLS in Apple's player (Safari, iOS), which lists the subtitles as
 	// text tracks and picks the rendition itself, and wherever there is no
@@ -114,7 +133,7 @@
 		const resume = wanted;
 		options.fallback(s.videoFallback);
 		void tick().then(() => {
-			const audio = options.root()?.querySelector('audio');
+			const audio = player.querySelector('audio');
 			if (!audio) return;
 			if (at) audio.currentTime = at;
 			if (resume) void options.toggle();
@@ -249,13 +268,12 @@
 	}
 
 	async function toggleFullscreen() {
-		const root = options.root();
 		if (fullscreen) {
 			await document.exitFullscreen?.().catch(() => {});
 			return;
 		}
-		if (root && document.fullscreenEnabled) {
-			await root.requestFullscreen().catch(() => {});
+		if (document.fullscreenEnabled) {
+			await player.requestFullscreen().catch(() => {});
 		} else {
 			// iPhone: only the video itself goes full screen, in the system player.
 			media.webkitEnterFullscreen?.();
@@ -289,10 +307,8 @@
 		const tracks = media.textTracks;
 		// The player's layout for full screen (video-stage.css) keys on this.
 		const onFullscreen = () => {
-			const root = options.root();
-			fullscreen =
-				!!root && (root.getRootNode() as Document | ShadowRoot).fullscreenElement === root;
-			root?.toggleAttribute('data-showfm-fullscreen', fullscreen);
+			fullscreen = (player.getRootNode() as Document | ShadowRoot).fullscreenElement === player;
+			player.toggleAttribute('data-showfm-fullscreen', fullscreen);
 		};
 		const onPip = () => (pictureInPicture = document.pictureInPictureElement === media);
 		tracks?.addEventListener?.('addtrack', applyCaptions);
@@ -330,7 +346,7 @@
 {/snippet}
 
 <div class="bar">
-	{#if options.captions}
+	{#if options.episode.video?.captions}
 		<button
 			type="button"
 			class="btn"
@@ -434,6 +450,32 @@
 				{:else}
 					<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path>
 				{/if}
+			</svg>
+		</button>
+	{/if}
+	{#if options.reader()}
+		<!-- The reader is the player's: this opens it, and focus comes back here. -->
+		<button
+			type="button"
+			class="btn"
+			aria-haspopup="dialog"
+			aria-label={s.transcript}
+			onclick={() => {
+				const open = options.reader();
+				if (open) open();
+			}}
+		>
+			<svg
+				width="20"
+				height="20"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.9"
+				stroke-linecap="round"
+				aria-hidden="true"
+			>
+				<path d="M17 6.1H3M21 12.1H3M15.1 18H3"></path>
 			</svg>
 		</button>
 	{/if}

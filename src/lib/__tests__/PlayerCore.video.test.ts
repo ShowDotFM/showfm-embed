@@ -768,30 +768,81 @@ describe('Report', () => {
 describe('the transcript with a video', () => {
 	const transcript = { url: 'https://m.cdn.media/one.vtt' };
 
+	// jsdom has no showModal(); the player offers the reader only with one.
+	const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+	const original = { showModal: proto.showModal, close: proto.close };
+	beforeEach(() => {
+		vi.stubGlobal('fetch', async () => new Response('WEBVTT\n\n00:00.000 --> 00:05.000\nHello.\n'));
+		proto.showModal = function (this: HTMLDialogElement) {
+			this.setAttribute('open', '');
+		};
+		proto.close = function (this: HTMLDialogElement) {
+			if (!this.hasAttribute('open')) return;
+			this.removeAttribute('open');
+			this.dispatchEvent(new Event('close'));
+		};
+	});
+	afterEach(() => Object.assign(proto, original));
+
 	it('offers no panel under the player (captions take its place)', async () => {
-		const { component } = await renderVideo({
+		const { component, container } = await renderVideo({
 			transcript: 'on',
 			episode: makeEpisode({ transcript })
 		});
 		expect(screen.queryByRole('button', { name: 'Transcript' })).toBeNull();
+		expect(() => button(controls(container), 'Transcript')).toThrow();
 		expect(component.openTranscript()).toBe(false);
 	});
 
 	it('still opens the reader', async () => {
-		// jsdom has no showModal(); the player offers the reader only with one.
-		const proto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
-		proto.showModal = function (this: HTMLDialogElement) {
-			this.setAttribute('open', '');
-		};
-		try {
-			const { component } = await renderVideo({
-				transcript: 'reader',
-				episode: makeEpisode({ transcript })
-			});
-			expect(component.openTranscript()).toBe(true);
-		} finally {
-			delete proto.showModal;
-		}
+		const { component } = await renderVideo({
+			transcript: 'reader',
+			episode: makeEpisode({ transcript })
+		});
+		expect(component.openTranscript()).toBe(true);
+	});
+
+	it('opens the reader from a Transcript button in the video controls, focus back on close', async () => {
+		const { container } = await renderVideo({
+			transcript: 'reader',
+			episode: makeEpisode({ transcript })
+		});
+		const root = controls(container);
+		const open = button(root, 'Transcript');
+		expect(open).toHaveAttribute('aria-haspopup', 'dialog');
+		// After full screen: the controls come first, then the player's actions.
+		expect([...root.querySelectorAll('button')].at(-1)).toBe(open);
+		open.focus();
+		await fireEvent.click(open);
+		const dialog = await waitFor(() => {
+			const found = container.querySelector('dialog');
+			if (!found?.hasAttribute('open')) throw new Error('no reader yet');
+			return found;
+		});
+		// The video stays where it was, outside the reader.
+		expect(dialog.querySelector('video')).toBeNull();
+		expect(container.querySelector('.video-stage video')).not.toBeNull();
+		dialog.close();
+		await waitFor(() => expect(container.querySelector('dialog')).toBeNull());
+		await waitFor(() => expect(root.activeElement).toBe(open));
+		expect(await axe(container, AXE_MEDIA_OPTIONS)).toHaveNoViolations();
+	});
+
+	it('speaks the Transcript button’s name in German', async () => {
+		const { container } = await renderVideo({
+			transcript: 'reader',
+			lang: 'de',
+			episode: makeEpisode({ transcript })
+		});
+		expect(button(controls(container), /^Transkript$/)).toBeTruthy();
+	});
+
+	it('offers no Transcript button for a transcript off show.fm’s hosts', async () => {
+		const { container } = await renderVideo({
+			transcript: 'reader',
+			episode: makeEpisode({ transcript: { url: 'https://elsewhere.example/one.vtt' } })
+		});
+		expect(() => button(controls(container), 'Transcript')).toThrow();
 	});
 });
 

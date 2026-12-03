@@ -361,13 +361,11 @@
 				live &&
 				chunk.mountVideo(target, {
 					url,
-					poster: safeUrl(episode.video?.poster_url) ?? artworkUrl,
-					captions: !!episode.video?.captions,
+					episode,
 					media: (element) => (audioEl = element),
 					toggle: togglePlay,
-					root: () => rootEl,
-					lang: () => lang,
-					strings: () => strings,
+					reader: () => offerTranscript && openTranscript,
+					locale: () => [lang, strings],
 					fallback
 				}),
 			() => fallback('')
