@@ -240,7 +240,13 @@ async function played(page: Page, tag: 'video' | 'audio', seconds = 0.2) {
 			.poll(async () => (await mediaState(page, tag)).reached, { timeout: 15_000 })
 			.toBeGreaterThan(seconds);
 	} catch (error) {
-		const state = await page.evaluate((tag) => {
+		// A page whose media pipeline has hung answers nothing: say so within
+		// the test's budget, rather than wait for its timeout and lose this.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const silent = new Promise<string>((resolve) => {
+			timer = setTimeout(() => resolve('the page stopped answering'), 5_000);
+		});
+		const evaluated = page.evaluate((tag) => {
 			const host = document.querySelector('showfm-player');
 			const root: ParentNode = host?.shadowRoot ?? document;
 			const node = root.querySelector(tag) as HTMLMediaElement | null;
@@ -256,6 +262,7 @@ async function played(page: Page, tag: 'video' | 'audio', seconds = 0.2) {
 				card: root.querySelector('[part="error"]')?.textContent?.trim()
 			};
 		}, tag);
+		const state = await Promise.race([evaluated, silent]).finally(() => clearTimeout(timer));
 		throw new Error(`${tag} never played: ${JSON.stringify(state)}\n${String(error)}`);
 	}
 }
