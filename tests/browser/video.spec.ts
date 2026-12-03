@@ -13,7 +13,9 @@
  * fetched before play; the height contract; keyboard-only use; captions on
  * and off, remembered; quality switching; full screen; the fall back to the
  * MP3 when the playlist 404s; reduced motion; a phone width; the fluid
- * layout of the Svelte entry; axe throughout.
+ * layout of the Svelte entry; one press of a `load="click"` facade playing
+ * the video; the reader opened from the video's controls; Report in the
+ * compact player, at its contract heights; axe throughout.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,6 +29,8 @@ const PAGE_ORIGIN = 'https://host.example.test';
 const API_ORIGIN = 'https://api.example.test';
 const VIDEO_ORIGIN = 'https://v.cdn.media';
 const AUDIO_URL = 'https://m.cdn.media/fixture/audio.mp3';
+const TRANSCRIPT_URL = 'https://m.cdn.media/fixture/transcript.vtt';
+const TRANSCRIPT_VTT = 'WEBVTT\n\n00:00.000 --> 00:03.000\n<v Maya>Hello there.</v>\n';
 const REPORT_URL =
 	'https://test-signal.show.fm/content-reports/11111111-2222-4333-8444-555555555555';
 const DIST = fileURLToPath(new URL('../../dist/cdn/', import.meta.url));
@@ -66,7 +70,9 @@ function payload(id: string) {
 		id,
 		audio: { ...base.audio, url: AUDIO_URL, duration_seconds: 6 },
 		video,
-		links: { ...base.links, report: REPORT_URL }
+		links: { ...base.links, report: REPORT_URL },
+		// Offered only where the element asks for it (transcript="reader").
+		transcript: { url: TRANSCRIPT_URL, type: 'text/vtt' }
 	};
 }
 
@@ -137,6 +143,13 @@ async function serve(
 	await page.route('https://m.cdn.media/**', (route) => {
 		const url = new URL(route.request().url());
 		served.requests.push(url.href);
+		if (url.href === TRANSCRIPT_URL) {
+			return route.fulfill({
+				headers: { 'access-control-allow-origin': '*' },
+				contentType: 'text/vtt',
+				body: TRANSCRIPT_VTT
+			});
+		}
 		return route.fulfill({
 			headers: { 'access-control-allow-origin': '*', 'accept-ranges': 'none' },
 			contentType: 'audio/mpeg',
@@ -439,6 +452,105 @@ test.describe('a video episode', () => {
 			320
 		);
 	});
+});
+
+test.describe('a load="click" facade', () => {
+	test('plays a video episode with one press, by keyboard', async ({ page, browserName }) => {
+		const served = await serve(page, element(VIDEO_ID, 'load="click"'));
+		const player = page.locator('showfm-player');
+		await tabTo(page, 'Play podcast episode');
+		await page.keyboard.press('Enter');
+		await expect(media(page, 'video')).toHaveCount(1);
+		// The press reaches the video once its chunk is here: hls.js loads the
+		// playlist, which it does only on a play.
+		await expect
+			.poll(() => served.requests.includes(`${VIDEO_ORIGIN}/fixture/master.m3u8`))
+			.toBe(true);
+		// Headless Firefox cannot play it unmuted (quietForFirefox), and the
+		// facade has no Mute: there the playlist request is the proof.
+		if (browserName === 'firefox') return;
+		await played(page, 'video', 0.3);
+		await expect(player.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+	});
+});
+
+test.describe('the reader with a video', () => {
+	test('opens from a Transcript button in the video controls, focus back on close', async ({
+		page
+	}) => {
+		await serve(page, element(VIDEO_ID, 'transcript="reader"'));
+		const player = page.locator('showfm-player');
+		await expect(media(page, 'video')).toHaveCount(1);
+		await tabTo(page, 'Transcript');
+		await page.keyboard.press('Enter');
+		const dialog = page.locator('showfm-player dialog');
+		await expect(dialog).toHaveJSProperty('open', true);
+		await expect(dialog.locator('.rd-tr')).toBeAttached();
+		await expect
+			.poll(() =>
+				dialog
+					.locator('.rd-tr')
+					.evaluate((host) => host.shadowRoot?.textContent?.includes('Hello there.') ?? false)
+			)
+			.toBe(true);
+		// The video stays on the stage, outside the reader.
+		await expect(dialog.locator('video')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		expect(await focusedName(page)).toBe('Transcript');
+		await expect(player.getByRole('button', { name: 'Transcript', exact: true })).toBeVisible();
+	});
+});
+
+test.describe('the compact player', () => {
+	for (const [what, id] of [
+		['an audio episode', AUDIO_ID],
+		['a video episode', VIDEO_ID]
+	] as const) {
+		test(`offers Report for ${what}, by keyboard, at the contract heights`, async ({ page }) => {
+			await page.setViewportSize({ width: 320, height: 640 });
+			// "Powered by" shows once per page, so each player is alone on its page.
+			const compact = (episode: string, style = '') =>
+				`<showfm-player episode="${episode}" api="${API_ORIGIN}" size="compact"${style}></showfm-player><script src="/player/v1.js"></script>`;
+			const height = async (html: string) => {
+				await serve(page, html, { width: 320 });
+				await expect(page.locator('showfm-player [part="play"]')).toBeVisible();
+				await expect(page.locator('showfm-player summary')).toBeVisible();
+				return page
+					.locator('showfm-player')
+					.evaluate((host) => host.getBoundingClientRect().height);
+			};
+			// Fractional (unitless line heights): the contract is the height
+			// rounded up, and exactly what the snippet reserves.
+			expect(Math.ceil(await height(compact(UNBRANDED_ID)))).toBe(83);
+			expect(await height(compact(id, ' style="display:block;min-height:101px"'))).toBe(101);
+			expect(Math.ceil(await height(compact(id)))).toBe(101);
+			const player = page.locator('showfm-player');
+			await expect(page.locator('showfm-player video')).toHaveCount(0);
+			// More sits inside the player at a phone's width.
+			const inside = await player.evaluate((host) => {
+				const root = host.shadowRoot!;
+				const box = root.querySelector('.player')!.getBoundingClientRect();
+				const more = root.querySelector('summary')!.getBoundingClientRect();
+				return more.left >= box.left && more.right <= box.right;
+			});
+			expect(inside).toBe(true);
+			await tabTo(page, 'More options');
+			await page.keyboard.press('Enter');
+			const report = player.getByRole('link', { name: 'Report this episode', exact: true });
+			await expect(report).toBeVisible();
+			await expect(report).toHaveAttribute('href', REPORT_URL);
+			// The menu opens inside the player, so a 110px frame does not clip it.
+			const clipped = await player.evaluate((host) => {
+				const root = host.shadowRoot!;
+				const box = root.querySelector('.player')!.getBoundingClientRect();
+				const menu = root.querySelector('.menu')!.getBoundingClientRect();
+				return menu.bottom > box.bottom || menu.left < box.left;
+			});
+			expect(clipped).toBe(false);
+			await expectNoAxeViolations(page);
+		});
+	}
 });
 
 test.describe('the engine', () => {
