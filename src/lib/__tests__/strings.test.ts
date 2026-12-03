@@ -18,6 +18,12 @@ import { ELEMENT_STRING_MAX_LENGTHS, ELEMENT_STRING_TABLES } from '../element-st
 import { LIST_EN, LIST_STRING_MAX_LENGTHS, resolveListStrings } from '../list-strings';
 import { PLAY_BUILDER_EN, PLAY_EN, resolvePlayStrings } from '../play-strings';
 import { TRANSCRIPT_EN, TRANSCRIPT_STRING_MAX_LENGTHS } from '../transcript-strings';
+import {
+	VIDEO_EN,
+	VIDEO_STRING_MAX_LENGTHS,
+	VIDEO_STRING_TABLES,
+	resolveVideoStrings
+} from '../video-strings';
 
 const LANGUAGES = ['en', 'de', 'fr'] as const;
 
@@ -28,7 +34,7 @@ afterEach(() => {
 
 describe('tables', () => {
 	it.each(LANGUAGES)('%s has every key, each a non-empty string', (language) => {
-		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES]) {
+		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES, VIDEO_STRING_TABLES]) {
 			const table = tables[language] as Record<string, string>;
 			expect(Object.keys(table).sort()).toEqual(Object.keys(tables.en).sort());
 			for (const value of Object.values(table)) expect(value.trim()).not.toBe('');
@@ -37,7 +43,7 @@ describe('tables', () => {
 
 	it.each(LANGUAGES)('%s keeps the same placeholders as English', (language) => {
 		const placeholders = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort();
-		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES]) {
+		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES, VIDEO_STRING_TABLES]) {
 			const table = tables[language] as Record<string, string>;
 			const english = tables.en as Record<string, string>;
 			for (const key of Object.keys(english)) {
@@ -199,6 +205,47 @@ describe('the transcript (design page 3)', () => {
 		expect(strings.clearSearch).toBe('Weg');
 		expect(strings.searchTranscript).toBe('Transkript durchsuchen');
 		expect(strings).not.toHaveProperty('error');
+	});
+});
+
+describe('the video mode', () => {
+	it.each(LANGUAGES)('%s keeps each video string within its maximum', (language) => {
+		for (const [key, max] of Object.entries(VIDEO_STRING_MAX_LENGTHS)) {
+			const value = VIDEO_STRING_TABLES[language][key as keyof typeof VIDEO_EN];
+			expect(value.length, `${language}.${key}`).toBeLessThanOrEqual(max);
+		}
+	});
+
+	it('shares no key with the other tables, so one override never means two strings', () => {
+		const others = new Set(Object.keys(STRING_TABLES.en));
+		for (const key of Object.keys(VIDEO_EN)) expect(others.has(key), key).toBe(false);
+	});
+
+	it('is not in the locale chunks: an audio page downloads none of it', () => {
+		for (const language of LANGUAGES) {
+			for (const key of Object.keys(VIDEO_EN)) {
+				expect(STRING_TABLES[language], `${language}.${key}`).not.toHaveProperty(key);
+			}
+		}
+	});
+
+	it('resolves the language, then the page, then the overrides', () => {
+		expect(resolveVideoStrings('fr').captions).toBe('Sous-titres');
+		(window as unknown as { showfmStrings?: unknown }).showfmStrings = {
+			captions: 'Page captions',
+			qualityAuto: 'Page auto'
+		};
+		const strings = resolveVideoStrings('de', { captions: 'Mine' });
+		expect(strings.captions).toBe('Mine');
+		expect(strings.qualityAuto).toBe('Page auto');
+		expect(strings.fullScreen).toBe('Vollbild');
+	});
+
+	it('has the More menu and Report in the player table, in every language', () => {
+		expect(STRING_TABLES.en.report).toBe('Report this episode');
+		expect(STRING_TABLES.de.report).toBe('Diese Folge melden');
+		expect(STRING_TABLES.fr.report).toBe('Signaler cet épisode');
+		expect(STRING_TABLES.fr.moreOptions).toBe('Plus d’options');
 	});
 });
 
