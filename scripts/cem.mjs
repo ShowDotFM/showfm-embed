@@ -610,7 +610,7 @@ export function buildManifest() {
 						tagName: 'showfm-player',
 						customElement: true,
 						description:
-							'The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one. When the episode has a video, the standard size plays it in the same space, with captions, quality, picture in picture and full screen, and falls back to the audio if the video cannot play; the compact size stays audio. When the episode has a report link, a More button offers "Report this episode".',
+							'The show.fm podcast player. Set `episode` to play one episode, or `podcast` to play the latest one. When the episode has a video, the standard size plays it in the same space, with captions, quality, picture in picture and full screen, and falls back to the audio if the video cannot play; the compact size stays audio. When the episode has a report link, a More button offers "Report this episode", in the standard and compact sizes.',
 						...shared
 					},
 					{

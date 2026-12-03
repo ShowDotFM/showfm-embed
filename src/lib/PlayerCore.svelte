@@ -901,23 +901,28 @@
 				{/if}
 			</button>
 		{/if}
-		{#if reportUrl}
-			<!-- More: a native disclosure, which costs v1.js no script. It
-			     holds what the player offers beyond its buttons. -->
-			<details class="more">
-				<summary class="icon-btn action-btn" aria-label={s.moreOptions}>
-					<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-						<circle cx="5" cy="12" r="1.9"></circle>
-						<circle cx="12" cy="12" r="1.9"></circle>
-						<circle cx="19" cy="12" r="1.9"></circle>
-					</svg>
-				</summary>
-				<div class="menu">
-					<a href={reportUrl} target="_blank" rel="noopener noreferrer">{s.report}</a>
-				</div>
-			</details>
-		{/if}
+		{@render more()}
 	</div>
+{/snippet}
+
+{#snippet more()}
+	{#if reportUrl}
+		<!-- More: a native disclosure, which costs v1.js no script. It holds
+		     what the player offers beyond its buttons. In the standard
+		     player's actions, and in the compact player's head. -->
+		<details class="more">
+			<summary class="icon-btn action-btn" aria-label={s.moreOptions}>
+				<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+					<circle cx="5" cy="12" r="1.9"></circle>
+					<circle cx="12" cy="12" r="1.9"></circle>
+					<circle cx="19" cy="12" r="1.9"></circle>
+				</svg>
+			</summary>
+			<div class="menu">
+				<a href={reportUrl} target="_blank" rel="noopener noreferrer">{s.report}</a>
+			</div>
+		</details>
+	{/if}
 {/snippet}
 
 {#snippet scrubber()}
@@ -1120,6 +1125,8 @@
 						<span class="time-inline" aria-hidden="true"
 							>{formatTime(sliderValue)} / {formatTime(duration)}</span
 						>
+						<!-- A video has More on its stage. -->
+						{#if !videoUrl}{@render more()}{/if}
 					</div>
 					<div class="compact-controls" part="controls">
 						<button
@@ -1666,6 +1673,11 @@
 	}
 	.menu a:hover {
 		background: var(--pp-ctrl-hover);
+	}
+	/* In the compact head, the 36px button takes no more height than the
+	   title, so the compact heights hold. */
+	.compact-head details {
+		margin: -10px 0;
 	}
 
 	/* ── video: the stage over the compact body ─ */

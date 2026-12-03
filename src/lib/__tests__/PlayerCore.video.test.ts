@@ -16,8 +16,10 @@
  * - the fall back to the MP3 (a playlist that fails, no MSE, the chunk's
  *   own failure modes), from the same point, with the notice shown and
  *   spoken, and the MP3 URL still tagged;
- * - Report in the More disclosure, for audio and video, only with a safe URL;
- * - the transcript panel not offered with a video, the reader still;
+ * - Report in the More disclosure, for audio and video, in the standard and
+ *   compact players, only with a safe URL;
+ * - the transcript panel not offered with a video, the reader still, from a
+ *   Transcript button in the video's controls;
  * - axe, and the strings in German and through overrides.
  *
  * jsdom plays nothing: play() and pause() are stubbed to fire their
@@ -732,9 +734,38 @@ describe('Report', () => {
 		expect(await axe(container, AXE_MEDIA_OPTIONS)).toHaveNoViolations();
 	});
 
-	it('is offered on a video episode too', async () => {
+	it('is offered on a video episode too, on the stage only', async () => {
 		const { container } = await renderVideo();
 		expect(container.querySelector('.video-bar details.more a')?.getAttribute('href')).toBe(REPORT);
+		expect(container.querySelectorAll('details.more')).toHaveLength(1);
+	});
+
+	it('is in the compact player’s head, for an audio episode and a video one', async () => {
+		for (const episode of [makeEpisode({ video: undefined }), makeEpisode()]) {
+			const { container, unmount } = render(PlayerCore, { props: { episode, size: 'compact' } });
+			expect(container.querySelector('video')).toBeNull();
+			const more = container.querySelector('.compact-head details.more') as HTMLDetailsElement;
+			expect(container.querySelectorAll('details.more')).toHaveLength(1);
+			expect(more.querySelector('summary')?.getAttribute('aria-label')).toBe('More options');
+			const link = more.querySelector('a')!;
+			expect(link.textContent).toBe('Report this episode');
+			expect(link.getAttribute('href')).toBe(REPORT);
+			expect(link.getAttribute('target')).toBe('_blank');
+			more.open = true;
+			expect(await axe(container, AXE_MEDIA_OPTIONS)).toHaveNoViolations();
+			unmount();
+		}
+	});
+
+	it('is not in the compact player without a report URL', () => {
+		const { container } = render(PlayerCore, {
+			props: {
+				episode: makeEpisode({ video: undefined, links: { listen: 'https://x.show.fm/e/1' } }),
+				size: 'compact'
+			}
+		});
+		expect(container.querySelector('.compact-head')).not.toBeNull();
+		expect(container.querySelector('details.more')).toBeNull();
 	});
 
 	it('is not offered without a report URL, or with an unsafe one', () => {

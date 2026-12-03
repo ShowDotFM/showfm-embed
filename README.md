@@ -189,15 +189,16 @@ When an episode has a video, the standard player plays it. Nothing changes on th
   - **Quality**: Auto, or one of the video's sizes. Safari picks the size itself, so it has no menu.
   - **Picture in picture**, where the browser offers it.
   - **Full screen**: the whole player, controls included. On an iPhone, the system's own player.
+  - **Transcript**, with `transcript="reader"`: it opens the reader, as on the audio player, and focus comes back to it when the reader closes.
 - **When the video cannot play** (its playlist does not load, or the browser can play neither HLS nor hls.js), the player plays the episode's audio instead, from the same point, and says so where the show's name and date were, and to screen readers: "The video can't play right now. Here's the audio." The play counts as before.
-- **The transcript.** Captions take the place of the transcript under the player, so `transcript="on"` and `"open"` offer no panel with a video. `transcript="reader"` still opens the reader.
+- **The transcript.** Captions take the place of the transcript under the player, so `transcript="on"` and `"open"` offer no panel with a video. `transcript="reader"` still opens the reader, from the Transcript button on the picture.
 - **In an iframe**, Full screen and Picture in picture need `allow="fullscreen; picture-in-picture"` on the `<iframe>`. Without it the buttons are not offered.
 - **A Content Security Policy** must allow the video's host in `connect-src` and `media-src` (hls.js fetches the playlist and its segments), `blob:` in `media-src` (hls.js feeds the video through one), and the video's poster host in `img-src`. hls.js runs without a worker, so `worker-src` needs nothing.
 - From Svelte: `<PlayerCore {episode} videoLayout="fluid" />` lets the picture take the player's whole width at the video's own shape, with the controls under it, for a page of your own. The default, `fixed`, is the embed's layout.
 
 ### Report this episode
 
-When the episode data carries a report link (`links.report`), every player has a More button (three dots) beside Share, with "Report this episode" in it. The link opens show.fm's report form for that episode in a new tab. Without the link there is no More button.
+When the episode data carries a report link (`links.report`), every player has a More button (three dots) with "Report this episode" in it: beside Share in the standard player, on the picture with a video, and after the time in the compact player. The link opens show.fm's report form for that episode in a new tab. Without the link there is no More button.
 
 ### The episode data
 
