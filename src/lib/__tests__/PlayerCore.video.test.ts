@@ -9,6 +9,10 @@
  *   play, attached, then the playlist), with a fake hls.js;
  * - a play asked for before the video is here (a `load="click"` press, or
  *   Play while the video's chunk loads), which plays it once it is;
+ * - another episode in the same player (the app's media tab): its video
+ *   gets its own try, with no notice, no held play and no engine or quality
+ *   choice carried over, while a new object for the same episode changes
+ *   nothing;
  * - captions: offered only when the payload says so, off by default, on by
  *   the viewer's choice and remembered;
  * - the quality menu (Auto and each rendition, Escape, the choice spoken);
@@ -29,6 +33,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { axe } from 'jest-axe';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import PlayerCore from '../PlayerCore.svelte';
 import type { PlayerEpisodeData } from '../types';
 
@@ -440,6 +445,156 @@ describe('a play asked for before the video is here', () => {
 		component.play();
 		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
 		expect(play.mock.contexts).toEqual([container.querySelector('audio')]);
+	});
+});
+
+describe('another episode in the same player', () => {
+	const OTHER_ID = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+	const OTHER_HLS = 'https://v.cdn.media/p/other/master.m3u8';
+	const other = (overrides: Partial<PlayerEpisodeData> = {}) =>
+		makeEpisode({
+			id: OTHER_ID,
+			title: 'Episode Two',
+			video: { url: OTHER_HLS, poster_url: null, width: 1280, height: 720, captions: false },
+			...overrides
+		});
+	const subtitle = (container: HTMLElement) =>
+		container.querySelector('[part="subtitle"]')?.textContent;
+	const NOTICE = 'The video can’t play right now. Here’s the audio.';
+
+	/** Renders a video episode and makes its video fail before any play. */
+	async function failed() {
+		nativeHls();
+		const result = await renderVideo();
+		result.video.dispatchEvent(new Event('error'));
+		await waitFor(() => expect(result.container.querySelector('audio')).not.toBeNull());
+		expect(subtitle(result.container)).toBe(NOTICE);
+		return result;
+	}
+
+	it('gives the next episode’s video its own try, with no notice, after one failed', async () => {
+		const { container, rerender } = await failed();
+		await rerender({ episode: other() });
+		const video = await waitFor(() => {
+			const element = container.querySelector('.video-stage video');
+			if (!element) throw new Error('no video yet');
+			return element;
+		});
+		expect(video.getAttribute('src')).toBe(OTHER_HLS);
+		expect(container.querySelector('audio')).toBeNull();
+		expect(container.querySelector('.body')?.textContent).not.toContain(NOTICE);
+		// Nothing of the last episode's play: Play, at the start.
+		expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+		expect(container.querySelector('.time-inline')).toHaveTextContent('0:00 / 2:00');
+	});
+
+	it('shows an audio-only episode without the last one’s notice', async () => {
+		const { container, rerender } = await failed();
+		await rerender({ episode: other({ video: null }) });
+		expect(container.querySelector('audio')).not.toBeNull();
+		expect(subtitle(container)).toBe('The Show  ·  Jul 1, 2026');
+	});
+
+	it('keeps the fall back for a new object of the same episode', async () => {
+		const { container, rerender } = await failed();
+		await rerender({ episode: makeEpisode() });
+		await tick();
+		expect(container.querySelector('video')).toBeNull();
+		expect(container.querySelector('audio')).not.toBeNull();
+		expect(subtitle(container)).toBe(NOTICE);
+	});
+
+	it('switches an audio episode mid-play to the next one paused at the start', async () => {
+		const { container, rerender } = render(PlayerCore, {
+			props: { episode: makeEpisode({ video: undefined }) }
+		});
+		const audio = container.querySelector('audio')!;
+		await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+		await screen.findByRole('button', { name: 'Pause' });
+		Object.defineProperty(audio, 'currentTime', { configurable: true, value: 42 });
+		audio.dispatchEvent(new Event('timeupdate'));
+		await waitFor(() => expect(container.querySelector('.times')).toHaveTextContent('0:42'));
+		const next = other({
+			video: null,
+			audio: {
+				url: 'https://media.podcasterplus.com/two.mp3',
+				content_type: 'audio/mpeg',
+				duration_seconds: 90
+			}
+		});
+		await rerender({ episode: next });
+		// The same <audio>, with the next episode's source (the browser pauses it).
+		expect(container.querySelector('audio')).toBe(audio);
+		expect(audio.getAttribute('src')).toBe('https://media.podcasterplus.com/two.mp3?src=embed');
+		expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+		expect(container.querySelector('.times')).toHaveTextContent('0:001:30');
+		expect(container.querySelector('[part="error"]')).toBeNull();
+		expect(container.querySelector('[part="subtitle"]')).toHaveTextContent('The Show');
+		// It plays as before when asked.
+		await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+		expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+		expect(play.mock.contexts).toEqual([audio, audio]);
+	});
+
+	it('drops the last episode’s error card and duration, for audio too', async () => {
+		const { container, rerender } = render(PlayerCore, {
+			props: { episode: makeEpisode({ video: undefined }) }
+		});
+		const audio = container.querySelector('audio')!;
+		Object.defineProperty(audio, 'duration', { configurable: true, value: 300 });
+		audio.dispatchEvent(new Event('loadedmetadata'));
+		await waitFor(() => expect(container.querySelector('.times')).toHaveTextContent('5:00'));
+		audio.dispatchEvent(new Event('error'));
+		await waitFor(() => expect(container.querySelector('[part="error"]')).not.toBeNull());
+		await rerender({ episode: other({ video: null }) });
+		expect(container.querySelector('[part="error"]')).toBeNull();
+		expect(container.querySelector('audio')).not.toBeNull();
+		expect(container.querySelector('.times')).toHaveTextContent('0:002:00');
+	});
+
+	it('plays nothing on a play held for the last episode', async () => {
+		const { container, component, rerender } = render(PlayerCore, {
+			props: { episode: makeEpisode() }
+		});
+		// Asked for before the first episode's video is here, then another episode.
+		component.play();
+		await rerender({ episode: other({ video: null }) });
+		const audio = container.querySelector('audio')!;
+		expect(audio).not.toBeNull();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(play).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+	});
+
+	it('stops hls.js and forgets the quality choice, even at the same URL', async () => {
+		const { container, rerender } = await renderVideo();
+		await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+		await screen.findByRole('button', { name: 'Pause' });
+		const first = hlsState.instances[0];
+		first.emit('hlsManifestParsed', {
+			levels: [
+				{ height: 360, bitrate: 800_000 },
+				{ height: 720, bitrate: 2_400_000 }
+			]
+		});
+		await fireEvent.click(await waitFor(() => button(controls(container), /^Quality/)));
+		await fireEvent.click(button(controls(container), '720p'));
+		expect(first.currentLevel).toBe(1);
+		const before = first.media;
+		await rerender({ episode: other({ video: { ...makeEpisode().video!, url: HLS_URL } }) });
+		await waitFor(() => expect(first.destroyed).toBe(true));
+		await waitFor(() => {
+			const video = container.querySelector('video');
+			if (!video || video === before) throw new Error('no new video yet');
+		});
+		// The new episode starts paused, with no quality menu until its playlist is in.
+		expect(() => button(controls(container), /^Quality/)).toThrow();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+		await waitFor(() => expect(hlsState.instances).toHaveLength(2));
+		const second = hlsState.instances[1];
+		expect(second.currentLevel).toBe(-1);
+		expect(second.media).toBe(container.querySelector('video'));
+		expect(second.media).not.toBe(first.media);
 	});
 });
 

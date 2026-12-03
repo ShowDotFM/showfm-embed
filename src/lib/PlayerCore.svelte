@@ -234,6 +234,20 @@
 	const videoUrl = $derived(
 		size === 'standard' && !videoFailed ? safeUrl(episode.video?.url) : null
 	);
+	// The episode by its id: a new object for the same episode changes nothing.
+	const episodeId = $derived(episode.id);
+	// A new episode starts afresh (the app's media tab reuses one player): its
+	// video gets its own try, with no notice and no play held over, and the
+	// last one's play state goes with it. A media element that is replaced
+	// or given a new source pauses without a word to the player. Before the
+	// DOM updates, so the new episode's stage or <audio> is what renders.
+	$effect.pre(() => {
+		void episodeId;
+		videoFailed = hasError = blocked = isPlaying = isBuffering = playAsked = false;
+		notice = '';
+		metadataDuration = null;
+		currentTime = 0;
+	});
 
 	// In the reader the player is compact, pinned at the top (frames 2d, 2e).
 	// A video's controls are the compact row under the stage.
@@ -345,10 +359,12 @@
 	// `fallback`, which turns this player back into the audio player with its
 	// notice where the show's name and date go, then plays the audio from
 	// the same point. A chunk that does not load falls back with no notice.
-	// It mounts again for a new episode.
+	// It mounts again for a new episode, even at the same URL: the engine,
+	// its quality choice and its state are the episode's alone.
 	$effect(() => {
 		const target = stageEl;
 		const url = videoUrl;
+		void episodeId;
 		if (!target || !url) return;
 		let live = true;
 		const fallback = (message: string) => {
