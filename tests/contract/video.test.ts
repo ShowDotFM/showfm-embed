@@ -22,6 +22,9 @@ const VIDEO = CHUNKS.find((file) => file.startsWith('video-'))!;
 const HLS = CHUNKS.find((file) => file.startsWith('hls-'))!;
 const read = (file: string) => readFileSync(resolve(DIST, 'cdn/chunks', file), 'utf-8');
 const REGISTRY = Symbol.for('showfm.chunks.v1');
+// The specifier is a variable so type-checking does not need dist/ to exist:
+// CI runs svelte-check before the build.
+const BUILT_ENTRY = '../../dist/index.js';
 
 type Factory = (require: (name: string) => unknown, exports: Record<string, unknown>) => void;
 
@@ -89,7 +92,7 @@ describe('the npm root', () => {
 		const registry = ((globalThis as unknown as Record<symbol, Record<string, Factory>>)[
 			REGISTRY
 		] ??= {});
-		await import(/* @vite-ignore */ '../../dist/index.js');
+		await import(/* @vite-ignore */ BUILT_ENTRY);
 		const standIn: Record<string, unknown> = {};
 		registry[`chunks/${HLS}`](() => ({}), standIn);
 		expect(standIn.default).toBeUndefined();
