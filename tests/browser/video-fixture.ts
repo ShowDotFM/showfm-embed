@@ -14,7 +14,7 @@
  * Generated media only: no real episode is ever used.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +22,14 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 /** Where the fixture is made: under node_modules, so nothing is committed. */
 export const VIDEO_FIXTURE = resolve(ROOT, 'node_modules/.cache/showfm-video-fixture');
 export const SECONDS = 6;
+
+/** The AAC encoder's delay: 1024 samples at 44.1 kHz, in seconds. */
+const AAC_DELAY = String(1024 / 44_100);
+/**
+ * Written to the marker once the fixture is made. Raise it whenever the
+ * fixture changes, so a cached one from before is made again.
+ */
+const FIXTURE_VERSION = '2';
 
 const RENDITIONS = [
 	{ name: '360', width: 640, height: 360, bitrate: 800_000 },
@@ -43,6 +51,14 @@ function makePackage(dir: string) {
 			'lavfi',
 			'-i',
 			`testsrc2=size=${rendition.width}x${rendition.height}:rate=24`,
+			// The tone starts AAC_DELAY late, so its encoder delay lands at
+			// zero with the first frame and both tracks start together. Left
+			// 23 ms apart, hls.js seeks over the gap as playback starts, and
+			// Linux WebKit's media pipeline (GStreamer, which Playwright's
+			// WebKit plays MSE through) can deadlock on that seek, hanging
+			// the page for good.
+			'-itsoffset',
+			AAC_DELAY,
 			'-f',
 			'lavfi',
 			'-i',
@@ -164,11 +180,11 @@ async function bundleHarness(dir: string) {
 
 export default async function globalSetup() {
 	const marker = resolve(VIDEO_FIXTURE, 'ready');
-	if (!existsSync(marker)) {
+	if (!existsSync(marker) || readFileSync(marker, 'utf8') !== FIXTURE_VERSION) {
 		rmSync(VIDEO_FIXTURE, { recursive: true, force: true });
 		mkdirSync(VIDEO_FIXTURE, { recursive: true });
 		makePackage(VIDEO_FIXTURE);
-		writeFileSync(marker, '');
+		writeFileSync(marker, FIXTURE_VERSION);
 	}
 	// The harness follows the source, so it is built on every run.
 	await bundleHarness(VIDEO_FIXTURE);
