@@ -2,7 +2,7 @@
 	{
 		"name": "dist/cdn/v1.js (the classic script, gzipped)",
 		"path": "dist/cdn/v1.js",
-		"limit": "31.5 KB",
+		"limit": "31.6 KB",
 		"gzip": true
 	},
 	{

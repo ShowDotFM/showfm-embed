@@ -4,8 +4,9 @@
  * This is the file served as /player/v1.js. It started as the build the
  * show.fm app used before the player moved here, option for option. Since
  * 1.1 it minifies the component CSS and uses terser, to stay inside the
- * 31.5 kB budget (30 kB until 1.7 added the transcript reader, 31 kB until
- * 1.8 added video mode's stage and the More menu).
+ * 31.6 kB budget (30 kB until 1.7 added the transcript reader, 31 kB until
+ * 1.8 added video mode's stage, the More menu and a fresh start for each
+ * episode a player is handed).
  * configFile: false keeps it independent of svelte.config.js: only this
  * build (and the ESM build) compiles with customElement: true.
  * Versioning: compatible changes update v1.js in place; breaking player
