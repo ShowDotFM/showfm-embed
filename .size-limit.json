@@ -32,7 +32,7 @@
 	{
 		"name": "dist/cdn/chunks/booking-*.js (the booking form and the thank-you message, loaded by v1.js when a <showfm-booking> or a <showfm-booking-receipt> appears, gzipped)",
 		"path": "dist/cdn/chunks/booking-*.js",
-		"limit": "39.9 KB",
+		"limit": "40.1 KB",
 		"gzip": true
 	},
 	{

@@ -364,6 +364,40 @@ export function createBooking(options: BookingOptions) {
 		if (told) error = told;
 	}
 
+	// ── The words beside the two consents ─────────────────────────────────
+	// A tick stands for the sentence it was given beside. When that sentence
+	// reads differently (another language, other wording from the page), the
+	// tick is asked for again; the same words given again change nothing.
+	const words = steady(() => {
+		const strings = options.strings();
+		return [
+			formatString(strings.legalAgree, {
+				terms: strings.termsOfService,
+				privacy: strings.privacyPolicy
+			}),
+			strings.guestsInformed
+		];
+	});
+	let read = words();
+	$effect(() => {
+		const now = words();
+		const before = read;
+		read = now;
+		untrack(() => {
+			const strings = options.strings();
+			let told = '';
+			if (fields.legal && before[0] !== now[0]) {
+				fields.legal = false;
+				told = strings.legalRequired;
+			}
+			if (fields.guestsInformed && before[1] !== now[1]) {
+				fields.guestsInformed = false;
+				told += (told && ' ') + strings.error_guests_not_informed;
+			}
+			if (told && view === 'flow') error = told;
+		});
+	});
+
 	// ── Another link ──────────────────────────────────────────────────────
 	// The visitor's choices belong to one link on one host. When the page
 	// names another, the form starts again; a confirmation stays when the

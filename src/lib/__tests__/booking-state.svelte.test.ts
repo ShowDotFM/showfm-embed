@@ -7,7 +7,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBooking, type Booking, type BookingOptions } from '../booking/state.svelte';
-import { BOOKING_EN } from '../booking/strings';
+import { BOOKING_DE, BOOKING_EN, type BookingStrings } from '../booking/strings';
 import { TIME_FORMAT_KEY } from '../booking/time';
 import type { BookingRequestedDetail } from '../booking/types';
 import {
@@ -1987,5 +1987,189 @@ describe('a form taken out of the page while a request is unanswered', () => {
 		expect(mock.sent).toHaveLength(2);
 		expect(booking.sending).toBe('idle');
 		expect(vi.getTimerCount()).toBe(0);
+	});
+});
+
+describe('the words beside a ticked consent', () => {
+	const LINK = { allow_additional_guests: true, max_additional_guests: 2 };
+	const QUESTION = { key: 'topic', label: 'Topic', type: 'text' as const, placeholder: null };
+	/** What the page gives the form, as values a test can change. */
+	let language = $state<'en' | 'de' | 'fr'>('en');
+	let wording = $state.raw<BookingStrings>(BOOKING_EN);
+	beforeEach(() => {
+		language = 'en';
+		wording = BOOKING_EN;
+	});
+	const live: Partial<BookingOptions> = { language: () => language, strings: () => wording };
+	/** The page turns to German: the form's language and all its words. */
+	const german = () => {
+		language = 'de';
+		wording = BOOKING_DE;
+	};
+
+	/** A form at the details with a guest, an answer and both consents ticked. */
+	async function consented(submit: BookingMock['submit'] = [accepted()]) {
+		const started = await start(
+			bookingMock({ data: linkData({ ...LINK, custom_fields: [QUESTION] }), submit }),
+			live
+		);
+		await toDetails(started);
+		const { booking } = started;
+		fill(booking);
+		booking.setAnswer('topic', 'Engines');
+		booking.setGuests([{ name: 'Charles Babbage', email: 'charles@example.test' }]);
+		booking.setGuestsInformed(true);
+		flushSync();
+		return started;
+	}
+
+	it('asks for the legal tick again in the new language, and says so there', async () => {
+		const { booking } = await consented();
+		booking.setGuestsInformed(false);
+		german();
+		await settle();
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.error).toBe(BOOKING_DE.legalRequired);
+	});
+
+	it('asks for the extra guests’ consent again in the new language, and says so there', async () => {
+		const { booking } = await consented();
+		booking.setLegal(false);
+		german();
+		await settle();
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.error).toBe(BOOKING_DE.error_guests_not_informed);
+	});
+
+	it('asks for both again when both were ticked, and says each once', async () => {
+		const { booking } = await consented();
+		german();
+		await settle();
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.error).toBe(
+			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed}`
+		);
+	});
+
+	it.each([
+		['its sentence', { legalAgree: 'I accept the {terms} and the {privacy}.' }],
+		['the name of the terms', { termsOfService: 'House Rules' }],
+		['the name of the privacy policy', { privacyPolicy: 'Data Notice' }]
+	])(
+		'asks for the legal tick again when the page words %s differently, and leaves the other consent',
+		async (_name, change) => {
+			const { booking } = await consented();
+			wording = { ...BOOKING_EN, ...change };
+			await settle();
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.fields.guestsInformed).toBe(true);
+			expect(booking.error).toBe(BOOKING_EN.legalRequired);
+		}
+	);
+
+	it('asks for the extra guests’ consent again when the page words it differently, and leaves the legal tick', async () => {
+		const { booking } = await consented();
+		wording = { ...BOOKING_EN, guestsInformed: 'They know, and I may share their addresses.' };
+		await settle();
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.fields.legal).toBe(true);
+		expect(booking.error).toBe(BOOKING_EN.error_guests_not_informed);
+	});
+
+	it('clears nothing when the page gives the same words again, other words elsewhere, or a language that reads the same', async () => {
+		const { booking } = await consented();
+		wording = { ...BOOKING_EN };
+		await settle();
+		wording = { ...BOOKING_EN, selectTime: 'Pick a time', legalRequired: 'Tick the box, please.' };
+		await settle();
+		language = 'fr';
+		await settle();
+		expect(booking.fields.legal).toBe(true);
+		expect(booking.fields.guestsInformed).toBe(true);
+		expect(booking.error).toBe('');
+	});
+
+	it('keeps the step, the day, the time, the name and the answers through a change of language', async () => {
+		const { booking, mock } = await consented();
+		const slot = booking.selectedSlot;
+		const reads = mock.requests.length;
+		german();
+		await settle();
+		expect(booking.step).toBe('form');
+		expect(booking.selectedDate).toBe(DAY);
+		expect(booking.selectedSlot).toBe(slot);
+		expect(booking.fields.name).toBe('Ada Lovelace');
+		expect(booking.fields.email).toBe('ada@example.test');
+		expect(booking.fields.answers).toEqual({ topic: 'Engines' });
+		expect(booking.fields.guests).toEqual([
+			{ name: 'Charles Babbage', email: 'charles@example.test' }
+		]);
+		expect(mock.requests).toHaveLength(reads);
+	});
+
+	it('says nothing of boxes that were not ticked', async () => {
+		const { booking } = await consented();
+		booking.setLegal(false);
+		booking.setGuestsInformed(false);
+		german();
+		await settle();
+		expect(booking.error).toBe('');
+	});
+
+	it('sends nothing until the boxes are ticked again', async () => {
+		const { booking, mock } = await consented();
+		german();
+		await settle();
+		await booking.submit();
+		expect(mock.sent).toEqual([]);
+		expect(booking.error).toBe(BOOKING_DE.legalRequired);
+
+		booking.setLegal(true);
+		booking.setGuestsInformed(true);
+		await booking.submit();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].additional_guests_informed).toBe(true);
+		expect(mock.sent[0].legal_acceptance.terms_accepted).toBe(true);
+		expect(booking.view).toBe('success');
+	});
+
+	it('does not touch a request already sent: the ticks wait, and it goes again as it was', async () => {
+		const { booking, mock } = await consented(['drop', 'drop', 'drop', accepted()]);
+		await booking.submit();
+		expect(booking.sending).toBe('unresolved');
+
+		german();
+		await settle();
+		expect(booking.fields.legal).toBe(true);
+		expect(booking.fields.guestsInformed).toBe(true);
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(mock.sent[3]).toEqual(mock.sent[0]);
+		expect(mock.sent[3].additional_guests_informed).toBe(true);
+		expect(booking.view).toBe('success');
+		expect(booking.error).toBe('');
+	});
+
+	it('asks for the ticks again once a request that was waiting is refused', async () => {
+		const { booking, mock } = await consented([
+			'drop',
+			'drop',
+			'drop',
+			refusal(409, 'session_full')
+		]);
+		await booking.submit();
+		german();
+		await settle();
+		await booking.submit();
+		await settle();
+		expect(mock.sent).toHaveLength(4);
+		expect(booking.sending).toBe('idle');
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.error).toBe(
+			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed}`
+		);
 	});
 });

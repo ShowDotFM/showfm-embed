@@ -1738,6 +1738,44 @@ test.describe('the Svelte form, given the link’s data by its page', () => {
 	});
 });
 
+test('a change of language asks for the legal tick again, in the new language, and nothing goes before it', async ({
+	page
+}) => {
+	const AGREE =
+		'Bitte stimmen Sie den Nutzungsbedingungen zu und nehmen Sie die Datenschutzerklärung zur Kenntnis.';
+	const mock = bookingMock();
+	const form = await open(page, { mock });
+	await toDetails(form);
+	await fill(form);
+	await expect(form.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+
+	await form.evaluate((element) => element.setAttribute('lang', 'de'));
+	const box = form.getByRole('checkbox', { name: /^Ich stimme den/ });
+	await expect(box).toBeVisible();
+	await expect(box).not.toBeChecked();
+	const told = form.getByRole('status').filter({ hasText: AGREE });
+	await expect(told).toHaveCount(1);
+	await expect(told).toBeVisible();
+	await expect(form.getByRole('alert')).toHaveCount(0);
+	// The rest of the visitor's work is as it was.
+	await expect(form.getByRole('heading', { name: 'Geben Sie Ihre Angaben ein' })).toBeVisible();
+	await expect(form.getByRole('textbox', { name: 'Name' }).first()).toHaveValue('Ada Lovelace');
+	await expect(form.locator('.bk-chosen-time')).toBeVisible();
+	await expectNoAxeViolations(page);
+
+	// Nothing goes without the tick.
+	await form.getByRole('button', { name: 'Interview planen' }).click();
+	await page.clock.runFor(200);
+	expect(mock.sent).toEqual([]);
+
+	await box.check();
+	await form.getByRole('button', { name: 'Interview planen' }).click();
+	await expect(form.getByRole('heading', { name: 'Buchungsanfrage gesendet!' })).toBeVisible();
+	expect(mock.sent).toHaveLength(1);
+	expect(mock.sent[0].legal_acceptance.terms_accepted).toBe(true);
+	expect(mock.sent[0].start_time).toBe('2026-12-26T09:00:00.000Z');
+});
+
 test.describe('sends no referrer', () => {
 	// A page that asks for its whole address to be sent with every request.
 	const WHOLE = '<meta name="referrer" content="unsafe-url">';
