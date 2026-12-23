@@ -79,3 +79,13 @@ export type { TranscriptStringKey, TranscriptStrings } from './transcript-string
 export { VIDEO_STRING_MAX_LENGTHS } from './video-strings.js';
 export type { VideoStringKey, VideoStrings } from './video-strings.js';
 export type { ElementStringKey, ElementStrings } from './element-strings.js';
+export { BOOKING_CONTRACT } from './booking/types.js';
+export type {
+	BookingBookableRange,
+	BookingCustomField,
+	BookingLegal,
+	BookingLink,
+	BookingLinkData,
+	BookingResearchField,
+	BookingShow
+} from './booking/types.js';

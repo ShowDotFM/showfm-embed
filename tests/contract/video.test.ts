@@ -6,7 +6,7 @@
  *   chunk's, and hls.js is a chunk of its own that only the video chunk asks
  *   for. v1.js does carry the More menu's Report, which audio has too.
  * - hls.js shares nothing with v1.js, so it can load on its own.
- * - The npm root inlines every chunk but hls.js: it registers a stand-in
+ * - The npm root inlines every chunk but hls.js and the booking form: it registers a stand-in
  *   whose `load()` imports the chunk file, so an audio-only bundle never
  *   carries hls.js. The stand-in gives the real module.
  */
@@ -78,9 +78,10 @@ describe('the hls.js chunk', () => {
 });
 
 describe('the npm root', () => {
-	it('inlines every chunk but hls.js', () => {
+	it('inlines every chunk but hls.js and the booking form', () => {
 		for (const file of CHUNKS) {
-			if (file === HLS) continue;
+			// The booking form is deferred as well (booking.test.ts).
+			if (file === HLS || file.startsWith('booking-')) continue;
 			expect(ROOT, file).toContain(read(file).trimEnd());
 		}
 		expect(ROOT).not.toContain(read(HLS).trimEnd().slice(0, 4000));

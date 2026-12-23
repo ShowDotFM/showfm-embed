@@ -4,7 +4,7 @@
  *   dist/svelte/    Svelte 5 source and pure modules (svelte-package)
  *   dist/cdn/v1.js  classic script that registers the elements (vite.cdn.config.ts)
  *   dist/cdn/chunks/*.js  lazy chunks v1.js loads next to itself (the episode list, the play
- *                   button, the transcript, the video mode and hls.js)
+ *                   button, the transcript, the video mode, hls.js and the booking form)
  *   dist/cdn/click-loader.js  the inline load="click" loader (vite.loader.config.ts)
  *   dist/cdn/click-loader-local.js  the same loader for self-hosters, with no CDN default
  *   dist/cdn/v1-fallback.css  optional styles for elements before they upgrade
@@ -85,21 +85,58 @@ const CHUNK_REGISTRY = "globalThis[Symbol.for('showfm.chunks.v1')]";
 const chunkFiles = readdirSync('dist/cdn/chunks')
 	.filter((file) => file.endsWith('.js'))
 	.sort();
+//
+// The booking form is deferred too: a page with no booking element should
+// not carry it. Its stand-in gives each mount function at once and imports
+// the chunk file behind it, so the element's stub (lazy-element.ts) works
+// as it does with any chunk.
 /** @param {string} file */
 const deferred = (file) => file.startsWith('hls-');
+/** @param {string} file */
+const deferredMounts = (file) => file.startsWith('booking-');
+const BOOKING_MOUNTS = ['mountBooking', 'mountBookingReceipt'];
 const chunks = chunkFiles.map((file) =>
-	deferred(file)
+	deferredMounts(file)
 		? [
 				`\t(${CHUNK_REGISTRY} ||= {})[${JSON.stringify(`chunks/${file}`)}] ||= function (require, exports) {`,
 				'\t\tlet loading;',
-				`\t\texports.load = () => (loading ||= import(${JSON.stringify(`./cdn/chunks/${file}`)}).then(() => {`,
+				`\t\tconst load = () => (loading ||= import(${JSON.stringify(`./cdn/chunks/${file}`)}).then(() => {`,
 				'\t\t\tconst loaded = {};',
 				`\t\t\t${CHUNK_REGISTRY}[${JSON.stringify(`chunks/${file}`)}](require, loaded);`,
 				'\t\t\treturn loaded;',
 				'\t\t}));',
+				`\t\tfor (const name of ${JSON.stringify(BOOKING_MOUNTS)}) {`,
+				'\t\t\texports[name] = (host) => {',
+				'\t\t\t\tlet connection;',
+				'\t\t\t\tlet connected = true;',
+				'\t\t\t\tload().then(',
+				'\t\t\t\t\t(loaded) => {',
+				'\t\t\t\t\t\tconnection = loaded[name](host);',
+				'\t\t\t\t\t\tif (!connected) connection(false);',
+				'\t\t\t\t\t},',
+				'\t\t\t\t\t// The chunk did not load: the element keeps its fallback.',
+				'\t\t\t\t\t() => {}',
+				'\t\t\t\t);',
+				'\t\t\t\treturn (state) => {',
+				'\t\t\t\t\tconnected = state;',
+				'\t\t\t\t\tconnection?.(state);',
+				'\t\t\t\t};',
+				'\t\t\t};',
+				'\t\t}',
 				'\t};'
 			].join('\n')
-		: readFileSync(`dist/cdn/chunks/${file}`, 'utf-8').trimEnd()
+		: deferred(file)
+			? [
+					`\t(${CHUNK_REGISTRY} ||= {})[${JSON.stringify(`chunks/${file}`)}] ||= function (require, exports) {`,
+					'\t\tlet loading;',
+					`\t\texports.load = () => (loading ||= import(${JSON.stringify(`./cdn/chunks/${file}`)}).then(() => {`,
+					'\t\t\tconst loaded = {};',
+					`\t\t\t${CHUNK_REGISTRY}[${JSON.stringify(`chunks/${file}`)}](require, loaded);`,
+					'\t\t\treturn loaded;',
+					'\t\t}));',
+					'\t};'
+				].join('\n')
+			: readFileSync(`dist/cdn/chunks/${file}`, 'utf-8').trimEnd()
 );
 writeFileSync(
 	'dist/index.js',

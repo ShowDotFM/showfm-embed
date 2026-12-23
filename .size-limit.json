@@ -30,6 +30,12 @@
 		"gzip": true
 	},
 	{
+		"name": "dist/cdn/chunks/booking-*.js (the booking form and the thank-you message, loaded by v1.js when a <showfm-booking> or a <showfm-booking-receipt> appears, gzipped)",
+		"path": "dist/cdn/chunks/booking-*.js",
+		"limit": "4 KB",
+		"gzip": true
+	},
+	{
 		"name": "dist/cdn/chunks/hls-*.js (hls.js, loaded by the video chunk on the first play of a video, everywhere but Safari and iOS, gzipped)",
 		"path": "dist/cdn/chunks/hls-*.js",
 		"limit": "185 KB",

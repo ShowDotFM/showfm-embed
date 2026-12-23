@@ -14,7 +14,15 @@
  */
 import { fileURLToPath } from 'node:url';
 import { minify } from 'terser';
-import { defineConfig, transformWithEsbuild, type Plugin } from 'vite';
+import {
+	build,
+	defineConfig,
+	transformWithEsbuild,
+	type Plugin,
+	type Rollup,
+	type UserConfig
+} from 'vite';
+
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
 /**
@@ -60,7 +68,9 @@ const lazyLocales = {
 const noHydration: Plugin = {
 	name: 'no-hydration',
 	transform(code, id) {
-		if (!id.replace(/\\/g, '/').endsWith('/svelte/src/internal/client/dom/hydration.js'))
+		if (
+			!id.split('?')[0].replace(/\\/g, '/').endsWith('/svelte/src/internal/client/dom/hydration.js')
+		)
 			return null;
 		const pinned = code
 			.replace('export let hydrating = false;', 'export const hydrating = false;')
@@ -108,6 +118,48 @@ const unscopedStyles: Plugin = {
 		return { code: unscoped, map: null };
 	}
 };
+
+/**
+ * The booking chunk's own copies. A chunk may share code with v1.js only
+ * (classicChunks below fails the build otherwise), and Rollup moves a module
+ * that two chunks import into a third file. The booking form is written as
+ * ordinary Svelte, for apps that render it on the server, so it uses
+ * `{#each}` and other pieces of the runtime that v1.js does not hold and
+ * another chunk may.
+ *
+ * So every module the booking chunk reaches that v1.js does not hold is
+ * given an id of its own (a query on its path), which makes it the booking
+ * chunk's alone: Rollup then has nothing to share. What v1.js holds (the
+ * runtime's core, its signals, the shared modules) is still imported from
+ * v1.js, one copy for the page. The copies are pieces of the runtime that
+ * v1.js runs none of, so they keep no state v1.js reads.
+ *
+ * Which modules v1.js holds is only known once Rollup has shaken the tree,
+ * so the build runs twice: a first pass that writes nothing and lists them
+ * (`modulesInV1` below), then the real one.
+ *
+ * A module v1.js holds stays there whole, so a function in it that only the
+ * booking chunk calls is added to v1.js. That is why the form sets `value`
+ * and listens for `input` itself: `bind:value` would add its wiring to
+ * v1.js. Check `pnpm size` for v1.js after any change to the form.
+ */
+const OWN_COPY = 'showfm-booking';
+const ownCopy = (id: string) => `${id}${id.includes('?') ? '&' : '?'}${OWN_COPY}`;
+const withoutOwnCopy = (id: string) => id.replace(new RegExp(`[?&]${OWN_COPY}$`), '');
+const BOOKING_ENTRY = /\/src\/lib\/booking\.svelte\.ts$/;
+
+const bookingOwnCopies = (inV1: Set<string>): Plugin => ({
+	name: 'booking-own-copies',
+	enforce: 'pre',
+	async resolveId(source, importer, options) {
+		if (!importer) return null;
+		const from = withoutOwnCopy(importer);
+		if (from === importer && !BOOKING_ENTRY.test(importer.replace(/\\/g, '/'))) return null;
+		const resolved = await this.resolve(source, from, { ...options, skipSelf: true });
+		if (!resolved || resolved.external || resolved.id.startsWith('\0')) return resolved;
+		return inV1.has(resolved.id) ? resolved : { ...resolved, id: ownCopy(resolved.id) };
+	}
+});
 
 /** Where every lazy chunk registers itself, shared by every copy on the page. */
 const CHUNK_REGISTRY = "Symbol.for('showfm.chunks.v1')";
@@ -174,11 +226,16 @@ const classicChunks: Plugin = {
 	}
 };
 
-export default defineConfig({
+/**
+ * The build's options. `inV1` is null for the first pass, which only lists
+ * what v1.js holds: it writes nothing, so it skips the wrapping and the
+ * minifying, and Rollup may share modules between chunks there.
+ */
+const cdnBuild = (inV1: Set<string> | null): UserConfig => ({
 	plugins: [
 		lazyLocales,
+		...(inV1 ? [bookingOwnCopies(inV1), classicChunks] : []),
 		noHydration,
-		classicChunks,
 		unscopedStyles,
 		svelte({
 			configFile: false,
@@ -191,7 +248,8 @@ export default defineConfig({
 			// need no custom-element wrapper; their CSS still goes into the
 			// shadow root they are mounted in.
 			dynamicCompileOptions: ({ filename }) =>
-				/\/(EpisodeList|PlayButton|MiniPlayer|Transcript|VideoControls)\.svelte$/.test(filename)
+				/\/(EpisodeList|PlayButton|MiniPlayer|Transcript|VideoControls)\.svelte$/.test(filename) ||
+				/\/booking\/[A-Za-z]+\.svelte$/.test(filename)
 					? { customElement: false, css: 'injected' }
 					: undefined
 		})
@@ -225,3 +283,26 @@ export default defineConfig({
 		terserOptions: { ecma: 2020, compress: { passes: 2 } }
 	}
 });
+
+/** Every module with code in v1.js, from a pass that writes nothing. */
+async function modulesInV1(): Promise<Set<string>> {
+	const options = cdnBuild(null);
+	const result = await build({
+		...options,
+		configFile: false,
+		logLevel: 'warn',
+		build: { ...options.build, write: false, minify: false }
+	});
+	const outputs = (Array.isArray(result) ? result : [result]) as { output: Rollup.OutputChunk[] }[];
+	const entry = outputs
+		.flatMap(({ output }) => output)
+		.find((file) => file.type === 'chunk' && file.isEntry);
+	if (!entry) throw new Error('modulesInV1: the first pass has no entry chunk');
+	return new Set(
+		Object.entries(entry.modules)
+			.filter(([, module]) => module.renderedLength > 0)
+			.map(([id]) => id)
+	);
+}
+
+export default defineConfig(async () => cdnBuild(await modulesInV1()));
