@@ -1,7 +1,7 @@
 /**
  * Compile-only fixture: proves the published react typings make
- * <showfm-player>, <showfm-episodes>, <showfm-play> and <showfm-transcript> typed JSX
- * elements.
+ * <showfm-player>, <showfm-episodes>, <showfm-play>, <showfm-transcript>,
+ * <showfm-booking> and <showfm-booking-receipt> typed JSX elements.
  * CI runs `pnpm jsx:check` after the build, so the package resolves through
  * its own exports map.
  */
@@ -118,3 +118,44 @@ export const transcript = (
 
 // @ts-expect-error transcript is 'on' or 'open'
 export const wrongTranscript = <showfm-player transcript="yes" />;
+
+export const booking = (
+	<showfm-booking link="test-signal/guest-interview" theme="dark" accent="#0ea5e9" lang="de">
+		<a href="https://book.show.fm/test-signal/guest-interview">Book a time</a>
+	</showfm-booking>
+);
+
+export const bookingByAddress = (
+	<showfm-booking link="https://book.show.fm/test-signal/guest-interview" />
+);
+
+// @ts-expect-error theme is 'light' or 'dark'
+export const wrongBookingTheme = <showfm-booking link="test-signal/guest-interview" theme="auto" />;
+
+// @ts-expect-error the booking form has no load="click"
+export const bookingOnClick = <showfm-booking link="test-signal/guest-interview" load="click" />;
+
+export const receipt = <showfm-booking-receipt theme="light" accent="#0ea5e9" lang="fr" />;
+
+// @ts-expect-error the thank-you message takes no link
+export const receiptWithLink = <showfm-booking-receipt link="test-signal/guest-interview" />;
+
+// The booking events are typed wherever they are heard.
+export function listen(element: HTMLElement) {
+	document.addEventListener('showfm:booking-requested', (event) => {
+		const receipt: string | null = event.detail.receipt;
+		const redirecting: boolean = event.detail.redirecting;
+		// @ts-expect-error the event carries nothing else
+		void event.detail.guest;
+		return [receipt, redirecting];
+	});
+	element.addEventListener('showfm:booking-receipt', (event) => {
+		const state: 'shown' | 'generic' = event.detail.state;
+		return state;
+	});
+	window.addEventListener('showfm:booking-receipt', (event) => event.detail.state);
+	const form = document.querySelector('showfm-booking');
+	if (form) form.strings = { bookAnother: 'Pick another time' };
+	// @ts-expect-error not one of the booking form's strings
+	if (form) form.strings = { nonsense: 'x' };
+}

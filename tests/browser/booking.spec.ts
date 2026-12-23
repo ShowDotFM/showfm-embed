@@ -1,0 +1,1337 @@
+/**
+ * <showfm-booking> and <showfm-booking-receipt> in Chromium, Firefox and
+ * WebKit, against the built v1.js and its booking chunk and a mock of the
+ * booking host (booking-harness.ts).
+ *
+ * - The two layouts and their card sizes, and the width they switch at.
+ * - Where the focus goes at each step, and the whole form by keyboard.
+ * - 320px wide, and text at 200%.
+ * - Every state: axe, its link to the booking page, and every text colour
+ *   and background from the element's palette at WCAG AA.
+ * - What happens after a request: the confirmation, the notice before
+ *   another site's page, the same site's page, and a form inside a frame.
+ * - The thank-you message.
+ *
+ * No test may reach a host it did not mock.
+ */
+import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
+import { expectNoAxeViolations } from './axe';
+import {
+	BOOKING_ORIGIN,
+	DAY,
+	PAGE_ORIGIN,
+	accepted,
+	bookingMock,
+	bookingTag,
+	linkData,
+	refusal,
+	serveBooking,
+	type BookingMock,
+	type BookingPage
+} from './booking-harness';
+
+test.use({ timezoneId: 'Europe/London', locale: 'en-GB' });
+
+const PAGE_URL = `${BOOKING_ORIGIN}/test-signal/guest-interview`;
+const RECEIPT = {
+	first_name: 'Ada',
+	start_time: '2026-12-26T09:00:00.000Z',
+	end_time: '2026-12-26T09:30:00.000Z',
+	timezone: 'Europe/London',
+	link_name: 'Guest interview',
+	show_name: 'Test Signal',
+	status: 'requested'
+};
+/** Records both booking events on the page, as a page's own script would hear them. */
+const LISTEN = `<script>window.heard=[];for(const name of ['showfm:booking-requested','showfm:booking-receipt'])document.addEventListener(name,(event)=>window.heard.push({name,detail:event.detail,target:event.target.localName}));</script>`;
+
+let mocks: BookingMock[] = [];
+test.afterEach(() => {
+	const unexpected = mocks.flatMap((mock) => mock.unexpected);
+	mocks = [];
+	expect(unexpected).toEqual([]);
+});
+
+interface Open extends BookingPage {
+	mock?: BookingMock;
+	viewport?: number;
+	attributes?: string;
+	body?: string;
+}
+
+/** Opens a page with the booking form and returns the form. */
+async function open(page: Page, options: Open = {}): Promise<Locator> {
+	const { mock = bookingMock(), viewport = 1280, attributes = '', body, ...rest } = options;
+	await page.setViewportSize({ width: viewport, height: 900 });
+	mocks.push(mock);
+	await serveBooking(page, body ?? bookingTag(attributes), mock, { head: LISTEN, ...rest });
+	return page.locator('showfm-booking');
+}
+
+type Scope = Locator | FrameLocator;
+const dayButton = (form: Scope, day = DAY) => form.locator(`[data-day="${day}"]`);
+/** A time in the list, by its whole name ("9:00 AM" is not "Confirm 9:00 AM"). */
+const slot = (form: Scope, name: string) => form.getByRole('button', { name, exact: true });
+
+/** From the calendar to the details, by pointer. */
+async function toDetails(form: Scope) {
+	await dayButton(form).click();
+	await slot(form, '9:00 AM').click();
+	await form.getByRole('button', { name: 'Confirm 9:00 AM' }).click();
+	await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeVisible();
+}
+
+async function fill(form: Scope) {
+	await form.getByRole('textbox', { name: 'Name' }).first().fill('Ada Lovelace');
+	await form.getByRole('textbox', { name: 'Email' }).first().fill('ada@example.test');
+	await form.getByRole('checkbox', { name: /^I agree to the/ }).check();
+}
+
+const send = (form: Scope) => form.getByRole('button', { name: 'Schedule Interview' }).click();
+
+const cardBox = async (form: Scope) => (await form.locator('.bk-card').boundingBox())!;
+const cardWidth = (form: Scope) =>
+	expect.poll(async () => Math.round((await cardBox(form)).width), { timeout: 3000 });
+
+/** The page is no wider than its window: nothing overflows sideways. */
+async function expectNoSidewaysScroll(page: Page) {
+	const { scroll, client } = await page.evaluate(() => ({
+		scroll: document.documentElement.scrollWidth,
+		client: document.documentElement.clientWidth
+	}));
+	expect(scroll).toBeLessThanOrEqual(client);
+}
+
+interface Finding {
+	text: string;
+	problem: string;
+}
+
+/**
+ * Runs in the page: every piece of visible text in the booking elements'
+ * shadow trees against the element's palette, as states.spec.ts holds the
+ * other elements. Text in a disabled control is exempt (WCAG 1.4.3).
+ */
+function audit(): { findings: Finding[]; texts: number } {
+	type Rgba = [number, number, number, number];
+	const TEXT = [
+		'--pp-fg-strong',
+		'--pp-fg',
+		'--pp-muted',
+		'--pp-accent-text',
+		'--pp-accent-fg',
+		'--pp-error'
+	];
+	const SURFACE = ['--pp-bg', '--pp-tint', '--pp-ctrl-bg', '--pp-ctrl-hover', '--pp-accent'];
+	const probe = document.createElement('i');
+	document.body.append(probe);
+	const asColor = (value: string) => {
+		probe.style.color = '';
+		probe.style.color = value;
+		return getComputedStyle(probe).color;
+	};
+	const tokens = (element: Element, names: string[]) => {
+		const style = getComputedStyle(element);
+		return names
+			.map((name) => style.getPropertyValue(name).trim())
+			.filter(Boolean)
+			.map(asColor);
+	};
+	const parse = (value: string): Rgba | null => {
+		const match = /rgba?\(([^)]+)\)/.exec(value);
+		if (!match) return null;
+		const parts = match[1]
+			.split(/[\s,/]+/)
+			.filter(Boolean)
+			.map(Number);
+		return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+	};
+	const over = (top: Rgba, bottom: Rgba): Rgba => {
+		const a = top[3];
+		return [0, 1, 2].map((i) => top[i] * a + bottom[i] * (1 - a)).concat(1) as Rgba;
+	};
+	const luminance = ([r, g, b]: Rgba) => {
+		const linear = (channel: number) => {
+			const c = channel / 255;
+			return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+		};
+		return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+	};
+	const ratio = (a: Rgba, b: Rgba) => {
+		const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+		return (light + 0.05) / (dark + 0.05);
+	};
+	const parentOf = (element: Element): Element | null =>
+		element.parentElement ?? ((element.parentNode as ShadowRoot | null)?.host || null);
+	const inShadow = (element: Element) => element.getRootNode() instanceof ShadowRoot;
+	const shown = (element: Element) => {
+		const box = element.getBoundingClientRect();
+		return box.width > 1 && box.height > 1 && getComputedStyle(element).visibility !== 'hidden';
+	};
+	const exempt = (element: Element) =>
+		!!element.closest('button:disabled, input:disabled, select:disabled, textarea:disabled');
+	const findings: Finding[] = [];
+	let texts = 0;
+	const check = (element: Element, text: string) => {
+		const style = getComputedStyle(element);
+		const size = parseFloat(style.fontSize);
+		if (size < 1) return;
+		texts += 1;
+		const report = (problem: string) => findings.push({ text: text.slice(0, 40), problem });
+		const color = style.color;
+		if (!tokens(element, TEXT).includes(color)) report(`colour ${color} is not from the palette`);
+		const layers: Rgba[] = [];
+		for (let at: Element | null = element; at; at = parentOf(at)) {
+			const background = getComputedStyle(at).backgroundColor;
+			const layer = parse(background);
+			if (!layer || layer[3] === 0) continue;
+			if (inShadow(at) && !tokens(at, SURFACE).includes(background)) {
+				report(`background ${background} on <${at.localName}> is not from the palette`);
+			}
+			layers.push(layer);
+			if (layer[3] === 1) break;
+		}
+		const bg = layers
+			.reverse()
+			.reduce<Rgba>((under, layer) => over(layer, under), [255, 255, 255, 1]);
+		const fg = parse(color)!;
+		let opacity = 1;
+		for (let at: Element | null = element; at; at = parentOf(at)) {
+			opacity *= Number(getComputedStyle(at).opacity);
+		}
+		const value = ratio(over([fg[0], fg[1], fg[2], fg[3] * opacity], bg), bg);
+		const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+		if (value < (large ? 3 : 4.5)) {
+			report(`${value.toFixed(2)}:1 on rgb(${bg.slice(0, 3).map(Math.round).join(', ')})`);
+		}
+	};
+	for (const host of document.querySelectorAll('showfm-booking, showfm-booking-receipt')) {
+		for (const element of host.shadowRoot?.querySelectorAll('*') ?? []) {
+			if (element.closest('svg, style') || !shown(element) || exempt(element)) continue;
+			for (const node of element.childNodes) {
+				const text = node.nodeType === 3 ? node.textContent!.trim() : '';
+				if (text) check(element, text);
+			}
+		}
+	}
+	probe.remove();
+	return { findings, texts };
+}
+
+async function expectPalette(page: Page) {
+	const result = await page.evaluate(audit);
+	expect(result.findings).toEqual([]);
+	expect(result.texts).toBeGreaterThan(0);
+}
+
+// ── Layouts ───────────────────────────────────────────────────────────
+test.describe('the wide layout', () => {
+	test('shows the details, the calendar and the times side by side, at the page’s sizes', async ({
+		page
+	}) => {
+		const form = await open(page);
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		await cardWidth(form).toBe(660);
+		await expect(form.getByRole('heading', { level: 2, name: 'Guest interview' })).toBeVisible();
+		await expect(
+			form.getByRole('heading', { level: 3, name: 'Select a date & time' })
+		).toBeVisible();
+		// One of each control is on show: the other layout's are not.
+		await expect(form.getByRole('button', { name: 'Change time zone' })).toHaveCount(1);
+		await expect(form.getByRole('button', { name: /^Go back/ })).toHaveCount(0);
+		await expectNoAxeViolations(page);
+
+		// A day: the times open beside the calendar and the focus stays put.
+		await dayButton(form).click();
+		await cardWidth(form).toBe(960);
+		await expect(dayButton(form)).toBeFocused();
+		await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+		await expect(form.getByRole('heading', { name: 'Sat 26 Dec' })).toBeVisible();
+		await expect(form.getByText('11 times available').filter({ visible: true })).toHaveCount(1);
+		await expect(form.getByRole('group', { name: 'Time format' })).toHaveCount(1);
+		const calendar = (await form.locator('.cal-grid').boundingBox())!;
+		const times = (await slot(form, '9:00 AM').boundingBox())!;
+		expect(times.x).toBeGreaterThan(calendar.x + calendar.width);
+		await expectNoAxeViolations(page);
+
+		// A time and Confirm: the details take the calendar's place.
+		await slot(form, '9:00 AM').click();
+		await expect(form.getByText('9:00 AM - 9:30 AM')).toBeVisible();
+		await form.getByRole('button', { name: 'Confirm 9:00 AM' }).click();
+		await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeFocused();
+		await cardWidth(form).toBe(722);
+		expect(Math.round((await cardBox(form)).height)).toBe(648);
+		await expect(form.getByRole('button', { name: /^Go back/ })).toHaveCount(1);
+		await expectNoAxeViolations(page);
+
+		// Back keeps the time.
+		await form.getByRole('button', { name: 'Go back to select a different time' }).click();
+		await cardWidth(form).toBe(960);
+		await expect(slot(form, '9:00 AM')).toHaveAttribute('aria-pressed', 'true');
+	});
+
+	test('scrolls a long form inside the card, with the button always in reach', async ({ page }) => {
+		const form = await open(page, {
+			mock: bookingMock({
+				data: linkData({
+					collect_phone: true,
+					allow_additional_guests: true,
+					max_additional_guests: 3,
+					custom_fields: [
+						{ key: 'a', label: 'Company', type: 'text', required: true, placeholder: null },
+						{ key: 'b', label: 'Your story', type: 'textarea', required: false, placeholder: null }
+					],
+					research: {
+						enabled: true,
+						fields: [
+							{ kind: 'website', label: 'Your website', required: true },
+							{ kind: 'bio', label: 'About you', required: false }
+						]
+					}
+				})
+			})
+		});
+		await toDetails(form);
+		expect(Math.round((await cardBox(form)).height)).toBe(648);
+		const card = await cardBox(form);
+		const button = (await form.getByRole('button', { name: 'Schedule Interview' }).boundingBox())!;
+		expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height);
+		await expectNoAxeViolations(page);
+		await expectPalette(page);
+	});
+});
+
+test.describe('the narrow layout', () => {
+	test('shows one step at a time and moves the focus with it', async ({ page }) => {
+		const form = await open(page, { viewport: 390 });
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		expect((await cardBox(form)).width).toBeLessThanOrEqual(358);
+		await expect(form.getByRole('button', { name: 'Change time zone' })).toHaveCount(1);
+		await expectNoAxeViolations(page);
+
+		// A day: the times replace the calendar and take the focus.
+		await dayButton(form).click();
+		await expect(form.getByRole('heading', { name: 'Select a time' })).toBeFocused();
+		await expect(form.getByText('Saturday 26 December 2026')).toBeVisible();
+		await expect(dayButton(form)).toBeHidden();
+		await expect(form.getByText('11 times available').filter({ visible: true })).toHaveCount(1);
+		await expect(form.getByRole('button', { name: 'Change time zone' })).toHaveCount(1);
+		await expect(form.getByRole('group', { name: 'Time format' })).toHaveCount(1);
+		await expectNoAxeViolations(page);
+
+		await slot(form, '9:00 AM').click();
+		await form.getByRole('button', { name: 'Confirm 9:00 AM' }).click();
+		await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeFocused();
+		await expect(slot(form, '9:00 AM')).toBeHidden();
+		await expectNoAxeViolations(page);
+
+		// Back to the times, with the time kept; back again to the day.
+		await form.getByRole('button', { name: 'Go back' }).click();
+		await expect(form.getByRole('heading', { name: 'Select a time' })).toBeFocused();
+		await expect(slot(form, '9:00 AM')).toHaveAttribute('aria-pressed', 'true');
+		await form.getByRole('button', { name: 'Go back' }).click();
+		await expect(form.locator('[data-day][tabindex="0"]')).toBeFocused();
+		await expect(form.getByRole('button', { name: 'Go back' })).toHaveCount(0);
+	});
+
+	test('keeps Confirm in reach without covering the last time', async ({ page }) => {
+		const form = await open(page, { viewport: 390 });
+		await page.setViewportSize({ width: 390, height: 560 });
+		await dayButton(form).click();
+		const confirm = form.getByRole('button', { name: 'Select a time' });
+		await expect(confirm).toBeInViewport();
+		const last = slot(form, '2:00 PM');
+		await last.scrollIntoViewIfNeeded();
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await expect(confirm).toBeInViewport();
+		const lastBox = (await last.boundingBox())!;
+		const bar = (await form.locator('.ts-confirm').boundingBox())!;
+		expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(bar.y + 1);
+		await last.click();
+		await expect(form.getByRole('button', { name: 'Confirm 2:00 PM' })).toBeEnabled();
+	});
+});
+
+test.describe('the width the layouts switch at', () => {
+	test('is 960px of the form’s own width', async ({ page }) => {
+		const narrow = await open(page, { viewport: 1280, width: 959 + 32 });
+		await expect(narrow.getByText('Choose an available date.')).toBeVisible();
+		expect(await narrow.evaluate((element) => element.getBoundingClientRect().width)).toBe(959);
+		await dayButton(narrow).click();
+		await expect(narrow.getByRole('heading', { name: 'Select a time' })).toBeFocused();
+		await expect(dayButton(narrow)).toBeHidden();
+
+		const wide = await open(page, { viewport: 1280, width: 960 + 32 });
+		expect(await wide.evaluate((element) => element.getBoundingClientRect().width)).toBe(960);
+		await dayButton(wide).click();
+		await expect(dayButton(wide)).toBeVisible();
+		await cardWidth(wide).toBe(960);
+	});
+
+	test('follows --showfm-booking-wide, which a page can set by the width of its window', async ({
+		page
+	}) => {
+		// The booking page's own rule: wide from a 1024px window.
+		const head = `${LISTEN}<style>showfm-booking{--showfm-booking-wide:100000px}@media (min-width:1024px){showfm-booking{--showfm-booking-wide:0px}}</style>`;
+		const form = await open(page, { viewport: 1023, head });
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		await dayButton(form).click();
+		await expect(dayButton(form)).toBeHidden();
+		await expect(form.getByRole('heading', { name: 'Select a time' })).toBeVisible();
+		// One pixel wider, with nothing reloaded: the same step, side by side.
+		await page.setViewportSize({ width: 1024, height: 900 });
+		await expect(dayButton(form)).toBeVisible();
+		await expect(form.getByRole('heading', { name: 'Sat 26 Dec' })).toBeVisible();
+		await cardWidth(form).toBe(960);
+		await page.setViewportSize({ width: 1023, height: 900 });
+		await expect(dayButton(form)).toBeHidden();
+		// The type is the same size in both: the property moves only the switch.
+		const size = await form
+			.locator('.bk-body')
+			.evaluate((element) => getComputedStyle(element).fontSize);
+		expect(size).toBe('14px');
+	});
+
+	test('can be set on the element itself', async ({ page }) => {
+		const form = await open(page, {
+			viewport: 700,
+			attributes: 'style="--showfm-booking-wide:600px"'
+		});
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		await dayButton(form).click();
+		await expect(dayButton(form)).toBeVisible();
+		await expect(form.getByRole('heading', { name: 'Sat 26 Dec' })).toBeVisible();
+	});
+});
+
+for (const viewport of [320, 390]) {
+	test(`fits a ${viewport}px window at every step`, async ({ page }) => {
+		const form = await open(page, {
+			viewport,
+			mock: bookingMock({
+				data: linkData({
+					description: 'A conversation for the show, about anything you like to talk about.',
+					collect_phone: true,
+					allow_additional_guests: true,
+					max_additional_guests: 2,
+					custom_fields: [
+						{
+							key: 'a',
+							label: 'What would you most like to talk about on the show?',
+							type: 'dropdown',
+							required: true,
+							placeholder: null,
+							options: ['Something with a very long name that has to wrap somewhere', 'Other']
+						}
+					]
+				})
+			})
+		});
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		await expectNoSidewaysScroll(page);
+		await expectNoAxeViolations(page);
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		await expectNoSidewaysScroll(page);
+		await form.getByRole('button', { name: 'Change time zone' }).click();
+		await expect(form.getByRole('dialog', { name: 'Choose your time zone' })).toBeVisible();
+		await expectNoSidewaysScroll(page);
+		const dialog = (await form.getByRole('dialog').boundingBox())!;
+		expect(dialog.x).toBeGreaterThanOrEqual(0);
+		expect(dialog.x + dialog.width).toBeLessThanOrEqual(viewport);
+		await page.keyboard.press('Escape');
+		await slot(form, '9:00 AM').click();
+		await form.getByRole('button', { name: 'Confirm 9:00 AM' }).click();
+		await form.getByRole('button', { name: 'Add another guest' }).click();
+		await expectNoSidewaysScroll(page);
+		await expectNoAxeViolations(page);
+		// Every control is inside the window.
+		for (const control of await form
+			.locator('input:visible, select:visible, textarea:visible')
+			.all()) {
+			const box = (await control.boundingBox())!;
+			expect(box.x).toBeGreaterThanOrEqual(0);
+			expect(box.x + box.width).toBeLessThanOrEqual(viewport);
+		}
+		await form.getByRole('button', { name: 'Remove guest 1' }).click();
+		await fill(form);
+		await form.getByRole('combobox').selectOption('Other');
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+		await expectNoSidewaysScroll(page);
+		await expectNoAxeViolations(page);
+	});
+}
+
+for (const viewport of [1280, 390, 320]) {
+	test(`holds with text at 200% in a ${viewport}px window`, async ({ page }) => {
+		const form = await open(page, {
+			viewport,
+			head: `${LISTEN}<style>html{font-size:200%}</style>`,
+			mock: bookingMock({ data: linkData({ collect_phone: true }) })
+		});
+		await expect(form.getByText('Choose an available date.')).toBeVisible();
+		// The form's type follows the page's: 14px of a 16px page, doubled.
+		const size = (locator: Locator) =>
+			locator.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+		expect(await size(form.locator('.bk-body'))).toBe(28);
+		expect(await size(form.getByText('Choose an available date.'))).toBeGreaterThanOrEqual(24);
+		await expectNoSidewaysScroll(page);
+		await dayButton(form).click();
+		await slot(form, '9:00 AM').click();
+		await expectNoSidewaysScroll(page);
+		await form.getByRole('button', { name: 'Confirm 9:00 AM' }).click();
+		await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeVisible();
+		await expectNoSidewaysScroll(page);
+		expect(await size(form.getByRole('textbox', { name: 'Name' }))).toBeGreaterThanOrEqual(28);
+		// No text is cut off: nothing that holds text is narrower than its content.
+		const clipped = await form.evaluate((host) =>
+			[
+				...host.shadowRoot!.querySelectorAll<HTMLElement>(
+					'p, label, button, a, [role="heading"], h2, h3, h4'
+				)
+			]
+				.filter(
+					(element) =>
+						// Text for screen readers only is one pixel on purpose, and an
+						// inline box has no width of its own to be narrower than.
+						!/-vh\b/.test(element.className) &&
+						getComputedStyle(element).display !== 'inline' &&
+						element.getClientRects().length &&
+						element.scrollWidth > element.clientWidth + 1
+				)
+				.map((element) => `${element.className}: ${element.textContent!.trim().slice(0, 30)}`)
+		);
+		expect(clipped).toEqual([]);
+		await fill(form);
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		await expectNoSidewaysScroll(page);
+		await expectNoAxeViolations(page);
+	});
+}
+
+// ── Keyboard ──────────────────────────────────────────────────────────
+test('books a time with the keyboard alone', async ({ page, browserName }) => {
+	const mock = bookingMock({
+		data: linkData({ allow_additional_guests: true, max_additional_guests: 1 })
+	});
+	const form = await open(page, { viewport: 390, mock });
+	await expect(form.getByText('Choose an available date.')).toBeVisible();
+	// WebKit tabs to links and buttons only with Option held, as Safari does by default.
+	const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+	const tabTo = async (target: Locator) => {
+		for (let presses = 0; presses < 40; presses++) {
+			if (await target.evaluate((element) => element.matches(':focus'))) return;
+			await page.keyboard.press(tab);
+		}
+		await expect(target).toBeFocused();
+	};
+
+	// The calendar is one stop: its first day with times.
+	const first = dayButton(form, '2026-12-22');
+	await tabTo(first);
+	await page.keyboard.press('ArrowRight');
+	await expect(dayButton(form, '2026-12-23')).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await expect(dayButton(form, '2026-12-30')).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('ArrowLeft');
+	await expect(first).toBeFocused();
+	await page.keyboard.press('End');
+	await expect(dayButton(form, '2026-12-31')).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(first).toBeFocused();
+	// Only the day the keyboard is on can be tabbed to.
+	await expect(form.locator('[data-day][tabindex="0"]')).toHaveCount(1);
+	// Page Down turns the month and lands on a day of it; Page Up comes back.
+	await page.keyboard.press('PageDown');
+	await expect(form.getByRole('heading', { name: 'January 2027' })).toBeVisible();
+	await expect(dayButton(form, '2027-01-01')).toBeFocused();
+	await page.keyboard.press('PageUp');
+	await expect(form.getByRole('heading', { name: 'December 2026' })).toBeVisible();
+	await expect(first).toBeFocused();
+	for (let presses = 0; presses < 4; presses++) await page.keyboard.press('ArrowRight');
+	await expect(dayButton(form)).toBeFocused();
+	await page.keyboard.press('Enter');
+
+	// The times: the heading has the focus, then each time is a stop.
+	await expect(form.getByRole('heading', { name: 'Select a time' })).toBeFocused();
+	const twentyFour = form.getByRole('radio', { name: '24h' });
+	await tabTo(form.getByRole('radio', { name: '12h' }));
+	await page.keyboard.press('ArrowRight');
+	await expect(twentyFour).toBeChecked();
+	await expect(slot(form, '9:00')).toBeVisible();
+	await page.keyboard.press('ArrowLeft');
+	await expect(form.getByRole('radio', { name: '12h' })).toBeChecked();
+	await tabTo(slot(form, '9:30 AM'));
+	await page.keyboard.press('Space');
+	await expect(slot(form, '9:30 AM')).toHaveAttribute('aria-pressed', 'true');
+	await tabTo(form.getByRole('button', { name: 'Confirm 9:30 AM' }));
+	await page.keyboard.press('Enter');
+
+	// The details.
+	await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeFocused();
+	await tabTo(form.getByRole('textbox', { name: 'Name' }));
+	await page.keyboard.type('Ada Lovelace');
+	await tabTo(form.getByRole('textbox', { name: 'Email' }));
+	await page.keyboard.type('ada@example.test');
+	const add = form.getByRole('button', { name: 'Add another guest' });
+	await tabTo(add);
+	await page.keyboard.press('Enter');
+	// The one guest the link allows: the button is off, and the focus is in
+	// the new guest's name. Remove is one step back, and gives it back.
+	await expect(form.locator('.fd-guest').getByRole('textbox', { name: 'Name' })).toBeFocused();
+	await expect(add).toBeDisabled();
+	await page.keyboard.press(`Shift+${tab}`);
+	await expect(form.getByRole('button', { name: 'Remove guest 1' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(form.locator('.fd-guest')).toHaveCount(0);
+	await expect(add).toBeFocused();
+	await tabTo(form.getByRole('checkbox', { name: /^I agree to the/ }));
+	await page.keyboard.press('Space');
+	await tabTo(form.getByRole('button', { name: 'Schedule Interview' }));
+	await page.keyboard.press('Enter');
+	await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+	expect(mock.sent).toHaveLength(1);
+	expect(mock.sent[0]).toMatchObject({
+		start_time: '2026-12-26T09:30:00.000Z',
+		time_format: '12h',
+		guest: { name: 'Ada Lovelace', email: 'ada@example.test' }
+	});
+});
+
+test('Enter in a field sends the form, and a missing answer is asked for', async ({ page }) => {
+	const mock = bookingMock();
+	const form = await open(page, { mock });
+	await toDetails(form);
+	await form.getByRole('textbox', { name: 'Email' }).fill('ada@example.test');
+	await form.getByRole('checkbox', { name: /^I agree to the/ }).check();
+	await form.getByRole('textbox', { name: 'Email' }).press('Enter');
+	// The browser stops at the empty name and puts the focus on it.
+	await expect(form.getByRole('textbox', { name: 'Name' })).toBeFocused();
+	expect(mock.sent).toEqual([]);
+	await page.keyboard.type('Ada Lovelace');
+	await page.keyboard.press('Enter');
+	await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+	expect(mock.sent).toHaveLength(1);
+});
+
+// ── The time zone chooser and the clock ───────────────────────────────
+test('the time zone chooser is a modal dialog that gives the focus back', async ({ page }) => {
+	const mock = bookingMock();
+	const form = await open(page, { mock });
+	await dayButton(form).click();
+	await slot(form, '9:00 AM').click();
+	const opener = form.getByRole('button', { name: 'Change time zone' });
+	await expect(opener).toContainText('UK, Ireland Time');
+	await opener.click();
+	const dialog = form.getByRole('dialog', { name: 'Choose your time zone' });
+	await expect(dialog).toBeVisible();
+	const search = dialog.getByRole('textbox', { name: 'Search time zones' });
+	await expect(search).toBeFocused();
+	await expectNoAxeViolations(page);
+	await expectPalette(page);
+	// What is behind the dialog cannot be reached.
+	expect(await dayButton(form).evaluate((day) => day.matches(':focus'))).toBe(false);
+	await page.keyboard.press('Shift+Tab');
+	expect(await form.evaluate((host) => !!host.shadowRoot!.activeElement?.closest('dialog'))).toBe(
+		true
+	);
+
+	// Escape closes it with nothing changed, and the focus goes back.
+	await page.keyboard.press('Escape');
+	await expect(form.locator('dialog')).toHaveCount(0);
+	await expect(opener).toBeFocused();
+	await expect(slot(form, '9:00 AM')).toHaveAttribute('aria-pressed', 'true');
+
+	// Search, then choose with the keyboard.
+	await opener.press('Enter');
+	await search.fill('eastern');
+	const zone = dialog.getByRole('button', { name: /^Eastern Time - US & Canada/ });
+	await expect(zone).toContainText('5:00 AM');
+	await zone.press('Enter');
+	await expect(dialog).toBeHidden();
+	await expect(opener).toContainText('Eastern Time');
+	await expect(opener).toBeFocused();
+	// The day stays, the time goes, and the times are New York's.
+	await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+	await expect(slot(form, '4:00 AM')).toHaveAttribute('aria-pressed', 'false');
+	await expect(form.getByRole('button', { name: 'Select a time' })).toBeDisabled();
+	expect(mock.requests.at(-1)).toContain('timezone=America%2FNew_York');
+});
+
+test('the 12 or 24 hour choice is stored at the press, and nothing else ever is', async ({
+	page
+}) => {
+	const mock = bookingMock();
+	const form = await open(page, { mock });
+	const stored = () =>
+		page.evaluate(() => ({
+			local: Object.fromEntries(Object.entries(localStorage)),
+			session: sessionStorage.length,
+			cookie: document.cookie
+		}));
+	await toDetails(form);
+	await fill(form);
+	await form.getByRole('button', { name: 'Go back to select a different time' }).click();
+	expect(await stored()).toEqual({ local: {}, session: 0, cookie: '' });
+
+	await form.getByRole('radio', { name: '24h' }).check();
+	await expect(form.getByRole('button', { name: '14:00' })).toBeVisible();
+	expect(await stored()).toEqual({
+		local: { 'showfm:booking-time-format': '24h' },
+		session: 0,
+		cookie: ''
+	});
+	await form.getByRole('button', { name: 'Confirm 9:00' }).click();
+	await send(form);
+	await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+	expect(mock.sent[0].time_format).toBe('24h');
+	expect(await stored()).toEqual({
+		local: { 'showfm:booking-time-format': '24h' },
+		session: 0,
+		cookie: ''
+	});
+
+	// A returning visitor sees their clock.
+	await page.reload();
+	await dayButton(form).click();
+	await expect(slot(form, '9:00')).toBeVisible();
+	await expect(form.getByRole('radio', { name: '24h' })).toBeChecked();
+});
+
+// ── Every state ───────────────────────────────────────────────────────
+const LOOKS: Record<string, { attributes: string; head: string }> = {
+	light: { attributes: 'theme="light"', head: '' },
+	dark: {
+		attributes: 'theme="dark"',
+		head: '<style>body{background:#0e0d13;color:#ecebf0}</style>'
+	},
+	// Pale text hooks on a light surface: they must be darkened.
+	cream: {
+		attributes: 'theme="light"',
+		head: '<style>body{background:#fbf7ef}:root{--showfm-surface:#fbf7ef;--showfm-accent:#0e7c66;--showfm-text:#8a8a8a;--showfm-muted:#b5b5b5;--showfm-error:#ffb4ab}</style>'
+	},
+	// A dark surface under theme="light": a fixed light-theme colour fails here.
+	night: {
+		attributes: 'theme="light"',
+		head: '<style>body{background:#0b0b0c;color:#f2f2f2}:root{--showfm-surface:#111113;--showfm-accent:#b8f400;--showfm-muted:#555555;--showfm-error:#5c0b0b}</style>'
+	}
+};
+
+const SECTIONS = () =>
+	linkData({
+		collect_phone: true,
+		allow_additional_guests: true,
+		max_additional_guests: 2,
+		confirmation_message: 'Bring your own microphone.',
+		will_send_calendar_invite: true,
+		custom_fields: [
+			{ key: 'company', label: 'Company', type: 'text', required: true, placeholder: 'Acme' },
+			{
+				key: 'size',
+				label: 'Team size',
+				type: 'dropdown',
+				required: false,
+				placeholder: null,
+				options: ['Just me', 'More']
+			},
+			{ key: 'news', label: 'Newsletter', type: 'checkbox', required: false, placeholder: null }
+		],
+		research: {
+			enabled: true,
+			fields: [
+				{ kind: 'website', label: 'Your website', required: true },
+				{ kind: 'topic', label: 'Your topic', required: false }
+			]
+		}
+	});
+
+interface State {
+	mock: () => BookingMock;
+	/** Brings the form to the state. */
+	reach: (form: Locator, page: Page) => Promise<void>;
+	/** The state's link to the booking page, when it is not "Open the booking page". */
+	link?: string;
+}
+
+const refusedWith = (submit: BookingMock['submit']) => async (form: Locator) => {
+	void submit;
+	await toDetails(form);
+	await fill(form);
+	await send(form);
+};
+
+const STATES: Record<string, State> = {
+	loading: {
+		mock: () => bookingMock({ link: 'pending' }),
+		reach: (form) => expect(form.getByText('Loading booking form…')).toBeVisible()
+	},
+	calendar: {
+		mock: () => bookingMock({ data: linkData({ description: 'A conversation for the show.' }) }),
+		reach: (form) => expect(form.getByText('Choose an available date.')).toBeVisible()
+	},
+	'calendar, no days': {
+		mock: () => bookingMock({ dates: () => [] }),
+		reach: (form) =>
+			expect(form.getByText('No available dates this month. Try another month.')).toBeVisible()
+	},
+	'calendar, days not loaded': {
+		mock: () => bookingMock({ month: 'drop' }),
+		reach: (form) => expect(form.getByRole('button', { name: 'Retry availability' })).toBeVisible()
+	},
+	'calendar, upcoming range': {
+		mock: () =>
+			bookingMock({
+				data: linkData({
+					bookable: {
+						from: '2027-02-01',
+						until: '2027-03-31',
+						state: 'upcoming',
+						opening_month: { year: 2027, month: 2 }
+					}
+				})
+			}),
+		reach: (form) =>
+			expect(
+				form.getByText(
+					'This link takes bookings from 1 February 2027 to 31 March 2027 (Europe/London).'
+				)
+			).toBeVisible()
+	},
+	times: {
+		mock: () => bookingMock(),
+		reach: async (form) => {
+			await dayButton(form).click();
+			await slot(form, '9:00 AM').click();
+			await expect(form.getByRole('button', { name: 'Confirm 9:00 AM' })).toBeVisible();
+		}
+	},
+	'times, none': {
+		mock: () => bookingMock({ day: { status: 200, body: { data: { slots: [] } } } }),
+		reach: async (form) => {
+			await dayButton(form).click();
+			// The narrow layout names the date; the wide one has it above the list.
+			await expect(
+				form.getByText(/^No available times( for this date)?$/).filter({ visible: true })
+			).toHaveCount(1);
+		}
+	},
+	'times, not loaded': {
+		mock: () => bookingMock({ day: 'drop' }),
+		reach: async (form) => {
+			await dayButton(form).click();
+			await expect(form.getByRole('button', { name: 'Retry times' })).toBeVisible();
+		}
+	},
+	form: {
+		mock: () => bookingMock(),
+		reach: toDetails
+	},
+	'form, in sections': {
+		mock: () => bookingMock({ data: SECTIONS() }),
+		reach: async (form) => {
+			await toDetails(form);
+			await form.getByRole('button', { name: 'Add another guest' }).click();
+			await form.getByRole('textbox', { name: 'Name' }).first().fill('Ada Lovelace');
+			await form.getByRole('textbox', { name: 'Email' }).first().fill('ada@example.test');
+			await expect(form.getByRole('button', { name: /^Your details/ })).toContainText('Complete');
+		}
+	},
+	sending: {
+		mock: () => bookingMock({ submit: ['pending'] }),
+		reach: async (form) => {
+			await refusedWith([])(form);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+		}
+	},
+	'resolving an uncertain response': {
+		mock: () => bookingMock({ submit: ['drop', 'pending'] }),
+		reach: async (form) => {
+			await refusedWith([])(form);
+			await expect(
+				form.getByText('Still checking that your request arrived. Please wait…').last()
+			).toBeVisible();
+			await expect(form.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+		}
+	},
+	'unresolved, check again': {
+		mock: () => bookingMock({ submit: ['drop'] }),
+		reach: async (form, page) => {
+			await refusedWith([])(form);
+			// The form asks again after 1, 3 and 6 seconds, then leaves it to the guest.
+			await expect(async () => {
+				await page.clock.fastForward(6_000);
+				await expect(form.getByRole('button', { name: 'Check again' })).toBeEnabled({
+					timeout: 500
+				});
+			}).toPass({ timeout: 15_000 });
+			await expect(form.getByRole('alert')).toContainText('Your request will not be sent twice.');
+		}
+	},
+	'refused, with fields': {
+		mock: () =>
+			bookingMock({
+				data: SECTIONS(),
+				submit: [
+					refusal(400, 'validation_failed', 'Some answers need another look.', {
+						fields: [
+							{ key: 'guest.email', code: 'invalid' },
+							{ key: 'answers.company', code: 'required' },
+							{ key: 'research.topic', code: 'too_long' }
+						]
+					})
+				]
+			}),
+		reach: async (form) => {
+			await toDetails(form);
+			await fill(form);
+			await form.getByRole('textbox', { name: 'Company' }).fill('Engines');
+			await form.getByRole('textbox', { name: 'Your website' }).fill('https://example.test');
+			await send(form);
+			await expect(form.getByRole('alert')).toContainText('Some answers need another look.');
+			await expect(form.getByRole('textbox', { name: 'Email' })).toBeFocused();
+			await expect(form.getByText('Please check this answer.')).toBeVisible();
+			await expect(form.getByText('This answer is too long.')).toBeVisible();
+		}
+	},
+	success: {
+		mock: () => bookingMock({ data: SECTIONS(), submit: [accepted(null, 1)] }),
+		reach: async (form) => {
+			await toDetails(form);
+			await fill(form);
+			await form.getByRole('textbox', { name: 'Company' }).fill('Engines');
+			await form.getByRole('textbox', { name: 'Your website' }).fill('https://example.test');
+			await send(form);
+			await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+			await expect(form.getByText('Bring your own microphone.')).toBeVisible();
+			await expect(form.getByRole('alert')).toContainText('could not be sent');
+		},
+		link: 'Book Another Time'
+	},
+	'redirect notice': {
+		mock: () => bookingMock({ submit: [accepted('https://thanks.example.test/after')] }),
+		reach: async (form) => {
+			await refusedWith([])(form);
+			await expect(form.getByRole('heading', { name: 'Your request has been sent' })).toBeFocused();
+			await expect(form.getByText('Next, continue to thanks.example.test.')).toBeVisible();
+		}
+	},
+	'link not found': {
+		mock: () => bookingMock({ link: refusal(404, 'not_found') }),
+		reach: (form) => expect(form.getByRole('alert')).toContainText('no longer active')
+	},
+	'not accepting': {
+		mock: () => bookingMock({ link: refusal(503, 'not_accepting') }),
+		reach: (form) => expect(form.getByRole('alert')).toContainText('not currently accepting')
+	},
+	'bookings ended': {
+		mock: () =>
+			bookingMock({
+				data: linkData({
+					bookable: { from: null, until: '2026-12-01', state: 'ended', opening_month: null }
+				})
+			}),
+		reach: (form) =>
+			expect(
+				form.getByText('This link stopped taking bookings after 1 December 2026 (Europe/London).')
+			).toBeVisible()
+	},
+	'check could not load': {
+		mock: () => {
+			const mock = bookingMock();
+			mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required: true } };
+			return mock;
+		},
+		reach: async (form) => {
+			await refusedWith([])(form);
+			await expect(form.getByRole('alert')).toContainText('The security check could not load.');
+		}
+	},
+	'upgrade required': {
+		mock: () => bookingMock({ link: refusal(426, 'upgrade_required') }),
+		reach: (form) => expect(form.getByRole('alert')).toContainText('out of date')
+	},
+	'rate limited': {
+		mock: () => bookingMock({ link: refusal(429, 'rate_limited') }),
+		reach: async (form) => {
+			await expect(form.getByRole('alert')).toContainText('Too many requests.');
+			await expect(form.getByRole('button', { name: 'Try again' })).toBeVisible();
+		}
+	},
+	'network error': {
+		mock: () => bookingMock({ link: 'drop' }),
+		reach: async (form) => {
+			await expect(form.getByRole('alert')).toContainText('could not be loaded');
+			await expect(form.getByRole('button', { name: 'Try again' })).toBeVisible();
+		}
+	}
+};
+
+for (const [look, { attributes, head }] of Object.entries(LOOKS)) {
+	test.describe(`every state, ${look}`, () => {
+		// The two looks with hooks run in one engine: the palette is computed, not drawn.
+		test.skip(
+			({ browserName }) => browserName !== 'chromium' && (look === 'cream' || look === 'night'),
+			'light and dark run in every engine'
+		);
+		for (const [name, state] of Object.entries(STATES)) {
+			for (const viewport of look === 'light' ? [1280, 390] : [1280]) {
+				test(`${name}, ${viewport}px`, async ({ page }) => {
+					const mock = state.mock();
+					const form = await open(page, { mock, viewport, attributes, head: LISTEN + head });
+					await state.reach(form, page);
+					// Each state has a way to the booking page.
+					const link = form.getByRole('link', { name: state.link ?? 'Open the booking page' });
+					await expect(link).toBeVisible();
+					await expect(link).toHaveAttribute('href', PAGE_URL);
+					await expectNoAxeViolations(page);
+					await expectPalette(page);
+					await expectNoSidewaysScroll(page);
+				});
+			}
+		}
+	});
+}
+
+test('a state’s Try again loads the form, and the link to the booking page opens it apart', async ({
+	page
+}) => {
+	const mock = bookingMock({ link: 'drop' });
+	const form = await open(page, { mock });
+	await expect(form.getByRole('heading', { level: 2, name: 'Booking Unavailable' })).toBeVisible();
+	const link = form.getByRole('link', { name: 'Open the booking page' });
+	await expect(link).toHaveAttribute('target', '_blank');
+	await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+	mock.link = undefined;
+	await form.getByRole('button', { name: 'Try again' }).click();
+	await expect(form.getByText('Choose an available date.')).toBeVisible();
+});
+
+// ── Languages ─────────────────────────────────────────────────────────
+for (const [lang, words] of Object.entries({
+	de: {
+		choose: 'Wählen Sie ein verfügbares Datum.',
+		month: 'Dezember 2026',
+		day: 'Samstag, 26. Dezember 2026'
+	},
+	fr: {
+		choose: 'Choisissez une date disponible.',
+		month: 'décembre 2026',
+		day: 'samedi 26 décembre 2026'
+	}
+})) {
+	test(`speaks ${lang} from the page’s language, with the 24 hour clock`, async ({ page }) => {
+		const form = await open(page, { lang, viewport: 390 });
+		await expect(form.getByText(words.choose)).toBeVisible();
+		await expect(form.getByRole('heading', { name: words.month })).toBeVisible();
+		await form.getByRole('button', { name: words.day }).click();
+		await expect(slot(form, '9:00')).toBeVisible();
+		await expect(slot(form, '14:00')).toBeVisible();
+		await expectNoAxeViolations(page);
+		await expectNoSidewaysScroll(page);
+	});
+}
+
+// ── After a request ───────────────────────────────────────────────────
+test.describe('after a request', () => {
+	test('tells the page once, with a receipt and nothing the guest typed', async ({ page }) => {
+		const mock = bookingMock();
+		const form = await open(page, { mock });
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+		expect(await page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([
+			{
+				name: 'showfm:booking-requested',
+				detail: { receipt: 'rcpt_test_reference', redirecting: false },
+				target: 'showfm-booking'
+			}
+		]);
+		// The request: what the contract lists, from this page's origin.
+		expect(Object.keys(mock.sent[0]).sort()).toEqual(
+			[
+				'additional_guests_informed',
+				'contract',
+				'embed_origin',
+				'guest',
+				'idempotency_key',
+				'legal_acceptance',
+				'link',
+				'start_time',
+				'time_format',
+				'timezone'
+			].sort()
+		);
+		expect(mock.sent[0]).toMatchObject({
+			contract: 1,
+			embed_origin: PAGE_ORIGIN,
+			timezone: 'Europe/London',
+			start_time: '2026-12-26T09:00:00.000Z'
+		});
+		expect(mock.sent[0].idempotency_key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		// Every read carries the contract number too.
+		const reads = mock.requests.filter((request) => request.startsWith('GET '));
+		expect(reads.length).toBeGreaterThanOrEqual(3);
+		for (const request of reads) expect(request).toContain('contract=1');
+	});
+
+	test('shows a notice before another site’s page, and goes only when asked', async ({ page }) => {
+		const url = 'https://thanks.example.test/after?showfm_receipt=rcpt_test_reference';
+		const mock = bookingMock({ submit: [accepted(url)] });
+		const form = await open(page, { mock });
+		await page.route('https://thanks.example.test/**', (route) =>
+			route.fulfill({
+				contentType: 'text/html',
+				body: '<!doctype html><title>Thanks</title><h1>Thanks page</h1>'
+			})
+		);
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Your request has been sent' })).toBeFocused();
+		const go = form.getByRole('link', { name: 'Continue' });
+		await expect(go).toHaveAttribute('href', url);
+		// Nothing happens by itself, however long the guest waits.
+		await page.clock.fastForward(120_000);
+		expect(page.url()).toBe(`${PAGE_ORIGIN}/`);
+		expect(
+			await page.evaluate(
+				() => (window as unknown as { heard: { detail: unknown }[] }).heard[0].detail
+			)
+		).toEqual({ receipt: 'rcpt_test_reference', redirecting: true });
+
+		// Stay shows the confirmation.
+		await form.getByRole('button', { name: 'Stay here' }).click();
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+		expect(page.url()).toBe(`${PAGE_ORIGIN}/`);
+	});
+
+	test('Continue goes to the page the notice names', async ({ page }) => {
+		const url = 'https://thanks.example.test/after';
+		const form = await open(page, { mock: bookingMock({ submit: [accepted(url)] }) });
+		await page.route('https://thanks.example.test/**', (route) =>
+			route.fulfill({
+				contentType: 'text/html',
+				body: '<!doctype html><title>Thanks</title><h1>Thanks page</h1>'
+			})
+		);
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await form.getByRole('link', { name: 'Continue' }).click();
+		await page.waitForURL(url);
+	});
+
+	test('names a host in another script as the address bar will show it', async ({ page }) => {
+		const form = await open(page, {
+			mock: bookingMock({ submit: [accepted('https://exämple.test/after')] })
+		});
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect(form.getByText('Next, continue to xn--exmple-cua.test.')).toBeVisible();
+	});
+
+	test('goes straight to a page on the same site, where the thank-you message reads the receipt', async ({
+		page
+	}) => {
+		const url = 'https://www.host.example.test/thanks?showfm_receipt=rcpt_test_reference&from=form';
+		const mock = bookingMock({
+			submit: [accepted(url)],
+			receipt: { status: 200, body: { data: RECEIPT } }
+		});
+		const form = await open(page, {
+			mock,
+			origins: ['https://www.host.example.test'],
+			pages: {
+				'/thanks': `<showfm-booking-receipt host="${BOOKING_ORIGIN}"><p>Thanks. Your request has been sent.</p></showfm-booking-receipt>`
+			}
+		});
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		// No notice: the page changes at once, and the reference leaves its address.
+		await page.waitForURL('https://www.host.example.test/thanks?from=form');
+		const message = page.locator('showfm-booking-receipt');
+		await expect(message.getByText('Thanks, Ada.')).toBeVisible();
+		await expect(message.getByText('Guest interview with Test Signal')).toBeVisible();
+		await expect(message.getByText('Saturday 26 December 2026, 9:00 AM')).toBeVisible();
+		expect(mock.requests.at(-1)).toBe('GET /api/embed/v1/receipts/rcpt_test_reference?contract=1');
+		expect(await page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([
+			{
+				name: 'showfm:booking-receipt',
+				detail: { state: 'shown' },
+				target: 'showfm-booking-receipt'
+			}
+		]);
+		await expectNoAxeViolations(page);
+		await expectPalette(page);
+	});
+
+	for (const [name, url] of Object.entries({
+		'an http address': 'http://host.example.test/thanks',
+		'a script address': 'javascript:document.title="went"',
+		'no address': null
+	})) {
+		test(`stays on the confirmation with ${name}`, async ({ page }) => {
+			const form = await open(page, { mock: bookingMock({ submit: [accepted(url)] }) });
+			await toDetails(form);
+			await fill(form);
+			await send(form);
+			await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeFocused();
+			await expect(form.getByRole('link', { name: 'Continue' })).toHaveCount(0);
+			expect(page.url()).toBe(`${PAGE_ORIGIN}/`);
+			expect(await page.title()).not.toBe('went');
+		});
+	}
+
+	test('inside a frame it never leaves by itself: Continue opens the page in the whole window', async ({
+		page
+	}) => {
+		// The same site, where a form outside a frame would go at once.
+		const url = `${PAGE_ORIGIN}/thanks?showfm_receipt=rcpt_test_reference`;
+		const mock = bookingMock({
+			submit: [accepted(url)],
+			receipt: { status: 200, body: { data: RECEIPT } }
+		});
+		mocks.push(mock);
+		await page.setViewportSize({ width: 1280, height: 1000 });
+		await serveBooking(
+			page,
+			'<iframe src="/inner" title="Booking" style="width:100%;height:900px;border:0"></iframe>',
+			mock,
+			{
+				pages: {
+					'/inner': bookingTag(),
+					'/thanks': `<showfm-booking-receipt host="${BOOKING_ORIGIN}"></showfm-booking-receipt>`
+				}
+			}
+		);
+		const frame = page.frameLocator('iframe');
+		const form = frame.locator('showfm-booking');
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Your request has been sent' })).toBeVisible();
+		await page.clock.fastForward(60_000);
+		expect(page.url()).toBe(`${PAGE_ORIGIN}/`);
+		expect(page.frames().map((frame) => new URL(frame.url()).pathname)).toEqual(['/', '/inner']);
+		const go = form.getByRole('link', { name: 'Continue' });
+		await expect(go).toHaveAttribute('target', '_top');
+		await expect(go).toHaveAttribute('href', url);
+		await expect(form.getByText(`Address: ${url}`)).toBeVisible();
+		// The whole window goes, not the frame.
+		await go.click();
+		await page.waitForURL(`${PAGE_ORIGIN}/thanks`);
+		await expect(page.locator('showfm-booking-receipt').getByText('Thanks, Ada.')).toBeVisible();
+	});
+});
+
+// ── The thank-you message ─────────────────────────────────────────────
+test.describe('<showfm-booking-receipt>', () => {
+	const tag = `<showfm-booking-receipt host="${BOOKING_ORIGIN}"><p>Thanks. Your request has been sent.</p></showfm-booking-receipt>`;
+
+	for (const [look, { attributes, head }] of Object.entries(LOOKS)) {
+		test(`thanks the guest by name, ${look}`, async ({ page, browserName }) => {
+			test.skip(browserName !== 'chromium' && (look === 'cream' || look === 'night'));
+			const mock = bookingMock({ receipt: { status: 200, body: { data: RECEIPT } } });
+			mocks.push(mock);
+			await page.setViewportSize({ width: 390, height: 700 });
+			await serveBooking(
+				page,
+				tag.replace('<showfm-booking-receipt', `<showfm-booking-receipt ${attributes}`),
+				mock,
+				{
+					head: LISTEN + head,
+					path: '/thanks?utm=mail&showfm_receipt=rcpt_abc#top'
+				}
+			);
+			const message = page.locator('showfm-booking-receipt');
+			await expect(message.getByText('Thanks, Ada.')).toBeVisible();
+			await expect(message.getByRole('status')).toContainText('Your request has been sent.');
+			// The fallback text is the page's until the element draws.
+			await expect(page.getByText('Thanks. Your request has been sent.')).toBeHidden();
+			expect(page.url()).toBe(`${PAGE_ORIGIN}/thanks?utm=mail#top`);
+			expect(mock.requests).toEqual(['GET /api/embed/v1/receipts/rcpt_abc?contract=1']);
+			// Going back does not bring the reference back: it was replaced, not pushed.
+			expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(2);
+			await expectNoAxeViolations(page);
+			await expectPalette(page);
+			await expectNoSidewaysScroll(page);
+		});
+	}
+
+	test('shows the general thank-you without a reference, and for one it cannot read', async ({
+		page
+	}) => {
+		const mock = bookingMock();
+		mocks.push(mock);
+		await serveBooking(page, tag, mock, { head: LISTEN, path: '/thanks' });
+		const message = page.locator('showfm-booking-receipt');
+		await expect(message.getByRole('status')).toHaveText('Thanks. Your request has been sent.');
+		expect(mock.requests).toEqual([]);
+		expect(await page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([
+			{
+				name: 'showfm:booking-receipt',
+				detail: { state: 'generic' },
+				target: 'showfm-booking-receipt'
+			}
+		]);
+		await expectNoAxeViolations(page);
+
+		await page.goto(`${PAGE_ORIGIN}/thanks?showfm_receipt=rcpt_old`);
+		await expect(message.getByRole('status')).toHaveText('Thanks. Your request has been sent.');
+		expect(page.url()).toBe(`${PAGE_ORIGIN}/thanks`);
+		expect(mock.requests).toEqual(['GET /api/embed/v1/receipts/rcpt_old?contract=1']);
+	});
+});
+
+// ── The page around it ────────────────────────────────────────────────
+test('the page’s styles do not reach in, and a page with no booking element loads none of its code', async ({
+	page
+}) => {
+	const loaded: string[] = [];
+	page.on('request', (request) => loaded.push(new URL(request.url()).pathname));
+	const mock = bookingMock();
+	mocks.push(mock);
+	await serveBooking(page, '<p>No booking here.</p>', mock);
+	await page.waitForLoadState('networkidle');
+	expect(loaded.filter((path) => path.includes('booking'))).toEqual([]);
+	expect(mock.requests).toEqual([]);
+
+	const form = await open(page, {
+		head: `${LISTEN}<style>*{color:red !important;letter-spacing:3px}button{display:none !important}h2,h3{font-size:90px}</style>`
+	});
+	await expect(form.getByText('Choose an available date.')).toBeVisible();
+	await expect(dayButton(form)).toBeVisible();
+	expect(
+		await form.getByRole('heading', { name: 'Guest interview' }).evaluate((heading) => {
+			const style = getComputedStyle(heading);
+			return [style.color === 'rgb(255, 0, 0)', parseFloat(style.fontSize) > 40];
+		})
+	).toEqual([false, false]);
+	// The fallback link inside the element is hidden once the form draws.
+	await expect(page.getByRole('link', { name: 'Book a time' })).toHaveCount(0);
+});
+
+test('shows its fallback link until the form draws, and when the script never loads', async ({
+	page
+}) => {
+	const mock = bookingMock();
+	mocks.push(mock);
+	const body = `<showfm-booking link="test-signal/guest-interview" host="${BOOKING_ORIGIN}"><a href="${PAGE_URL}">Book a time</a></showfm-booking>`;
+	await page.route(`${PAGE_ORIGIN}/player/v1.js`, (route) => route.abort());
+	await serveBooking(page, body, mock);
+	await page.unroute(`${PAGE_ORIGIN}/player/v1.js`);
+	// serveBooking's own route answers v1.js; without it the fallback is all there is.
+	await page.route(`${PAGE_ORIGIN}/player/v1.js`, (route) => route.abort());
+	await page.reload();
+	await expect(page.getByRole('link', { name: 'Book a time' })).toBeVisible();
+	await page.unroute(`${PAGE_ORIGIN}/player/v1.js`);
+	await page.reload();
+	await expect(page.locator('showfm-booking').getByText('Choose an available date.')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Book a time' })).toBeHidden();
+});

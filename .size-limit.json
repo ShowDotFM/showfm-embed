@@ -2,7 +2,7 @@
 	{
 		"name": "dist/cdn/v1.js (the classic script, gzipped)",
 		"path": "dist/cdn/v1.js",
-		"limit": "31.6 KB",
+		"limit": "31.8 KB",
 		"gzip": true
 	},
 	{
@@ -32,7 +32,7 @@
 	{
 		"name": "dist/cdn/chunks/booking-*.js (the booking form and the thank-you message, loaded by v1.js when a <showfm-booking> or a <showfm-booking-receipt> appears, gzipped)",
 		"path": "dist/cdn/chunks/booking-*.js",
-		"limit": "4 KB",
+		"limit": "38.5 KB",
 		"gzip": true
 	},
 	{

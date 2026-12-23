@@ -51,7 +51,14 @@ describe('the styling hooks', () => {
 		(declaration(tag) as Declaration & { cssProperties: { name: string }[] }).cssProperties.map(
 			(property) => property.name
 		);
-	const tags = ['showfm-player', 'showfm-episodes', 'showfm-play', 'showfm-transcript'];
+	const tags = [
+		'showfm-player',
+		'showfm-episodes',
+		'showfm-play',
+		'showfm-transcript',
+		'showfm-booking',
+		'showfm-booking-receipt'
+	];
 
 	it('every hook is in the manifest, on the elements that read it', () => {
 		expect([...new Set(tags.flatMap(hooksOf))].sort()).toEqual([...STYLE_HOOKS].sort());

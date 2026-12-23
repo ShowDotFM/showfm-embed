@@ -14,5 +14,6 @@ export const STYLE_HOOKS: readonly string[] = [
 	'radius',
 	'space',
 	'bottom-offset',
-	'height'
+	'height',
+	'booking-wide'
 ].map((name) => `--showfm-${name}`);

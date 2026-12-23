@@ -1,0 +1,1066 @@
+/**
+ * The booking form's state machine, on its own: the steps and where the
+ * focus is sent, what a change of month or time zone forgets, the request
+ * it builds, what it does with each kind of answer, and where it may send
+ * the guest afterwards.
+ */
+import { flushSync } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBooking, type Booking, type BookingOptions } from '../booking/state.svelte';
+import { BOOKING_EN } from '../booking/strings';
+import { TIME_FORMAT_KEY } from '../booking/time';
+import type { BookingRequestedDetail } from '../booking/types';
+import {
+	BOOKING_ORIGIN,
+	DAY,
+	NOW,
+	accepted,
+	bookingMock,
+	linkData,
+	mockFetch,
+	refusal,
+	type BookingMock
+} from '../../../tests/fixtures/booking-host';
+
+process.env.TZ = 'Europe/London';
+
+let stop: (() => void) | undefined;
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+	localStorage.clear();
+});
+
+afterEach(() => {
+	stop?.();
+	stop = undefined;
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+/** Lets the pending reads answer and the effects run. */
+async function settle() {
+	for (let turn = 0; turn < 6; turn++) {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		flushSync();
+	}
+}
+
+interface Started {
+	booking: Booking;
+	mock: BookingMock;
+	requested: BookingRequestedDetail[];
+	navigated: string[];
+	layout: { wide: boolean };
+}
+
+async function start(
+	mock: BookingMock = bookingMock(),
+	options: Partial<BookingOptions> = {}
+): Promise<Started> {
+	const requested: BookingRequestedDetail[] = [];
+	const navigated: string[] = [];
+	const layout = { wide: false };
+	let booking!: Booking;
+	stop = $effect.root(() => {
+		booking = createBooking({
+			initial: () => null,
+			link: () => 'test-signal/guest-interview',
+			host: () => BOOKING_ORIGIN,
+			language: () => 'en',
+			strings: () => BOOKING_EN,
+			framed: () => false,
+			wide: () => layout.wide,
+			fetch: mockFetch(mock),
+			onRequested: (detail) => requested.push(detail),
+			navigate: (url) => navigated.push(url),
+			resendDelays: [0, 0],
+			...options
+		});
+	});
+	await settle();
+	return { booking, mock, requested, navigated, layout };
+}
+
+/** Picks the test day and its first time, and opens the details. */
+async function toDetails(started: Started) {
+	const { booking } = started;
+	booking.selectDate(DAY);
+	await settle();
+	booking.selectSlot(booking.slots[0]);
+	booking.confirmSlot();
+	flushSync();
+}
+
+/** Fills in what every request needs. */
+function fill(booking: Booking) {
+	booking.setField('name', 'Ada Lovelace');
+	booking.setField('email', 'ada@example.test');
+	booking.setLegal(true);
+}
+
+describe('loading the link', () => {
+	it('reads the link, then the month in the visitor’s zone', async () => {
+		const { booking, mock } = await start();
+		expect(booking.phase).toBe('ready');
+		expect(booking.zone).toBe('Europe/London');
+		expect(mock.requests).toEqual([
+			'GET /api/embed/v1/links/test-signal/guest-interview?contract=1',
+			'GET /api/embed/v1/links/test-signal/guest-interview/availability/month?year=2026&month=12&timezone=Europe%2FLondon&contract=1'
+		]);
+		expect(booking.month).toEqual({ year: 2026, month: 12 });
+		expect(booking.datesStatus).toBe('ready');
+		expect(booking.dates).toContain(DAY);
+		expect(booking.step).toBe('calendar');
+	});
+
+	it('is loading until the link answers', async () => {
+		const { booking } = await start(bookingMock({ link: 'pending' }));
+		expect(booking.phase).toBe('loading');
+		expect(booking.data).toBeNull();
+	});
+
+	it('reads nothing for the link when the page already has its data', async () => {
+		const mock = bookingMock();
+		const { booking } = await start(mock, { initial: () => mock.data, link: () => null });
+		expect(booking.phase).toBe('ready');
+		expect(mock.requests).toHaveLength(1);
+		expect(mock.requests[0]).toContain('/availability/month');
+	});
+
+	it('uses the slugs the booking host answers with, so a renamed show still works', async () => {
+		const mock = bookingMock();
+		mock.data = {
+			...mock.data,
+			show: { ...mock.data.show, slug: 'signal-renamed' },
+			page_url: `${BOOKING_ORIGIN}/signal-renamed/guest-interview`
+		};
+		const started = await start(mock);
+		expect(mock.requests[1]).toContain('/links/signal-renamed/guest-interview/availability/month');
+		expect(started.booking.pageUrl).toBe(`${BOOKING_ORIGIN}/signal-renamed/guest-interview`);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(mock.sent[0].link).toEqual({
+			podcast_slug: 'signal-renamed',
+			booking_slug: 'guest-interview'
+		});
+	});
+
+	it.each([
+		['link not found', refusal(404, 'not_found'), 'not_found'],
+		['not accepting', refusal(503, 'not_accepting'), 'not_accepting'],
+		['upgrade required', refusal(426, 'upgrade_required'), 'upgrade'],
+		['rate limited', refusal(429, 'rate_limited'), 'rate_limited'],
+		['a server error', { status: 500, body: {} }, 'network'],
+		['no connection', 'drop' as const, 'network']
+	])('shows the %s state', async (_name, link, phase) => {
+		const { booking } = await start(bookingMock({ link }));
+		expect(booking.phase).toBe(phase);
+		expect(booking.data).toBeNull();
+		// Every state still knows the booking page's address.
+		expect(booking.pageUrl).toBe(`${BOOKING_ORIGIN}/test-signal/guest-interview`);
+	});
+
+	it('is "not found" at once for a link that is not two slugs', async () => {
+		const mock = bookingMock();
+		const { booking } = await start(mock, { link: () => 'just-one-part' });
+		expect(booking.phase).toBe('not_found');
+		expect(mock.requests).toEqual([]);
+		expect(booking.pageUrl).toBe(BOOKING_ORIGIN);
+	});
+
+	it('reads the link again on retry', async () => {
+		const mock = bookingMock({ link: 'drop' });
+		const { booking } = await start(mock);
+		expect(booking.phase).toBe('network');
+		mock.link = undefined;
+		booking.retry();
+		await settle();
+		expect(booking.phase).toBe('ready');
+	});
+
+	it('shows the upgrade state when a later read says the form is out of date', async () => {
+		const mock = bookingMock({ month: refusal(426, 'upgrade_required') });
+		const { booking } = await start(mock);
+		expect(booking.phase).toBe('upgrade');
+	});
+});
+
+describe('the calendar', () => {
+	it('cannot go back before this month, and stops at the last month a link books', async () => {
+		const { booking } = await start(bookingMock({ data: linkData({ max_advance_days: 60 }) }));
+		expect(booking.canGoBack).toBe(false);
+		expect(booking.canGoForward).toBe(true);
+		booking.changeMonth(-1);
+		expect(booking.month).toEqual({ year: 2026, month: 12 });
+		booking.changeMonth(1);
+		booking.changeMonth(1);
+		// 60 days after 21 December 2026 is 19 February 2027.
+		expect(booking.month).toEqual({ year: 2027, month: 2 });
+		expect(booking.canGoForward).toBe(false);
+		booking.changeMonth(1);
+		expect(booking.month).toEqual({ year: 2027, month: 2 });
+	});
+
+	it('stops at the month a link’s last bookable day is in', async () => {
+		const { booking } = await start(
+			bookingMock({
+				data: linkData({
+					max_advance_days: 365,
+					bookable: { from: null, until: '2027-01-15', state: 'open', opening_month: null }
+				})
+			})
+		);
+		booking.changeMonth(1);
+		expect(booking.month).toEqual({ year: 2027, month: 1 });
+		expect(booking.canGoForward).toBe(false);
+	});
+
+	it('opens on the month a link starts taking bookings', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				bookable: {
+					from: '2027-02-01',
+					until: null,
+					state: 'upcoming',
+					opening_month: { year: 2027, month: 2 }
+				}
+			})
+		});
+		const { booking } = await start(mock);
+		expect(booking.month).toEqual({ year: 2027, month: 2 });
+		expect(mock.requests[1]).toContain('year=2027&month=2');
+		expect(booking.rangeNotice).toBe(
+			'This link takes bookings from 1 February 2027 (Europe/London).'
+		);
+	});
+
+	it('reads no month for a link whose bookings have ended, and says so', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				bookable: { from: null, until: '2026-12-01', state: 'ended', opening_month: null }
+			})
+		});
+		const { booking } = await start(mock);
+		expect(booking.phase).toBe('ready');
+		expect(booking.ended).toBe(true);
+		expect(mock.requests).toHaveLength(1);
+		expect(booking.rangeNotice).toContain('1 December 2026');
+	});
+
+	it('says until when an open link takes bookings', async () => {
+		const { booking } = await start(
+			bookingMock({
+				data: linkData({
+					bookable: { from: null, until: '2027-01-15', state: 'open', opening_month: null }
+				})
+			})
+		);
+		expect(booking.rangeNotice).toContain('15 January 2027');
+	});
+
+	it('has no notice for a link with no range', async () => {
+		const { booking } = await start();
+		expect(booking.rangeNotice).toBeNull();
+	});
+
+	it('offers a retry when the days cannot be read', async () => {
+		const mock = bookingMock({ month: 'drop' });
+		const { booking } = await start(mock);
+		expect(booking.phase).toBe('ready');
+		expect(booking.datesStatus).toBe('error');
+		mock.month = undefined;
+		booking.retryDates();
+		await settle();
+		expect(booking.datesStatus).toBe('ready');
+		expect(booking.dates.length).toBeGreaterThan(0);
+	});
+});
+
+describe('the steps', () => {
+	it('opens the times for a day, and sends the focus to them on a narrow form', async () => {
+		const { booking, mock } = await start();
+		booking.selectDate(DAY);
+		expect(booking.step).toBe('times');
+		expect(booking.selectedDate).toBe(DAY);
+		expect(booking.hasOpenedTimes).toBe(true);
+		expect(booking.focus?.target).toBe('times');
+		expect(booking.slotsStatus).toBe('loading');
+		await settle();
+		expect(mock.requests.at(-1)).toBe(
+			`GET /api/embed/v1/links/test-signal/guest-interview/availability/day?date=${DAY}&timezone=Europe%2FLondon&contract=1`
+		);
+		expect(booking.slotsStatus).toBe('ready');
+		expect(booking.slots).toHaveLength(11);
+	});
+
+	it('leaves the focus on the day on a wide form, where the times open beside it', async () => {
+		const { booking, layout } = await start();
+		layout.wide = true;
+		booking.selectDate(DAY);
+		expect(booking.step).toBe('times');
+		expect(booking.focus).toBeNull();
+		expect(booking.announcement).toBe('Saturday 26 December 2026');
+	});
+
+	it('ignores a day with no times', async () => {
+		const { booking } = await start();
+		booking.selectDate('2026-12-20');
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+	});
+
+	it('leaves out the times the booking host marks as taken', async () => {
+		const mock = bookingMock();
+		mock.day = {
+			status: 200,
+			body: {
+				data: {
+					date: DAY,
+					slots: [
+						{ start: `${DAY}T09:00:00.000Z`, end: `${DAY}T09:30:00.000Z`, available: true },
+						{ start: `${DAY}T09:30:00.000Z`, end: `${DAY}T10:00:00.000Z`, available: false }
+					]
+				}
+			}
+		};
+		const { booking } = await start(mock);
+		booking.selectDate(DAY);
+		await settle();
+		expect(booking.slots.map((slot) => slot.start)).toEqual([`${DAY}T09:00:00.000Z`]);
+	});
+
+	it('opens the details only once a time is chosen, and sends the focus to their heading', async () => {
+		const { booking } = await start();
+		booking.selectDate(DAY);
+		await settle();
+		booking.confirmSlot();
+		expect(booking.step).toBe('times');
+		booking.selectSlot(booking.slots[2]);
+		booking.confirmSlot();
+		expect(booking.step).toBe('form');
+		expect(booking.focus?.target).toBe('details');
+	});
+
+	it('goes back from the details to the times, keeping the time, in every layout', async () => {
+		const started = await start();
+		await toDetails(started);
+		const { booking, layout } = started;
+		const slot = booking.selectedSlot;
+		booking.back();
+		expect(booking.step).toBe('times');
+		expect(booking.selectedSlot).toBe(slot);
+		expect(booking.focus?.target).toBe('times');
+
+		// One step for every width: a wide form goes back to the same place.
+		booking.confirmSlot();
+		layout.wide = true;
+		booking.back();
+		expect(booking.step).toBe('times');
+		expect(booking.selectedDate).toBe(DAY);
+	});
+
+	it('goes back from the times to the calendar, forgets the day and sends the focus to it', async () => {
+		const { booking } = await start();
+		booking.selectDate(DAY);
+		await settle();
+		booking.selectSlot(booking.slots[0]);
+		booking.back();
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.selectedSlot).toBeNull();
+		expect(booking.focus?.target).toBe('day');
+		// The times have been open once, so a wide form keeps their column.
+		expect(booking.hasOpenedTimes).toBe(true);
+		booking.back();
+		expect(booking.step).toBe('calendar');
+	});
+
+	it('forgets the day and the time when the month changes', async () => {
+		const { booking } = await start();
+		booking.selectDate(DAY);
+		await settle();
+		booking.selectSlot(booking.slots[0]);
+		booking.changeMonth(1);
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.selectedSlot).toBeNull();
+		await settle();
+		expect(booking.slots).toEqual([]);
+	});
+
+	it('offers a retry when the times cannot be read', async () => {
+		const mock = bookingMock({ day: 'drop' });
+		const { booking } = await start(mock);
+		booking.selectDate(DAY);
+		await settle();
+		expect(booking.slotsStatus).toBe('error');
+		booking.confirmSlot();
+		expect(booking.step).toBe('times');
+		mock.day = undefined;
+		booking.retryTimes();
+		await settle();
+		expect(booking.slotsStatus).toBe('ready');
+		expect(booking.slots).toHaveLength(11);
+	});
+});
+
+describe('the time zone', () => {
+	it('keeps the day and what was typed, clears the time, and reads both again', async () => {
+		const started = await start();
+		await toDetails(started);
+		const { booking, mock } = started;
+		booking.setField('name', 'Ada Lovelace');
+		booking.setField('notes', 'About engines');
+		const before = mock.requests.length;
+
+		booking.changeZone('America/New_York');
+		expect(booking.zone).toBe('America/New_York');
+		expect(booking.selectedDate).toBe(DAY);
+		expect(booking.selectedSlot).toBeNull();
+		expect(booking.step).toBe('times');
+		expect(booking.fields.name).toBe('Ada Lovelace');
+		expect(booking.fields.notes).toBe('About engines');
+		await settle();
+		const asked = mock.requests.slice(before);
+		expect(asked).toHaveLength(2);
+		expect(asked.every((request) => request.includes('timezone=America%2FNew_York'))).toBe(true);
+		expect(asked.some((request) => request.includes('/availability/month'))).toBe(true);
+		expect(asked.some((request) => request.includes(`/availability/day?date=${DAY}`))).toBe(true);
+	});
+
+	it('stays on the calendar when no day is chosen', async () => {
+		const { booking } = await start();
+		booking.changeZone('Asia/Tokyo');
+		expect(booking.step).toBe('calendar');
+		expect(booking.zone).toBe('Asia/Tokyo');
+	});
+
+	it('ignores the zone it already has and a name that is not a zone', async () => {
+		const { booking, mock } = await start();
+		const before = mock.requests.length;
+		booking.changeZone('Europe/London');
+		booking.changeZone('Mars/Olympus');
+		await settle();
+		expect(booking.zone).toBe('Europe/London');
+		expect(mock.requests).toHaveLength(before);
+	});
+
+	it('sends the zone with the request', async () => {
+		const started = await start();
+		started.booking.changeZone('America/New_York');
+		await settle();
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.mock.sent[0].timezone).toBe('America/New_York');
+	});
+});
+
+describe('the 12 or 24 hour clock', () => {
+	it('opens on the language’s clock and stores nothing', async () => {
+		const english = await start();
+		expect(english.booking.timeFormat).toBe('12h');
+		stop?.();
+		const german = await start(bookingMock(), { language: () => 'de' });
+		expect(german.booking.timeFormat).toBe('24h');
+		expect(localStorage.length).toBe(0);
+	});
+
+	it('stores the choice when the visitor presses the toggle, and only then', async () => {
+		const started = await start();
+		const { booking } = started;
+		await toDetails(started);
+		fill(booking);
+		expect(localStorage.length).toBe(0);
+		booking.setTimeFormat('24h');
+		expect(booking.timeFormat).toBe('24h');
+		expect(localStorage.getItem(TIME_FORMAT_KEY)).toBe('24h');
+		expect(localStorage.length).toBe(1);
+		await booking.submit();
+		expect(started.mock.sent[0].time_format).toBe('24h');
+		// The whole visit stored that one value.
+		expect(Object.keys(localStorage)).toEqual([TIME_FORMAT_KEY]);
+		expect(sessionStorage.length).toBe(0);
+		expect(document.cookie).toBe('');
+	});
+
+	it('opens on a returning visitor’s stored choice', async () => {
+		localStorage.setItem(TIME_FORMAT_KEY, '24h');
+		const { booking } = await start();
+		expect(booking.timeFormat).toBe('24h');
+	});
+});
+
+describe('the request', () => {
+	it('carries exactly what the contract lists', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				collect_phone: true,
+				allow_additional_guests: true,
+				max_additional_guests: 3,
+				custom_fields: [
+					{ key: 'company', label: 'Company', type: 'text', required: false, placeholder: null },
+					{ key: 'news', label: 'Newsletter', type: 'checkbox', required: false, placeholder: null }
+				],
+				research: {
+					enabled: true,
+					fields: [
+						{ kind: 'website', label: 'Your website', required: false },
+						{ kind: 'topic', label: 'Topic', required: false },
+						{ kind: 'bio', label: 'Bio', required: false }
+					]
+				}
+			})
+		});
+		const started = await start(mock);
+		await toDetails(started);
+		const { booking } = started;
+		booking.setField('name', '  Ada Lovelace  ');
+		booking.setField('email', ' ada@example.test ');
+		booking.setField('phone', ' +44 20 7946 0000 ');
+		booking.setField('notes', 'Mornings suit me.');
+		booking.setAnswer('company', 'Analytical Engines');
+		booking.setAnswer('news', true);
+		booking.setLinks(['https://example.test/ada', '  ', 'ftp://example.test/file', 'notes']);
+		booking.setResearch('topic', '  The first program  ');
+		booking.setResearch('bio', '   ');
+		booking.setGuests([
+			{ name: ' Charles Babbage ', email: ' charles@example.test ' },
+			{ name: '', email: '' }
+		]);
+		booking.setGuestsInformed(true);
+		booking.setLegal(true);
+		await booking.submit();
+
+		expect(mock.sent).toHaveLength(1);
+		const { idempotency_key: key, ...body } = mock.sent[0];
+		expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(body).toEqual({
+			contract: 1,
+			link: { podcast_slug: 'test-signal', booking_slug: 'guest-interview' },
+			start_time: `${DAY}T09:00:00.000Z`,
+			timezone: 'Europe/London',
+			time_format: '12h',
+			guest: {
+				name: 'Ada Lovelace',
+				email: 'ada@example.test',
+				phone: '+44 20 7946 0000',
+				notes: 'Mornings suit me.'
+			},
+			answers: { company: 'Analytical Engines', news: true },
+			research: { website: ['https://example.test/ada'], topic: 'The first program' },
+			additional_guests: [{ name: 'Charles Babbage', email: 'charles@example.test' }],
+			additional_guests_informed: true,
+			legal_acceptance: {
+				terms_accepted: true,
+				privacy_acknowledged: true,
+				terms_version: '2026-01-01',
+				privacy_version: '2026-01-01'
+			},
+			embed_origin: location.origin
+		});
+	});
+
+	it('leaves out what the guest left empty', async () => {
+		const started = await start();
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		const body = started.mock.sent[0];
+		expect(Object.keys(body).sort()).toEqual(
+			[
+				'additional_guests_informed',
+				'contract',
+				'embed_origin',
+				'guest',
+				'idempotency_key',
+				'legal_acceptance',
+				'link',
+				'start_time',
+				'time_format',
+				'timezone'
+			].sort()
+		);
+		expect(body.guest).toEqual({ name: 'Ada Lovelace', email: 'ada@example.test' });
+		expect(body.additional_guests_informed).toBe(false);
+	});
+
+	it('takes the legal versions from the link read', async () => {
+		const mock = bookingMock();
+		mock.data = {
+			...mock.data,
+			legal: { ...mock.data.legal, terms_version: '2027-03-01', privacy_version: '2027-04-01' }
+		};
+		const started = await start(mock);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(mock.sent[0].legal_acceptance).toEqual({
+			terms_accepted: true,
+			privacy_acknowledged: true,
+			terms_version: '2027-03-01',
+			privacy_version: '2027-04-01'
+		});
+	});
+
+	it('sends no extra guests for a link that does not allow them', async () => {
+		const started = await start();
+		await toDetails(started);
+		fill(started.booking);
+		started.booking.setGuests([{ name: 'Charles', email: 'charles@example.test' }]);
+		await started.booking.submit();
+		expect('additional_guests' in started.mock.sent[0]).toBe(false);
+	});
+
+	it('sends no research answers for a link with research switched off', async () => {
+		const started = await start();
+		await toDetails(started);
+		fill(started.booking);
+		started.booking.setResearch('topic', 'Engines');
+		await started.booking.submit();
+		expect('research' in started.mock.sent[0]).toBe(false);
+	});
+
+	it('sends at most three links', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				research: { enabled: true, fields: [{ kind: 'website', label: 'Links', required: false }] }
+			})
+		});
+		const started = await start(mock);
+		await toDetails(started);
+		fill(started.booking);
+		started.booking.setLinks(['1', '2', '3', '4', '5'].map((n) => `https://example.test/${n}`));
+		expect(started.booking.fields.links).toHaveLength(3);
+		await started.booking.submit();
+		expect(mock.sent[0].research?.website).toHaveLength(3);
+	});
+
+	it('does not send without a name and an email', async () => {
+		const started = await start();
+		await toDetails(started);
+		started.booking.setLegal(true);
+		started.booking.setField('name', '   ');
+		started.booking.setField('email', 'ada@example.test');
+		await started.booking.submit();
+		expect(started.booking.error).toBe('Please fill in all required fields');
+		expect(started.mock.sent).toEqual([]);
+		expect(started.booking.step).toBe('form');
+	});
+
+	it('does not send without the legal acceptance', async () => {
+		const started = await start();
+		await toDetails(started);
+		started.booking.setField('name', 'Ada Lovelace');
+		started.booking.setField('email', 'ada@example.test');
+		await started.booking.submit();
+		expect(started.booking.error).toBe(
+			'Please agree to the Terms of Service and acknowledge the Privacy Policy.'
+		);
+		expect(started.mock.sent).toEqual([]);
+	});
+});
+
+describe('extra guests', () => {
+	const allowing = () =>
+		bookingMock({ data: linkData({ allow_additional_guests: true, max_additional_guests: 2 }) });
+
+	it('asks for the consent again after any change to the guests', async () => {
+		const started = await start(allowing());
+		await toDetails(started);
+		const { booking } = started;
+		booking.setGuests([{ name: 'Charles', email: 'charles@example.test' }]);
+		booking.setGuestsInformed(true);
+		expect(booking.fields.guestsInformed).toBe(true);
+
+		booking.setGuests([{ name: 'Charles Babbage', email: 'charles@example.test' }]);
+		expect(booking.fields.guestsInformed).toBe(false);
+
+		booking.setGuestsInformed(true);
+		booking.setGuests([...booking.fields.guests, { name: '', email: '' }]);
+		expect(booking.fields.guestsInformed).toBe(false);
+
+		booking.setGuestsInformed(true);
+		booking.setGuests([]);
+		expect(booking.fields.guestsInformed).toBe(false);
+	});
+
+	it('takes no more guests than the link allows', async () => {
+		const started = await start(allowing());
+		await toDetails(started);
+		started.booking.setGuests([
+			{ name: 'A', email: 'a@example.test' },
+			{ name: 'B', email: 'b@example.test' },
+			{ name: 'C', email: 'c@example.test' }
+		]);
+		expect(started.booking.fields.guests).toHaveLength(2);
+	});
+
+	it('says the guests were told only when there are guests and the box is ticked', async () => {
+		const started = await start(allowing());
+		await toDetails(started);
+		fill(started.booking);
+		started.booking.setGuestsInformed(true);
+		await started.booking.submit();
+		expect(started.mock.sent[0].additional_guests_informed).toBe(false);
+	});
+});
+
+describe('an accepted request', () => {
+	it('shows the success screen and tells the page, with no personal data', async () => {
+		const started = await start();
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		const { booking, requested, navigated } = started;
+		expect(booking.view).toBe('success');
+		expect(booking.sending).toBe('idle');
+		expect(booking.focus?.target).toBe('done');
+		expect(requested).toEqual([{ receipt: 'rcpt_test_reference', redirecting: false }]);
+		expect(Object.keys(requested[0]).sort()).toEqual(['receipt', 'redirecting']);
+		expect(navigated).toEqual([]);
+		expect(booking.invitationFailed).toBe(false);
+	});
+
+	it('says so when an invitation to an extra guest could not be sent', async () => {
+		const started = await start(bookingMock({ submit: [accepted(null, 1)] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.invitationFailed).toBe(true);
+		expect(started.booking.view).toBe('success');
+	});
+
+	it('shows a notice before another site’s page, and goes nowhere by itself', async () => {
+		const started = await start(
+			bookingMock({ submit: [accepted('https://thanks.example.test/after?showfm_receipt=r1')] })
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		const { booking, requested, navigated } = started;
+		expect(booking.view).toBe('redirect');
+		expect(booking.redirect).toEqual({
+			url: 'https://thanks.example.test/after?showfm_receipt=r1',
+			host: 'thanks.example.test',
+			framed: false
+		});
+		expect(requested).toEqual([{ receipt: 'rcpt_test_reference', redirecting: true }]);
+		expect(navigated).toEqual([]);
+		booking.stay();
+		expect(booking.view).toBe('success');
+		expect(navigated).toEqual([]);
+	});
+
+	it.each([
+		['the page’s own host', `https://${location.hostname}/thanks`],
+		['the page’s host with www.', `https://www.${location.hostname}/thanks`]
+	])('goes straight to a page on %s', async (_name, url) => {
+		const started = await start(bookingMock({ submit: [accepted(url)] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.navigated).toEqual([url]);
+		expect(started.requested[0].redirecting).toBe(true);
+	});
+
+	it('never leaves by itself inside a frame, even for the page’s own host', async () => {
+		const url = `https://${location.hostname}/thanks`;
+		const started = await start(bookingMock({ submit: [accepted(url)] }), { framed: () => true });
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.navigated).toEqual([]);
+		expect(started.booking.view).toBe('redirect');
+		expect(started.booking.redirect?.framed).toBe(true);
+	});
+
+	it('notices a frame without being told', async () => {
+		const top = Object.getOwnPropertyDescriptor(window, 'top')!;
+		Object.defineProperty(window, 'top', { configurable: true, value: {} });
+		try {
+			const url = `https://${location.hostname}/thanks`;
+			const started = await start(bookingMock({ submit: [accepted(url)] }));
+			await toDetails(started);
+			fill(started.booking);
+			await started.booking.submit();
+			expect(started.navigated).toEqual([]);
+			expect(started.booking.redirect?.framed).toBe(true);
+		} finally {
+			Object.defineProperty(window, 'top', top);
+		}
+	});
+
+	it.each([
+		['http', 'http://thanks.example.test/after'],
+		['javascript', 'javascript:alert(1)'],
+		['data', 'data:text/html,hello'],
+		['an address with a password', 'https://user:secret@thanks.example.test/'],
+		['text that is not an address', 'thanks.example.test/after']
+	])('goes nowhere for an address that is %s', async (_name, url) => {
+		const started = await start(bookingMock({ submit: [accepted(url)] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.navigated).toEqual([]);
+		expect(started.booking.view).toBe('success');
+		expect(started.booking.redirect).toBeNull();
+		expect(started.requested).toEqual([{ receipt: 'rcpt_test_reference', redirecting: false }]);
+	});
+
+	it('names the host of the next page in ASCII', async () => {
+		const started = await start(bookingMock({ submit: [accepted('https://exämple.test/after')] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.redirect?.host).toBe('xn--exmple-cua.test');
+	});
+});
+
+describe('a refused request', () => {
+	it('shows the booking host’s sentence and keeps the guest on the details', async () => {
+		const started = await start(
+			bookingMock({
+				submit: [refusal(409, 'session_full', 'That time has just been taken.'), accepted()]
+			})
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		const { booking, mock, requested } = started;
+		expect(booking.error).toBe('That time has just been taken.');
+		expect(booking.step).toBe('form');
+		expect(booking.view).toBe('flow');
+		expect(booking.sending).toBe('idle');
+		expect(booking.locked).toBe(false);
+		expect(booking.fields.name).toBe('Ada Lovelace');
+		expect(requested).toEqual([]);
+
+		// Pressing again is a new attempt with a new key.
+		await booking.submit();
+		expect(mock.sent).toHaveLength(2);
+		expect(mock.sent[1].idempotency_key).not.toBe(mock.sent[0].idempotency_key);
+		expect(booking.view).toBe('success');
+		expect(booking.error).toBe('');
+	});
+
+	it('shows the form’s own sentence for a bare code, and the general one for a code it does not know', async () => {
+		const started = await start(
+			bookingMock({ submit: [refusal(422, 'month_full', 'month_full'), refusal(400, 'brand_new')] })
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.error).toBe(BOOKING_EN.error_month_full);
+		await started.booking.submit();
+		expect(started.booking.error).toBe(BOOKING_EN.errorGeneric);
+	});
+
+	it('shows the upgrade state when the booking host says the form is out of date', async () => {
+		const started = await start(bookingMock({ submit: [refusal(426, 'upgrade_required')] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.phase).toBe('upgrade');
+		expect(started.booking.pageUrl).toBe(`${BOOKING_ORIGIN}/test-signal/guest-interview`);
+	});
+
+	it('marks the fields a refusal names, and sends the focus to the first', async () => {
+		const started = await start(
+			bookingMock({
+				submit: [
+					refusal(400, 'validation_failed', 'Some answers need another look.', {
+						fields: [
+							{ key: 'guest.email', code: 'invalid' },
+							{ key: 'guest.notes', code: 'too_long' },
+							{ key: 'guest.name', code: 'unheard_of' }
+						]
+					}),
+					accepted()
+				]
+			})
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		const { booking } = started;
+		expect(booking.error).toBe('Some answers need another look.');
+		expect(booking.fieldErrors).toEqual({ 'guest.email': 'invalid', 'guest.notes': 'too_long' });
+		expect(booking.focus?.target).toBe('invalid');
+		// The marks go when the guest sends again.
+		await booking.submit();
+		expect(booking.fieldErrors).toEqual({});
+	});
+
+	it('marks no field when a refusal names none', async () => {
+		const started = await start(
+			bookingMock({ submit: [refusal(400, 'validation_failed', 'Please check your answers.')] })
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.error).toBe('Please check your answers.');
+		expect(started.booking.fieldErrors).toEqual({});
+		expect(started.booking.focus?.target).not.toBe('invalid');
+	});
+});
+
+describe('a request with no answer', () => {
+	it('is sent again with the same key, and the form stays locked until it is settled', async () => {
+		const started = await start(bookingMock({ submit: ['drop', 'drop', 'drop', accepted()] }));
+		await toDetails(started);
+		fill(started.booking);
+		const { booking, mock } = started;
+
+		const states: string[] = [];
+		const watch = $effect.root(() => {
+			$effect(() => {
+				states.push(booking.sending);
+			});
+		});
+		await booking.submit();
+		flushSync();
+		watch();
+
+		// One send and one after each wait, all with one key.
+		expect(mock.sent).toHaveLength(3);
+		expect(new Set(mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
+		expect(states).toContain('sending');
+		expect(states).toContain('resolving');
+		expect(booking.sending).toBe('unresolved');
+		expect(booking.locked).toBe(true);
+		expect(booking.view).toBe('flow');
+		expect(booking.announcement).toBe(BOOKING_EN.unresolved);
+
+		// Nothing can be changed while the request is unsettled.
+		booking.setField('name', 'Someone Else');
+		booking.setLegal(false);
+		booking.setGuests([{ name: 'x', email: 'x@example.test' }]);
+		booking.back();
+		booking.changeZone('Asia/Tokyo');
+		booking.setTimeFormat('24h');
+		expect(booking.fields.name).toBe('Ada Lovelace');
+		expect(booking.fields.legal).toBe(true);
+		expect(booking.step).toBe('form');
+		expect(booking.zone).toBe('Europe/London');
+		expect(localStorage.length).toBe(0);
+
+		// "Check again" sends the same request with the same key.
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(mock.sent[3].idempotency_key).toBe(mock.sent[0].idempotency_key);
+		expect(mock.sent[3]).toEqual(mock.sent[0]);
+		expect(booking.view).toBe('success');
+		expect(booking.locked).toBe(false);
+	});
+
+	it('unlocks with the answer when a later send is refused', async () => {
+		const started = await start(
+			bookingMock({ submit: ['drop', refusal(409, 'session_full', 'That time has gone.')] })
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.mock.sent).toHaveLength(2);
+		expect(started.booking.sending).toBe('idle');
+		expect(started.booking.error).toBe('That time has gone.');
+		expect(started.booking.locked).toBe(false);
+	});
+
+	it('treats a server error with no code the same way', async () => {
+		const started = await start(
+			bookingMock({ submit: [{ status: 502, body: '<html>' }, accepted()] })
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.mock.sent).toHaveLength(2);
+		expect(started.mock.sent[1].idempotency_key).toBe(started.mock.sent[0].idempotency_key);
+		expect(started.booking.view).toBe('success');
+	});
+
+	it('treats a 500 `internal_error` the same way: the same key until it is settled', async () => {
+		const started = await start(
+			bookingMock({
+				submit: [
+					refusal(500, 'internal_error', 'Something went wrong. Please try again.'),
+					accepted()
+				]
+			})
+		);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.mock.sent).toHaveLength(2);
+		expect(started.mock.sent[1].idempotency_key).toBe(started.mock.sent[0].idempotency_key);
+		expect(started.booking.view).toBe('success');
+		expect(started.requested).toHaveLength(1);
+	});
+
+	it('stays locked on "Check again" while the booking host keeps failing', async () => {
+		const started = await start(bookingMock({ submit: [refusal(500, 'internal_error')] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.sending).toBe('unresolved');
+		expect(started.booking.locked).toBe(true);
+		expect(new Set(started.mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
+	});
+
+	it('shows the network state, with a retry, when the link read fails that way', async () => {
+		const { booking } = await start(bookingMock({ link: refusal(500, 'internal_error') }));
+		expect(booking.phase).toBe('network');
+	});
+
+	it('ignores a second press while a request is on its way', async () => {
+		const started = await start(bookingMock({ submit: ['pending'] }));
+		await toDetails(started);
+		fill(started.booking);
+		void started.booking.submit();
+		await settle();
+		expect(started.booking.sending).toBe('sending');
+		void started.booking.submit();
+		await settle();
+		expect(started.mock.sent).toHaveLength(1);
+	});
+});
+
+describe('a link that requires the check', () => {
+	const requiring = () => {
+		const mock = bookingMock();
+		mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required: true } };
+		return mock;
+	};
+
+	it('sends the guest to the booking page when the form has no way to run it', async () => {
+		const started = await start(requiring());
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.phase).toBe('check');
+		expect(started.mock.sent).toEqual([]);
+		expect(started.booking.pageUrl).toBe(`${BOOKING_ORIGIN}/test-signal/guest-interview`);
+	});
+
+	it('sends the token it is given, a fresh one for each send', async () => {
+		let made = 0;
+		const mock = requiring();
+		mock.submit = ['drop', accepted()];
+		const started = await start(mock, { token: async () => `token-${++made}` });
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(mock.sent.map((body) => body.check_token)).toEqual(['token-1', 'token-2']);
+		expect(started.booking.view).toBe('success');
+	});
+
+	it('shows the check state when the booking host asks for a check the form cannot run', async () => {
+		const started = await start(bookingMock({ submit: [refusal(403, 'check_required')] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.phase).toBe('check');
+	});
+});

@@ -62,6 +62,22 @@ export const EVENTS = {
 			description:
 				'Fired when its Close button is pressed. The button shows only with `data-showfm-close`, which the episode list sets on the transcript panel it opens under a grid row.'
 		}
+	],
+	'showfm-booking': [
+		{
+			name: 'showfm:booking-requested',
+			type: 'CustomEvent<{ receipt: string | null, redirecting: boolean }>',
+			description:
+				"Fired once when the host has accepted a request; bubbles and is composed. `detail.receipt` is the request's reference, or `null` when the request has none, and `detail.redirecting` says whether the show sends its guests on to a page of its own. It carries nothing the guest typed."
+		}
+	],
+	'showfm-booking-receipt': [
+		{
+			name: 'showfm:booking-receipt',
+			type: "CustomEvent<{ state: 'shown' | 'generic' }>",
+			description:
+				'Fired once when the message shows; bubbles and is composed. `detail.state` is `shown` when it thanks the guest by name and `generic` when it shows the general thank-you. It carries nothing about the guest.'
+		}
 	]
 };
 // The deprecated alias is the player.
@@ -255,7 +271,7 @@ export function renderElements(manifest) {
 			'',
 			"`lang` is the global HTML attribute, so it is not listed per element: every element reads its own `lang`, else the page's `<html lang>`, for its strings.",
 			'',
-			"The events are how the elements work with the page's mini-player and with each other. They are not part of the v1 contract (see [CONTRIBUTING](../CONTRIBUTING.md)), so they may change in a minor release.",
+			"The events are how the elements work with the page's mini-player and with each other. They are not part of the v1 contract (see [CONTRIBUTING](../CONTRIBUTING.md)), so they may change in a minor release. The two booking events are for the page: their names and the keys of their `detail` are kept.",
 			'',
 			...declarations.map(
 				(declaration) => `- [\`<${declaration.tagName}>\`](#${declaration.tagName})`

@@ -13,6 +13,7 @@ import {
 	resolveStrings,
 	type StringKey
 } from '../strings';
+import { BOOKING_STRING_TABLES } from '../booking/strings';
 import { STRING_TABLES } from '../string-tables';
 import { ELEMENT_STRING_MAX_LENGTHS, ELEMENT_STRING_TABLES } from '../element-strings';
 import { LIST_EN, LIST_STRING_MAX_LENGTHS, resolveListStrings } from '../list-strings';
@@ -27,6 +28,14 @@ import {
 
 const LANGUAGES = ['en', 'de', 'fr'] as const;
 
+// Every set of tables the package ships, the booking form's among them.
+const TABLES = [
+	STRING_TABLES,
+	ELEMENT_STRING_TABLES,
+	VIDEO_STRING_TABLES,
+	BOOKING_STRING_TABLES
+] as const;
+
 afterEach(() => {
 	delete (window as unknown as { showfmStrings?: unknown }).showfmStrings;
 	document.documentElement.removeAttribute('lang');
@@ -34,7 +43,7 @@ afterEach(() => {
 
 describe('tables', () => {
 	it.each(LANGUAGES)('%s has every key, each a non-empty string', (language) => {
-		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES, VIDEO_STRING_TABLES]) {
+		for (const tables of TABLES) {
 			const table = tables[language] as Record<string, string>;
 			expect(Object.keys(table).sort()).toEqual(Object.keys(tables.en).sort());
 			for (const value of Object.values(table)) expect(value.trim()).not.toBe('');
@@ -43,7 +52,7 @@ describe('tables', () => {
 
 	it.each(LANGUAGES)('%s keeps the same placeholders as English', (language) => {
 		const placeholders = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort();
-		for (const tables of [STRING_TABLES, ELEMENT_STRING_TABLES, VIDEO_STRING_TABLES]) {
+		for (const tables of TABLES) {
 			const table = tables[language] as Record<string, string>;
 			const english = tables.en as Record<string, string>;
 			for (const key of Object.keys(english)) {

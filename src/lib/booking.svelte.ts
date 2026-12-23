@@ -3,12 +3,16 @@
  * element and Receipt.svelte into a `<showfm-booking-receipt>`
  * (booking-element.ts registers both in v1.js and loads this on first
  * connect). Each draws alone in its element's shadow root, so its styles
- * never touch the page.
+ * never touch the page and the page's never touch it.
+ *
+ * The element's attributes are read live into reactive props, and the
+ * `strings` property works as it does on the player, including a value set
+ * before the chunk arrived.
  */
-import { mount, unmount } from 'svelte';
+import { mount, unmount, type Component } from 'svelte';
 import BookingForm from './booking/BookingForm.svelte';
 import Receipt from './booking/Receipt.svelte';
-import { BOOKING_CONTRACT, type BookingLinkData } from './booking/types';
+import { languageTagFor } from './strings';
 
 /** Every attribute the booking form reads. The manifest is made from this list (scripts/cem.mjs). */
 const BOOKING_ATTRIBUTES = ['link', 'lang', 'accent', 'theme', 'host'] as const;
@@ -16,81 +20,73 @@ const BOOKING_ATTRIBUTES = ['link', 'lang', 'accent', 'theme', 'host'] as const;
 /** Every attribute the thank-you message reads. */
 const BOOKING_RECEIPT_ATTRIBUTES = ['lang', 'accent', 'theme', 'host'] as const;
 
-/** The booking host, unless the element's `host` attribute names another. */
-const BOOKING_DEFAULT_HOST = 'https://book.show.fm';
-
 const HOST_CSS = ':host{display:block}';
 
-function readAttributes(
-	host: HTMLElement,
-	names: readonly string[]
-): Record<string, string | null> {
-	const attrs: Record<string, string | null> = {};
-	for (const name of names) attrs[name] = host.getAttribute(name);
-	return attrs;
-}
+type Props = Record<string, unknown>;
 
-/** The element's shadow root, with the host's own styles in it. */
-function shadow(host: HTMLElement): ShadowRoot {
+/**
+ * Mounts `component` into `host`'s shadow root with the named attributes as
+ * props. Returns the function the element calls on disconnect (false) and
+ * reconnect (true).
+ */
+function mountInto(
+	host: HTMLElement,
+	component: Component<Props>,
+	names: readonly string[],
+	fixed: Props
+): (connected: boolean) => void {
+	const element = host as HTMLElement & { strings?: unknown };
+	// A value set before the chunk arrived is an own property: take it over.
+	const early = Object.prototype.hasOwnProperty.call(element, 'strings')
+		? element.strings
+		: undefined;
+	delete element.strings;
+	const read = (): Props => {
+		const attrs: Props = {};
+		for (const name of names) attrs[name] = host.getAttribute(name);
+		// The element's own lang, else the page's.
+		attrs.lang = languageTagFor(host);
+		return attrs;
+	};
+	const props = $state<Props>({ ...fixed, ...read(), strings: early });
+	Object.defineProperty(element, 'strings', {
+		configurable: true,
+		get: () => props.strings,
+		set: (value: unknown) => (props.strings = value)
+	});
+
 	const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
 	const style = document.createElement('style');
 	style.textContent = HOST_CSS;
 	root.append(style);
-	return root;
-}
 
-/** `show/link` from the `link` attribute: the booking page's address, or the two slugs. */
-function linkPath(link: string | null): string | null {
-	const path = (link ?? '').replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
-	const [show, name, ...rest] = path.split('/').filter(Boolean);
-	return show && name && !rest.length ? `${show}/${name}` : null;
-}
-
-/**
- * Mounts the booking form into `host` once the link's data is here. Returns
- * the function the element calls on disconnect (false) and reconnect (true).
- */
-export function mountBooking(host: HTMLElement): (connected: boolean) => void {
-	const root = shadow(host);
-	const attrs = readAttributes(host, BOOKING_ATTRIBUTES);
-	let initial: BookingLinkData | null = null;
-	let form: Record<string, unknown> | null = null;
-	let connected = true;
-	const draw = () => {
-		if (connected && initial && !form)
-			form = mount(BookingForm, { target: root, props: { initial } });
+	const observer = new MutationObserver(() => Object.assign(props, read()));
+	let app: Record<string, unknown> | null = null;
+	const connect = () => {
+		Object.assign(props, read());
+		observer.observe(host, { attributes: true, attributeFilter: [...names] });
+		// The page's language can change too.
+		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+		app = mount(component, { target: root, props });
 	};
-	const path = linkPath(attrs.link);
-	if (path) {
-		const origin = (attrs.host || BOOKING_DEFAULT_HOST).replace(/\/+$/, '');
-		fetch(`${origin}/api/embed/v1/links/${path}?contract=${BOOKING_CONTRACT}`)
-			.then((response) => (response.ok ? response.json() : null))
-			.then((body: { data?: BookingLinkData } | null) => {
-				initial = body?.data ?? null;
-				draw();
-			})
-			.catch(() => {});
-	}
-	return (state) => {
-		connected = state;
-		if (state) draw();
-		else if (form) {
-			void unmount(form);
-			form = null;
+	connect();
+
+	return (connected) => {
+		if (connected && !app) connect();
+		else if (!connected && app) {
+			observer.disconnect();
+			void unmount(app);
+			app = null;
 		}
 	};
+}
+
+/** Mounts the booking form into `host`. Inside a page, its first heading is a second-level one. */
+export function mountBooking(host: HTMLElement): (connected: boolean) => void {
+	return mountInto(host, BookingForm as Component<Props>, BOOKING_ATTRIBUTES, { headingLevel: 2 });
 }
 
 /** Mounts the thank-you message into `host`. */
 export function mountBookingReceipt(host: HTMLElement): (connected: boolean) => void {
-	const root = shadow(host);
-	readAttributes(host, BOOKING_RECEIPT_ATTRIBUTES);
-	let receipt: Record<string, unknown> | null = mount(Receipt, { target: root, props: {} });
-	return (connected) => {
-		if (connected && !receipt) receipt = mount(Receipt, { target: root, props: {} });
-		else if (!connected && receipt) {
-			void unmount(receipt);
-			receipt = null;
-		}
-	};
+	return mountInto(host, Receipt as Component<Props>, BOOKING_RECEIPT_ATTRIBUTES, {});
 }

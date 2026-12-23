@@ -1,0 +1,644 @@
+/**
+ * The booking form's state: one machine for every width.
+ *
+ * A booking goes through three steps, `calendar`, `times` and `form`. A
+ * narrow form shows one step at a time; a wide one shows the calendar and
+ * the times side by side and the form in their place. Which of those is
+ * drawn is the stylesheet's business: the step is the same.
+ *
+ * Around the steps sit the form's other states: loading the link, the
+ * states that cannot take a booking (link not found, not accepting, an
+ * out-of-date form, too many requests, no connection), sending, waiting for
+ * an answer that did not come, and what follows an accepted request (the
+ * success screen, or the notice before the host's own page).
+ *
+ * Call `createBooking` while a component initialises: it sets up effects.
+ */
+import { formatString, type Language } from '../strings.js';
+import {
+	bookingPageUrl,
+	createBookingClient,
+	createSubmitter,
+	parseBookingLink,
+	type BookingFailure,
+	type BookingRequestDraft,
+	type BookingSlugs
+} from './client.js';
+import { redirectTarget, sameSiteHost, webAddress } from './redirect.js';
+import { bookingErrorMessage, type BookingStrings } from './strings.js';
+import {
+	addDays,
+	addMonths,
+	compareMonths,
+	defaultTimeFormat,
+	detectZone,
+	formatDay,
+	isValidZone,
+	monthOf,
+	readTimeFormat,
+	todayIn,
+	writeTimeFormat,
+	type CalendarMonth
+} from './time.js';
+import {
+	BOOKING_CONTRACT,
+	type BookingFieldError,
+	type BookingLinkData,
+	type BookingRequestedDetail,
+	type BookingResearchAnswers,
+	type BookingResearchKind,
+	type BookingSlot,
+	type BookingTimeFormat
+} from './types.js';
+
+export type BookingStep = 'calendar' | 'times' | 'form';
+
+/** `ready` is the form itself; the others are whole-form states. */
+export type BookingPhase =
+	| 'loading'
+	| 'ready'
+	| 'not_found'
+	| 'not_accepting'
+	| 'upgrade'
+	| 'rate_limited'
+	| 'network'
+	| 'check';
+
+/** Where a request is: not sent, sent, being sent again, or still unanswered. */
+export type BookingSending = 'idle' | 'sending' | 'resolving' | 'unresolved';
+
+/** What the form shows once a request is accepted. */
+export type BookingView = 'flow' | 'redirect' | 'success';
+
+/** Where the keyboard focus goes after a move between steps. */
+export type BookingFocus = 'times' | 'details' | 'day' | 'done' | 'invalid' | 'guest' | 'add-guest';
+
+export type LoadStatus = 'loading' | 'ready' | 'error';
+
+export interface BookingGuest {
+	name: string;
+	email: string;
+}
+
+/** The most links a guest can give for research. */
+export const MAX_RESEARCH_LINKS = 3;
+
+export interface BookingOptions {
+	/** The link's data when the page already has it (a server render). */
+	initial: () => BookingLinkData | null | undefined;
+	/** The booking page's address or `show/link`, read when there is no `initial`. */
+	link: () => string | null | undefined;
+	/** The booking host's origin. */
+	host: () => string | null | undefined;
+	language: () => Language;
+	strings: () => BookingStrings;
+	/** The form is inside a frame on purpose. A frame is also noticed without this. */
+	framed: () => boolean;
+	/** Whether the wide layout is showing, asked at the moment of a move. */
+	wide: () => boolean;
+	fetch?: typeof fetch;
+	onRequested?: (detail: BookingRequestedDetail) => void;
+	/** Leaves the page for the host's own. Replaced in tests. */
+	navigate?: (url: string) => void;
+	/** A token for each send of a request. Null sends it without one. */
+	token?: () => Promise<string | null>;
+	/** The waits before an unanswered request is sent again, for tests. */
+	resendDelays?: readonly number[];
+}
+
+const TERMINAL: Record<string, BookingPhase> = {
+	upgrade_required: 'upgrade',
+	not_found: 'not_found',
+	not_accepting: 'not_accepting'
+};
+
+export function createBooking(options: BookingOptions) {
+	const client = $derived(createBookingClient({ host: options.host(), fetch: options.fetch }));
+
+	// ── The link ──────────────────────────────────────────────────────────
+	let loaded = $state.raw<BookingLinkData | null>(null);
+	let failure = $state<BookingPhase | null>(null);
+	let reload = $state(0);
+	const asked = $derived(parseBookingLink(options.link()));
+	const data = $derived(options.initial() ?? loaded);
+	// A renamed show answers under its old address with its current slugs:
+	// those are used from then on.
+	const slugs = $derived<BookingSlugs | null>(
+		data ? { show: data.show.slug, link: data.link.slug } : asked
+	);
+	const phase = $derived<BookingPhase>(
+		failure ?? (data ? 'ready' : asked ? 'loading' : 'not_found')
+	);
+	const pageUrl = $derived(
+		webAddress(data?.page_url) ?? bookingPageUrl(options.host(), slugs ?? asked)
+	);
+
+	/** A refusal that ends the form: the whole form shows it. */
+	function ends(error: BookingFailure): boolean {
+		const next = TERMINAL[error.code];
+		if (next) failure = next;
+		return !!next;
+	}
+
+	$effect(() => {
+		if (options.initial()) return;
+		const wanted = asked;
+		const api = client;
+		void reload;
+		loaded = null;
+		failure = null;
+		if (!wanted) return;
+		const controller = new AbortController();
+		void api.link(wanted, controller.signal).then((result) => {
+			if (controller.signal.aborted) return;
+			if (result.ok) loaded = result.data;
+			else if (!ends(result.error)) {
+				failure = result.error.code === 'rate_limited' ? 'rate_limited' : 'network';
+			}
+		});
+		return () => controller.abort();
+	});
+
+	// ── The visitor's zone and clock ──────────────────────────────────────
+	// Read once the form is in a browser, so a server render and the first
+	// client render agree: both show the link's own zone until then.
+	let mounted = $state(false);
+	let pickedZone = $state<string | null>(null);
+	let chosenFormat = $state<BookingTimeFormat | null>(null);
+	const linkZone = $derived(isValidZone(data?.link.timezone) ? data.link.timezone : 'UTC');
+	const zone = $derived(pickedZone ?? linkZone);
+	const timeFormat = $derived(chosenFormat ?? defaultTimeFormat(options.language()));
+	$effect(() => {
+		pickedZone = detectZone();
+		chosenFormat = readTimeFormat();
+		mounted = true;
+	});
+
+	// ── The calendar ──────────────────────────────────────────────────────
+	const today = $derived(todayIn(linkZone));
+	const ended = $derived(data?.link.bookable.state === 'ended');
+	const openingMonth = $derived.by<CalendarMonth | null>(() => {
+		const opening = data?.link.bookable.opening_month;
+		return opening && opening.month >= 1 && opening.month <= 12
+			? { year: opening.year, month: opening.month }
+			: null;
+	});
+	const firstMonth = $derived(monthOf(today));
+	const lastMonth = $derived.by(() => {
+		const horizon = addDays(today, data?.link.max_advance_days ?? 60);
+		const until = data?.link.bookable.until;
+		const last = monthOf(until && until < horizon ? until : horizon);
+		const least = openingMonth ?? firstMonth;
+		return compareMonths(last, least) < 0 ? least : last;
+	});
+	let shownMonth = $state.raw<CalendarMonth | null>(null);
+	const month = $derived(shownMonth ?? openingMonth ?? firstMonth);
+
+	let dates = $state.raw<readonly string[]>([]);
+	let datesStatus = $state<LoadStatus>('loading');
+	let datesRetry = $state(0);
+
+	let step = $state<BookingStep>('calendar');
+	let selectedDate = $state<string | null>(null);
+	let slots = $state.raw<BookingSlot[]>([]);
+	let slotsStatus = $state<LoadStatus>('ready');
+	let slotsRetry = $state(0);
+	let selectedSlot = $state.raw<BookingSlot | null>(null);
+	let hasOpenedTimes = $state(false);
+
+	// Each read belongs to one view of the calendar: a late answer for a
+	// month or a day the visitor has left is dropped.
+	$effect(() => {
+		const who = slugs;
+		if (!mounted || !who || !data || ended || failure) return;
+		const query = { year: month.year, month: month.month, timezone: zone };
+		const api = client;
+		void datesRetry;
+		const controller = new AbortController();
+		datesStatus = 'loading';
+		dates = [];
+		void api.month(who, query, controller.signal).then((result) => {
+			if (controller.signal.aborted) return;
+			if (result.ok) {
+				dates = (result.data.available_dates ?? []).map((day) => day.date);
+				datesStatus = 'ready';
+			} else if (!ends(result.error)) datesStatus = 'error';
+		});
+		return () => controller.abort();
+	});
+
+	$effect(() => {
+		const who = slugs;
+		const date = selectedDate;
+		const timezone = zone;
+		const api = client;
+		void slotsRetry;
+		selectedSlot = null;
+		slots = [];
+		slotsStatus = date ? 'loading' : 'ready';
+		if (!date || !who) return;
+		const controller = new AbortController();
+		void api.day(who, { date, timezone }, controller.signal).then((result) => {
+			if (controller.signal.aborted) return;
+			if (result.ok) {
+				slots = (result.data.slots ?? []).filter((slot) => slot.available !== false);
+				slotsStatus = 'ready';
+			} else if (!ends(result.error)) slotsStatus = 'error';
+		});
+		return () => controller.abort();
+	});
+
+	// ── Focus and announcements ───────────────────────────────────────────
+	let focus = $state.raw<{ target: BookingFocus } | null>(null);
+	let announcement = $state('');
+	const moveFocus = (target: BookingFocus) => (focus = { target });
+
+	// ── The details ───────────────────────────────────────────────────────
+	const fields = $state({
+		name: '',
+		email: '',
+		phone: '',
+		notes: '',
+		answers: {} as Record<string, string | boolean>,
+		research: {} as Partial<Record<Exclude<BookingResearchKind, 'website'>, string>>,
+		links: [''] as string[],
+		guests: [] as BookingGuest[],
+		guestsInformed: false,
+		legal: false
+	});
+	let sending = $state<BookingSending>('idle');
+	let error = $state('');
+	// The fields the booking host did not accept, by their path in the request.
+	let fieldErrors = $state.raw<Record<string, BookingFieldError['code']>>({});
+	const locked = $derived(sending !== 'idle');
+
+	// ── After a request ───────────────────────────────────────────────────
+	let view = $state<BookingView>('flow');
+	let invitationFailed = $state(false);
+	let redirect = $state.raw<{ url: string; host: string; framed: boolean } | null>(null);
+
+	const submitter = createSubmitter({
+		send: (body) => client.submit(body),
+		token: options.token,
+		delays: options.resendDelays,
+		onResend: () => {
+			sending = 'resolving';
+			announcement = options.strings().resolving;
+		}
+	});
+
+	function research(): BookingResearchAnswers | null {
+		const out: BookingResearchAnswers = {};
+		const kinds = (data?.link.research.fields ?? []).map((field) => field.kind);
+		const links = fields.links
+			.map((link) => link.trim())
+			.filter((link) => /^https?:\/\//i.test(link));
+		if (kinds.includes('website') && links.length) out.website = links.slice(0, MAX_RESEARCH_LINKS);
+		for (const kind of ['topic', 'bio', 'talking_points', 'avoid'] as const) {
+			const value = fields.research[kind]?.trim();
+			if (kinds.includes(kind) && value) out[kind] = value;
+		}
+		return Object.keys(out).length ? out : null;
+	}
+
+	/** The request as it stands, or null when there is no link or no time. */
+	function draft(): BookingRequestDraft | null {
+		if (!data || !selectedSlot) return null;
+		const link = data.link;
+		const guests =
+			link.allow_additional_guests && link.max_additional_guests > 0
+				? fields.guests
+						.map((guest) => ({ name: guest.name.trim(), email: guest.email.trim() }))
+						.filter((guest) => guest.name && guest.email)
+				: [];
+		const answers = research();
+		const origin = typeof location !== 'undefined' ? location.origin : '';
+		return {
+			contract: BOOKING_CONTRACT,
+			link: { podcast_slug: data.show.slug, booking_slug: link.slug },
+			start_time: selectedSlot.start,
+			timezone: zone,
+			time_format: timeFormat,
+			guest: {
+				name: fields.name.trim(),
+				email: fields.email.trim(),
+				...(fields.phone.trim() ? { phone: fields.phone.trim() } : {}),
+				...(fields.notes.trim() ? { notes: fields.notes } : {})
+			},
+			...(Object.keys(fields.answers).length ? { answers: { ...fields.answers } } : {}),
+			...(link.research.enabled && answers ? { research: answers } : {}),
+			...(guests.length ? { additional_guests: guests } : {}),
+			additional_guests_informed: guests.length > 0 && fields.guestsInformed,
+			legal_acceptance: {
+				terms_accepted: true,
+				privacy_acknowledged: true,
+				terms_version: data.legal.terms_version,
+				privacy_version: data.legal.privacy_version
+			},
+			...(origin && origin !== 'null' ? { embed_origin: origin.slice(0, 255) } : {})
+		};
+	}
+
+	async function submit(): Promise<void> {
+		if (sending === 'sending' || sending === 'resolving') return;
+		const strings = options.strings();
+		const request = draft();
+		if (!request || !request.guest.name || !request.guest.email) {
+			error = strings.requiredFields;
+			return;
+		}
+		if (!fields.legal) {
+			error = strings.legalRequired;
+			return;
+		}
+		// A link that requires the check cannot take a request from a form
+		// that has no way to run it: the guest is sent to the booking page.
+		if (data?.check.required && !options.token) {
+			failure = 'check';
+			return;
+		}
+		error = '';
+		fieldErrors = {};
+		sending = 'sending';
+		announcement = strings.submitting;
+		const result = await submitter.submit(request);
+		if (result.ok) {
+			sending = 'idle';
+			invitationFailed = (result.data.invitation_delivery_failures ?? 0) > 0;
+			const target = redirectTarget(result.data.redirect_url);
+			const framed =
+				options.framed() || (typeof window !== 'undefined' && window.self !== window.top);
+			redirect = target ? { url: target.href, host: target.hostname, framed } : null;
+			view = redirect ? 'redirect' : 'success';
+			moveFocus('done');
+			options.onRequested?.({ receipt: result.data.receipt ?? null, redirecting: !!redirect });
+			// The host's page is on the site the form is on: no notice is needed.
+			if (redirect && !framed && sameSiteHost(location.hostname, target!.hostname)) {
+				(options.navigate ?? ((url: string) => location.assign(url)))(redirect.url);
+			}
+			return;
+		}
+		if (result.error.uncertain) {
+			// Still unanswered: the form stays as it is until this request is
+			// settled, and the next press sends the same request again.
+			sending = 'unresolved';
+			announcement = strings.unresolved;
+			return;
+		}
+		sending = 'idle';
+		if (result.error.code === 'upgrade_required') {
+			failure = 'upgrade';
+			return;
+		}
+		if (result.error.code === 'check_required' && !options.token) {
+			failure = 'check';
+			return;
+		}
+		error = bookingErrorMessage(strings, options.language(), result.error);
+		fieldErrors = Object.fromEntries(result.error.fields.map((field) => [field.key, field.code]));
+		if (result.error.fields.length) moveFocus('invalid');
+	}
+
+	return {
+		get phase() {
+			return phase;
+		},
+		get data() {
+			return data;
+		},
+		/** The booking page's address: every state links to it. */
+		get pageUrl() {
+			return pageUrl;
+		},
+		get mounted() {
+			return mounted;
+		},
+		get zone() {
+			return zone;
+		},
+		get linkZone() {
+			return linkZone;
+		},
+		get timeFormat() {
+			return timeFormat;
+		},
+		get ended() {
+			return ended;
+		},
+		get month() {
+			return month;
+		},
+		get canGoBack() {
+			return compareMonths(month, firstMonth) > 0;
+		},
+		get canGoForward() {
+			return compareMonths(month, lastMonth) < 0;
+		},
+		get dates() {
+			return dates;
+		},
+		get datesStatus() {
+			return datesStatus;
+		},
+		get step() {
+			return step;
+		},
+		get selectedDate() {
+			return selectedDate;
+		},
+		get slots() {
+			return slots;
+		},
+		get slotsStatus() {
+			return slotsStatus;
+		},
+		get selectedSlot() {
+			return selectedSlot;
+		},
+		get hasOpenedTimes() {
+			return hasOpenedTimes;
+		},
+		get fields() {
+			return fields;
+		},
+		get sending() {
+			return sending;
+		},
+		/** True from the press of submit until the host has answered. */
+		get locked() {
+			return locked;
+		},
+		get error() {
+			return error;
+		},
+		get fieldErrors() {
+			return fieldErrors;
+		},
+		get view() {
+			return view;
+		},
+		get redirect() {
+			return redirect;
+		},
+		get invitationFailed() {
+			return invitationFailed;
+		},
+		get focus() {
+			return focus;
+		},
+		get announcement() {
+			return announcement;
+		},
+
+		/** What the form tells a guest about the days a link takes bookings for. */
+		get rangeNotice(): string | null {
+			const range = data?.link.bookable;
+			if (!range) return null;
+			const strings = options.strings();
+			const day = (value: string) => formatDay(value, 'long', options.language());
+			const zoneId = data!.link.timezone;
+			if (range.state === 'ended' && range.until) {
+				return formatString(strings.rangeEnded, { until: day(range.until), zone: zoneId });
+			}
+			if (range.state === 'upcoming' && range.from) {
+				return range.until
+					? formatString(strings.rangeUpcomingUntil, {
+							from: day(range.from),
+							until: day(range.until),
+							zone: zoneId
+						})
+					: formatString(strings.rangeUpcoming, { from: day(range.from), zone: zoneId });
+			}
+			if (range.state === 'open' && range.until) {
+				return formatString(strings.rangeOpenUntil, { until: day(range.until), zone: zoneId });
+			}
+			return null;
+		},
+
+		/** Reads the link again after a state that offers "Try again". */
+		retry() {
+			failure = null;
+			reload += 1;
+		},
+		retryDates() {
+			datesStatus = 'loading';
+			datesRetry += 1;
+		},
+		retryTimes() {
+			slotsRetry += 1;
+		},
+		/** The check could not run and the link requires it. */
+		checkFailed() {
+			sending = 'idle';
+			failure = 'check';
+		},
+
+		selectDate(day: string) {
+			if (locked || !dates.includes(day)) return;
+			selectedDate = day;
+			selectedSlot = null;
+			slots = [];
+			slotsStatus = 'loading';
+			step = 'times';
+			hasOpenedTimes = true;
+			// A narrow form has just replaced the calendar with the times, so
+			// the focus follows. A wide one opens them beside the calendar and
+			// the focus stays on the day.
+			if (!options.wide()) moveFocus('times');
+			else announcement = formatDay(day, 'weekday', options.language());
+		},
+		changeMonth(count: number) {
+			const next = addMonths(month, count);
+			if (locked || compareMonths(next, firstMonth) < 0 || compareMonths(next, lastMonth) > 0) {
+				return;
+			}
+			shownMonth = next;
+			// At once, so no one sees the new month with the last month's days.
+			datesStatus = 'loading';
+			dates = [];
+			selectedDate = null;
+			selectedSlot = null;
+			slots = [];
+			step = 'calendar';
+		},
+		changeZone(next: string) {
+			if (locked || next === zone || !isValidZone(next)) return;
+			pickedZone = next;
+			datesStatus = 'loading';
+			selectedSlot = null;
+			slots = [];
+			if (selectedDate) slotsStatus = 'loading';
+			step = selectedDate ? 'times' : 'calendar';
+		},
+		/** The visitor pressed the 12 or 24 hour toggle: the one thing the form stores. */
+		setTimeFormat(format: BookingTimeFormat) {
+			if (locked) return;
+			chosenFormat = format;
+			writeTimeFormat(format);
+		},
+		selectSlot(slot: BookingSlot) {
+			if (!locked) selectedSlot = slot;
+		},
+		confirmSlot() {
+			if (locked || !selectedSlot || slotsStatus !== 'ready') return;
+			error = '';
+			step = 'form';
+			moveFocus('details');
+		},
+		back() {
+			if (locked) return;
+			if (step === 'form') {
+				step = 'times';
+				moveFocus('times');
+			} else if (step === 'times') {
+				step = 'calendar';
+				selectedDate = null;
+				selectedSlot = null;
+				slots = [];
+				moveFocus('day');
+			}
+		},
+
+		setField(name: 'name' | 'email' | 'phone' | 'notes', value: string) {
+			if (!locked) fields[name] = value;
+		},
+		setAnswer(key: string, value: string | boolean) {
+			if (!locked) fields.answers[key] = value;
+		},
+		setResearch(kind: Exclude<BookingResearchKind, 'website'>, value: string) {
+			if (!locked) fields.research[kind] = value;
+		},
+		setLinks(links: string[]) {
+			if (!locked) fields.links = links.length ? links.slice(0, MAX_RESEARCH_LINKS) : [''];
+		},
+		/** Any change to the extra guests asks for their consent again. */
+		setGuests(guests: BookingGuest[]) {
+			if (locked) return;
+			const before = fields.guests.length;
+			fields.guestsInformed = false;
+			fields.guests = guests.slice(0, Math.max(0, data?.link.max_additional_guests ?? 0));
+			// A new guest's name takes the focus; with a guest gone it goes to
+			// the button that adds one, so the keyboard is never left nowhere.
+			if (fields.guests.length > before) moveFocus('guest');
+			else if (fields.guests.length < before) moveFocus('add-guest');
+		},
+		setGuestsInformed(value: boolean) {
+			if (!locked) fields.guestsInformed = value;
+		},
+		setLegal(value: boolean) {
+			if (!locked) fields.legal = value;
+		},
+		/** Shows a sentence above the submit button, such as a field the browser refused. */
+		fail(message: string) {
+			error = message;
+		},
+		submit,
+		/** The guest chose to stay on the page they are on. */
+		stay() {
+			view = 'success';
+			moveFocus('done');
+		}
+	};
+}
+
+export type Booking = ReturnType<typeof createBooking>;

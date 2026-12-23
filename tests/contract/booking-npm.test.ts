@@ -5,17 +5,15 @@
  * from it. Nothing is added to the page as a script.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { bookingLinkData } from '../fixtures/booking';
+import { book, liveMock } from './booking-flow';
 
 // The specifier is a variable so type-checking does not need dist/ to exist.
 const BUILT_ENTRY = '../../dist/index.js';
-const requests: string[] = [];
+const host = liveMock();
+const requests = host.asked;
 
 beforeAll(async () => {
-	vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-		requests.push(String(input));
-		return new Response(JSON.stringify({ data: bookingLinkData() }), { status: 200 });
-	});
+	vi.stubGlobal('fetch', host.fetch);
 	await import(/* @vite-ignore */ BUILT_ENTRY);
 });
 
@@ -37,15 +35,21 @@ describe('@showfm/embed ESM entry, booking', () => {
 		const receipt = document.createElement('showfm-booking-receipt');
 		document.body.append(form, receipt);
 		await vi.waitFor(
-			() => expect(form.shadowRoot?.querySelector('h2')?.textContent).toBe('Guest interview'),
+			() =>
+				expect(form.shadowRoot?.querySelector('h2')?.textContent?.trim()).toBe('Guest interview'),
 			{ timeout: 10_000 }
 		);
-		expect(form.shadowRoot?.querySelectorAll('li')).toHaveLength(2);
-		expect(receipt.shadowRoot?.textContent).toContain('Thanks');
-		expect(requests).toEqual([
+		await vi.waitFor(() =>
+			expect(receipt.shadowRoot?.textContent).toContain('Thanks. Your request has been sent.')
+		);
+		expect(requests[0]).toBe(
 			'https://book.show.fm/api/embed/v1/links/test-signal/guest-interview?contract=1'
-		]);
+		);
 		expect(document.querySelector('script[src]')).toBeNull();
+		// And the form books: a day, a time, the details, the request.
+		const sent = await book(form.shadowRoot!, host.mock);
+		expect(sent.guest).toEqual({ name: 'Ada Lovelace', email: 'ada@example.test' });
+		expect(form.shadowRoot!.textContent).toContain('Booking Request Sent!');
 	});
 
 	it('an element removed before the form arrived mounts nothing, and mounts when put back', async () => {
@@ -57,7 +61,8 @@ describe('@showfm/embed ESM entry, booking', () => {
 		expect(form.shadowRoot?.querySelector('h2') ?? null).toBeNull();
 		document.body.append(form);
 		await vi.waitFor(
-			() => expect(form.shadowRoot?.querySelector('h2')?.textContent).toBe('Guest interview'),
+			() =>
+				expect(form.shadowRoot?.querySelector('h2')?.textContent?.trim()).toBe('Guest interview'),
 			{ timeout: 10_000 }
 		);
 	});

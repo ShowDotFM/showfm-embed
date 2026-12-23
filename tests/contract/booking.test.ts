@@ -5,7 +5,8 @@
  *   lazy chunk in dist/cdn/chunks/: v1.js carries none of their code, so a
  *   page with neither element loads none of it.
  * - The chunk shares code with v1.js only: what v1.js does not hold (the
- *   runtime's `{#each}`, for one) it carries itself.
+ *   runtime's `{#each}`, for one) it carries itself. The runtime's core is
+ *   in v1.js alone, one copy for the page.
  * - The first booking element on a page adds the chunk as a script next to
  *   v1.js, once, with the page's nonce, and both elements mount from it.
  * - The npm root does not carry the chunk. It registers a stand-in that
@@ -14,7 +15,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { bookingLinkData } from '../fixtures/booking';
+import { book, liveMock } from './booking-flow';
 
 const DIST = resolve(__dirname, '../../dist');
 const V1 = readFileSync(resolve(DIST, 'cdn/v1.js'), 'utf-8');
@@ -29,13 +30,11 @@ type Factory = (require: (name: string) => unknown, exports: Record<string, unkn
 const settle = async () => {
 	for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
 };
-const requests: string[] = [];
+const host = liveMock();
+const requests = host.asked;
 
 beforeAll(() => {
-	vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-		requests.push(String(input));
-		return new Response(JSON.stringify({ data: bookingLinkData() }), { status: 200 });
-	});
+	vi.stubGlobal('fetch', host.fetch);
 	// Run v1.js as the CDN serves it: the current script, with a nonce.
 	const self = Object.assign(document.createElement('script'), {
 		src: 'https://embed.cdn.media/player/v1.js',
@@ -60,9 +59,41 @@ describe('the build', () => {
 
 	it('keeps the form out of v1.js', () => {
 		expect(V1).toContain(`./chunks/${CHUNK}`);
-		for (const text of ['mountBookingReceipt=', 'api/embed/v1/links', 'showfm-booking-title']) {
-			expect(V1).not.toContain(text);
-			expect(CHUNK_SOURCE).toContain(text);
+		for (const text of [
+			'mountBookingReceipt=',
+			'/api/embed/v1',
+			'showfm:booking-time-format',
+			'showfm:booking-requested',
+			'showfm_receipt',
+			// The form's strings, in three languages, are its own.
+			'Booking Request Sent!',
+			'Ihre Anfrage wurde gesendet',
+			'Votre demande a été envoyée'
+		]) {
+			expect(V1, text).not.toContain(text);
+			expect(CHUNK_SOURCE, text).toContain(text);
+		}
+		for (const locale of ['de.js', 'fr.js']) {
+			const source = readFileSync(resolve(DIST, 'cdn/locales', locale), 'utf-8');
+			expect(source).not.toMatch(/Ihre Anfrage wurde gesendet|Votre demande a été envoyée/);
+		}
+	});
+
+	it('keeps the runtime in v1.js: no chunk has a second copy of its core', () => {
+		// Each of the runtime's own messages names its page on svelte.dev. They
+		// sit in the core (the scheduler, the effects, the signals), so one in
+		// a chunk would mean the chunk carries core of its own.
+		const messages = (source: string) => source.match(/svelte\.dev\/e\/[a-z_]+/g) ?? [];
+		expect(messages(V1)).toEqual(
+			expect.arrayContaining([
+				'svelte.dev/e/effect_update_depth_exceeded',
+				'svelte.dev/e/state_unsafe_mutation',
+				'svelte.dev/e/effect_orphan'
+			])
+		);
+		for (const chunk of CHUNKS.filter((file) => !file.startsWith('hls-'))) {
+			const source = readFileSync(resolve(DIST, 'cdn/chunks', chunk), 'utf-8');
+			expect(messages(source), chunk).toEqual([]);
 		}
 	});
 
@@ -114,28 +145,57 @@ describe('v1.js', () => {
 		(0, eval)(CHUNK_SOURCE);
 		scripts[0].dispatchEvent(new Event('load'));
 		await settle();
-		expect(requests).toEqual([
+		// The form reads its link from book.show.fm, then the month on show.
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(2));
+		expect(requests[0]).toBe(
 			'https://book.show.fm/api/embed/v1/links/test-signal/guest-interview?contract=1'
-		]);
-		expect(form.shadowRoot?.querySelector('h2')?.textContent).toBe('Guest interview');
-		// The form's own each block and input, drawn by the chunk's copy of the runtime.
-		expect(form.shadowRoot?.querySelectorAll('li')).toHaveLength(2);
-		const input = form.shadowRoot!.querySelector('input')!;
-		input.value = 'Ada';
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		await settle();
-		expect(form.shadowRoot?.querySelector('.greeting')?.textContent).toBe('Booking for Ada');
-		expect(receipt.shadowRoot?.textContent).toContain('Thanks');
-		// The form's styles are in its shadow root, not in the page.
-		expect(form.shadowRoot?.querySelector('style')).not.toBeNull();
+		);
+		expect(requests[1]).toMatch(
+			/^https:\/\/book\.show\.fm\/api\/embed\/v1\/links\/test-signal\/guest-interview\/availability\/month\?year=\d+&month=\d+&timezone=[^&]+&contract=1$/
+		);
+		const root = form.shadowRoot!;
+		// Inside a page its first heading is a second-level one.
+		expect(root.querySelector('h2')?.textContent?.trim()).toBe('Guest interview');
+		expect(root.querySelector('h1')).toBeNull();
+		// The thank-you message: no reference in the address, so the general one.
+		await vi.waitFor(() =>
+			expect(receipt.shadowRoot?.textContent).toContain('Thanks. Your request has been sent.')
+		);
+		// The styles are in each shadow root, not in the page, with no scoping class left.
+		const styles = [...root.querySelectorAll('style')].map((style) => style.textContent).join('');
+		expect(styles).toContain(':host{display:block}');
+		expect(styles).toContain('.bk-card');
+		expect(styles).not.toMatch(/\.svelte-[a-z0-9]{5,}/);
+		expect(root.querySelector('.bk')?.className).toBe('bk');
 		expect(document.head.querySelector('style')).toBeNull();
+
+		// The whole form works from the chunk's own copies of what v1.js lacks:
+		// a day, a time, the details and the request.
+		const heard: unknown[] = [];
+		document.addEventListener('showfm:booking-requested', (event) =>
+			heard.push((event as CustomEvent).detail)
+		);
+		const sent = await book(root, host.mock);
+		expect(sent).toMatchObject({
+			contract: 1,
+			link: { podcast_slug: 'test-signal', booking_slug: 'guest-interview' },
+			guest: { name: 'Ada Lovelace', email: 'ada@example.test' },
+			embed_origin: location.origin
+		});
+		expect(sent.idempotency_key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(heard).toEqual([{ receipt: 'rcpt_test_reference', redirecting: false }]);
+		expect(root.textContent).toContain('Booking Request Sent!');
+		// Every request went to the booking host.
+		for (const url of requests) expect(new URL(url).origin).toBe('https://book.show.fm');
 	});
 });
 
 describe('the npm root', () => {
 	it('does not carry the chunk', () => {
 		expect(ROOT).not.toContain(CHUNK_SOURCE.trimEnd());
-		expect(ROOT).not.toContain('api/embed/v1/links');
+		for (const text of ['/api/embed/v1', 'showfm:booking-time-format', 'Booking Request Sent!']) {
+			expect(ROOT, text).not.toContain(text);
+		}
 	});
 
 	it('registers a stand-in that imports the chunk file when an element connects', () => {

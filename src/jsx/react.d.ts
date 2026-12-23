@@ -4,6 +4,8 @@
  */
 import type { DetailedHTMLProps, HTMLAttributes } from 'react';
 import type {
+	ShowfmBookingAttributes,
+	ShowfmBookingReceiptAttributes,
 	ShowfmEpisodesAttributes,
 	ShowfmPlayAttributes,
 	ShowfmPlayerAttributes,
@@ -15,6 +17,8 @@ type ShowfmPlayerProps = ElementProps & ShowfmPlayerAttributes;
 type ShowfmEpisodesProps = ElementProps & ShowfmEpisodesAttributes;
 type ShowfmPlayProps = ElementProps & ShowfmPlayAttributes;
 type ShowfmTranscriptProps = ElementProps & ShowfmTranscriptAttributes;
+type ShowfmBookingProps = ElementProps & ShowfmBookingAttributes;
+type ShowfmBookingReceiptProps = ElementProps & ShowfmBookingReceiptAttributes;
 
 declare module 'react' {
 	namespace JSX {
@@ -24,6 +28,8 @@ declare module 'react' {
 			'showfm-episodes': ShowfmEpisodesProps;
 			'showfm-play': ShowfmPlayProps;
 			'showfm-transcript': ShowfmTranscriptProps;
+			'showfm-booking': ShowfmBookingProps;
+			'showfm-booking-receipt': ShowfmBookingReceiptProps;
 		}
 	}
 }

@@ -4,6 +4,8 @@
  * The JSX typings in src/jsx/ build on these.
  */
 
+import type { BookingStringKey } from './booking/strings.js';
+import type { BookingReceiptDetail, BookingRequestedDetail } from './booking/types.js';
 import type { ListStringKey } from './list-strings.js';
 import type { PlayStringKey } from './play-strings.js';
 import type { StringKey } from './strings.js';
@@ -214,6 +216,50 @@ export interface ShowfmTranscriptElement extends HTMLElement {
 	strings: Partial<Record<StringKey | TranscriptStringKey, string>> | undefined;
 }
 
+/** Attributes of <showfm-booking>. */
+export interface ShowfmBookingAttributes {
+	/** The booking link: the booking page's address, or `{show}/{link}`. */
+	link?: string;
+	/** Accent colour as a hex value. Absent follows the show's colour. */
+	accent?: string;
+	/** Pins the theme. Absent follows the visitor's colour scheme. */
+	theme?: 'light' | 'dark';
+	/** Booking host override, for development and testing only. */
+	host?: string;
+	/** The element's language for its strings. Absent follows `<html lang>`. */
+	lang?: string;
+}
+
+/**
+ * A <showfm-booking> element. Its attributes are read live. It fires
+ * `showfm:booking-requested` when the host has accepted a request.
+ */
+export interface ShowfmBookingElement extends HTMLElement {
+	/** Overrides for visible strings, by key (see the README). */
+	strings: Partial<Record<BookingStringKey, string>> | undefined;
+}
+
+/** Attributes of <showfm-booking-receipt>. */
+export interface ShowfmBookingReceiptAttributes {
+	/** Colour of the tick as a hex value. */
+	accent?: string;
+	/** Pins the theme. Absent follows the visitor's colour scheme. */
+	theme?: 'light' | 'dark';
+	/** Booking host override, for development and testing only. */
+	host?: string;
+	/** The element's language for its strings. Absent follows `<html lang>`. */
+	lang?: string;
+}
+
+/**
+ * A <showfm-booking-receipt> element. Its attributes are read live. It fires
+ * `showfm:booking-receipt` when its message shows.
+ */
+export interface ShowfmBookingReceiptElement extends HTMLElement {
+	/** Overrides for visible strings, by key (see the README). */
+	strings: Partial<Record<BookingStringKey, string>> | undefined;
+}
+
 declare global {
 	interface HTMLElementTagNameMap {
 		'showfm-player': ShowfmPlayerElement;
@@ -221,5 +267,12 @@ declare global {
 		'showfm-episodes': ShowfmEpisodesElement;
 		'showfm-play': ShowfmPlayElement;
 		'showfm-transcript': ShowfmTranscriptElement;
+		'showfm-booking': ShowfmBookingElement;
+		'showfm-booking-receipt': ShowfmBookingReceiptElement;
+	}
+	/** The booking events bubble, so a listener on the element, the document or the window hears them. */
+	interface GlobalEventHandlersEventMap {
+		'showfm:booking-requested': CustomEvent<BookingRequestedDetail>;
+		'showfm:booking-receipt': CustomEvent<BookingReceiptDetail>;
 	}
 }

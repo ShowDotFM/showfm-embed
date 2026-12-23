@@ -1,0 +1,1577 @@
+/**
+ * The booking form as a guest meets it, in jsdom: the roles and names of
+ * each step, every kind of field, the sections and their chips, what the
+ * form says when something is refused, each whole-form state with its link
+ * to the booking page, and the events it sends. jest-axe runs on every
+ * state. Layout, focus and the keyboard are in tests/browser/booking.spec.ts.
+ *
+ * jsdom applies no styles, so what one layout hides is still found here:
+ * a control that both layouts draw is taken with `first()`.
+ */
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { axe } from 'jest-axe';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import BookingForm from '../booking/BookingForm.svelte';
+import { BOOKING_DE, BOOKING_EN, BOOKING_FR } from '../booking/strings';
+import { TIME_FORMAT_KEY } from '../booking/time';
+import type { BookingLinkData } from '../booking/types';
+import {
+	BOOKING_ORIGIN,
+	DAY,
+	NOW,
+	accepted,
+	bookingMock,
+	linkData,
+	mockFetch,
+	refusal,
+	type BookingMock
+} from '../../../tests/fixtures/booking-host';
+
+process.env.TZ = 'Europe/London';
+
+const PAGE_URL = `${BOOKING_ORIGIN}/test-signal/guest-interview`;
+const first = <T>(list: T[]): T => list[0];
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+	localStorage.clear();
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+type Props = Record<string, unknown>;
+
+/** Draws the form against `mock` and waits for the link to load. */
+async function draw(mock: BookingMock = bookingMock(), props: Props = {}) {
+	const view = render(BookingForm, {
+		props: {
+			link: 'test-signal/guest-interview',
+			host: BOOKING_ORIGIN,
+			fetch: mockFetch(mock),
+			...props
+		}
+	});
+	const root = view.container.querySelector<HTMLElement>('.bk')!;
+	await waitFor(() => expect(root.dataset.phase).not.toBe('loading'));
+	return { ...view, root, mock };
+}
+
+/** Draws the form and waits for the month's days. */
+async function open(mock: BookingMock = bookingMock(), props: Props = {}) {
+	const drawn = await draw(mock, props);
+	await screen.findByText('Choose an available date.');
+	return drawn;
+}
+
+const dayButton = (root: HTMLElement, day = DAY) =>
+	root.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)!;
+
+/** Picks the test day and 9:00, and opens the details. */
+async function toDetails(mock: BookingMock = bookingMock(), props: Props = {}) {
+	const drawn = await open(mock, props);
+	await fireEvent.click(dayButton(drawn.root));
+	await fireEvent.click(await screen.findByRole('button', { name: '9:00 AM' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Confirm 9:00 AM' }));
+	await screen.findByRole('heading', { name: 'Enter your details' });
+	return drawn;
+}
+
+async function type(field: HTMLElement, value: string) {
+	await fireEvent.input(field, { target: { value } });
+}
+
+/** Fills in the name, the email and the legal acceptance. */
+async function fill() {
+	await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada Lovelace');
+	await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
+	await fireEvent.click(screen.getByRole('checkbox', { name: /^I agree to the/ }));
+}
+
+const send = (name: string | RegExp = 'Schedule Interview') =>
+	fireEvent.click(screen.getByRole('button', { name }));
+
+const fallbackLink = () => screen.getByRole('link', { name: 'Open the booking page' });
+
+/** The rows of extra guests (the link's facts are a list too). */
+const guestRows = () => [...document.querySelectorAll<HTMLElement>('.fd-guest')];
+const guestRow = () => {
+	expect(guestRows()).toHaveLength(1);
+	return guestRows()[0];
+};
+
+/** Waits for the form's alert to say `sentence` (it is in the page, empty, until then). */
+const alertSays = (sentence: string) =>
+	waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(sentence));
+
+describe('the calendar step', () => {
+	it('names the link and the show, and says how long and where', async () => {
+		await open(
+			bookingMock({ data: linkData({ description: 'A conversation.', meeting_platform: 'zoom' }) })
+		);
+		expect(screen.getByRole('heading', { level: 1, name: 'Guest interview' })).toBeInTheDocument();
+		expect(screen.getByText('Test Signal')).toBeInTheDocument();
+		expect(screen.getByText('30 min')).toBeInTheDocument();
+		expect(screen.getByText('Zoom')).toBeInTheDocument();
+		expect(screen.getByText('A conversation.')).toBeInTheDocument();
+		expect(screen.getByRole('img', { name: 'Test Signal' })).toHaveAttribute(
+			'src',
+			'https://media.example.test/cover.png'
+		);
+		expect(
+			screen.getByRole('heading', { level: 2, name: 'Select a date & time' })
+		).toBeInTheDocument();
+	});
+
+	it.each([
+		[null, 'Video Call'],
+		['custom', 'Video Call'],
+		['google_meet', 'Google Meet'],
+		['riverside', 'Riverside'],
+		['squadcast', 'SquadCast'],
+		['descript_rooms', 'Descript Rooms'],
+		['zencastr', 'Zencastr'],
+		['in_person', 'In person'],
+		['something_new', 'Video Call']
+	])('names the platform %s as %s', async (meeting_platform, label) => {
+		await open(bookingMock({ data: linkData({ meeting_platform }) }));
+		expect(screen.getByText(label)).toBeInTheDocument();
+	});
+
+	it('shows the show’s initial when it has no cover', async () => {
+		const mock = bookingMock();
+		mock.data = { ...mock.data, show: { ...mock.data.show, cover_image_url: null } };
+		const { root } = await open(mock);
+		expect(root.querySelector('img')).toBeNull();
+		expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+	});
+
+	it('draws a month from Monday, with a button for each of its days', async () => {
+		const { root } = await open();
+		expect(screen.getByRole('heading', { name: 'December 2026' })).toBeInTheDocument();
+		expect(root.querySelectorAll('[data-day]')).toHaveLength(31);
+		const saturday = screen.getByRole('button', { name: 'Saturday, December 26, 2026' });
+		expect(saturday).toBe(dayButton(root));
+		expect(saturday).toBeEnabled();
+		expect(saturday).toHaveAttribute('aria-pressed', 'false');
+		// Today and the days before it have no times.
+		expect(screen.getByRole('button', { name: 'Monday, December 21, 2026' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+	});
+
+	it('lets Tab reach one day only', async () => {
+		const { root } = await open();
+		const reachable = [...root.querySelectorAll('[data-day]')].filter(
+			(day) => day.getAttribute('tabindex') === '0'
+		);
+		expect(reachable).toHaveLength(1);
+		expect(reachable[0]).toHaveAttribute('data-day', '2026-12-22');
+	});
+
+	it('says when a month has no days to offer', async () => {
+		await draw(bookingMock({ dates: () => [] }));
+		expect(
+			await screen.findByText('No available dates this month. Try another month.')
+		).toHaveAttribute('role', 'status');
+	});
+
+	it('changes month, and forgets the day', async () => {
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		expect(await screen.findByRole('heading', { name: 'January 2027' })).toBeInTheDocument();
+		expect(root.dataset.step).toBe('calendar');
+		expect(screen.queryByRole('button', { name: '9:00 AM' })).toBeNull();
+		expect(screen.getByText('Select a date to see available times.')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled();
+	});
+
+	it('turns the month with Page Down and Page Up, and the focus lands on a day each time', async () => {
+		const { root } = await open();
+		const key = (name: string) =>
+			fireEvent.keyDown(document.activeElement!, { key: name, bubbles: true });
+		dayButton(root, '2026-12-22').focus();
+		await key('PageDown');
+		await screen.findByRole('heading', { name: 'January 2027' });
+		await waitFor(() => expect(dayButton(root, '2027-01-01')).toHaveFocus());
+		// Back again, and forward again: the focus is never left behind.
+		await key('PageUp');
+		await screen.findByRole('heading', { name: 'December 2026' });
+		await waitFor(() => expect(dayButton(root, '2026-12-22')).toHaveFocus());
+		await key('PageDown');
+		await screen.findByRole('heading', { name: 'January 2027' });
+		await waitFor(() => expect(dayButton(root, '2027-01-01')).toHaveFocus());
+	});
+
+	it('puts the focus on the month button when the keyboard turns to a month with no days', async () => {
+		const mock = bookingMock({
+			dates: (year, month) => (month === 12 ? ['2026-12-22', '2026-12-23'] : [])
+		});
+		const { root } = await open(mock);
+		dayButton(root, '2026-12-22').focus();
+		await fireEvent.keyDown(document.activeElement!, { key: 'PageDown', bubbles: true });
+		await screen.findByText('No available dates this month. Try another month.');
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus());
+		// The pointer's month buttons leave the focus where it is.
+		await fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+		await screen.findByText('Choose an available date.');
+		expect(dayButton(root, '2026-12-22')).not.toHaveFocus();
+	});
+
+	it('offers a retry when the days cannot be read', async () => {
+		const mock = bookingMock({ month: 'drop' });
+		await draw(mock);
+		const retry = await screen.findByRole('button', { name: 'Retry availability' });
+		expect(
+			screen.getByText('Unable to load available dates. Please try again.')
+		).toBeInTheDocument();
+		mock.month = undefined;
+		await fireEvent.click(retry);
+		expect(await screen.findByText('Choose an available date.')).toBeInTheDocument();
+	});
+
+	it.each([
+		[
+			'upcoming',
+			{
+				from: '2027-02-01',
+				until: null,
+				state: 'upcoming',
+				opening_month: { year: 2027, month: 2 }
+			},
+			'This link takes bookings from 1 February 2027 (Europe/London).'
+		],
+		[
+			'upcoming with an end',
+			{
+				from: '2027-02-01',
+				until: '2027-03-31',
+				state: 'upcoming',
+				opening_month: { year: 2027, month: 2 }
+			},
+			'This link takes bookings from 1 February 2027 to 31 March 2027 (Europe/London).'
+		],
+		[
+			'open until a day',
+			{ from: null, until: '2027-01-15', state: 'open', opening_month: null },
+			'This link takes bookings until 15 January 2027 (Europe/London).'
+		]
+	])('shows the notice for a link that is %s', async (_name, bookable, notice) => {
+		await draw(bookingMock({ data: linkData({ bookable } as Partial<BookingLinkData['link']>) }));
+		expect(await screen.findByText(notice)).toHaveAttribute('role', 'status');
+		expect(screen.getByRole('heading', { name: 'Select a date & time' })).toBeInTheDocument();
+	});
+
+	it('shows the notice and no calendar for a link whose bookings have ended', async () => {
+		const { root, container } = await draw(
+			bookingMock({
+				data: linkData({
+					bookable: { from: null, until: '2026-12-01', state: 'ended', opening_month: null }
+				})
+			})
+		);
+		expect(
+			screen.getByText('This link stopped taking bookings after 1 December 2026 (Europe/London).')
+		).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { name: 'Select a date & time' })).toBeNull();
+		expect(root.querySelector('[data-day]')).toBeNull();
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+});
+
+describe('the times step', () => {
+	it('lists the day’s times as toggle buttons, and counts them', async () => {
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		expect(root.dataset.step).toBe('times');
+		expect(dayButton(root)).toHaveAttribute('aria-pressed', 'true');
+		expect(first(screen.getAllByRole('heading', { name: 'Select a time' }))).toBeInTheDocument();
+		expect(screen.getByText('Saturday 26 December 2026')).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Sat 26 Dec' })).toBeInTheDocument();
+		const nine = await screen.findByRole('button', { name: '9:00 AM' });
+		expect(first(screen.getAllByText('11 times available'))).toHaveAttribute('role', 'status');
+		const times = screen
+			.getAllByRole('button')
+			.filter((button) => /^\d{1,2}:\d{2} (AM|PM)$/.test(button.textContent!.trim()));
+		expect(times).toHaveLength(11);
+		expect(times.at(-1)).toHaveTextContent('2:00 PM');
+
+		const confirm = screen.getByRole('button', { name: 'Select a time' });
+		expect(confirm).toBeDisabled();
+		expect(nine).toHaveAttribute('aria-pressed', 'false');
+		await fireEvent.click(nine);
+		expect(nine).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('button', { name: 'Confirm 9:00 AM' })).toBeEnabled();
+		expect(screen.getByText('30 min · UK, Ireland Time')).toBeInTheDocument();
+		// A wide form names the chosen time beside the link's details.
+		expect(screen.getByText('9:00 AM - 9:30 AM')).toBeInTheDocument();
+	});
+
+	it('counts one time in the singular', async () => {
+		const mock = bookingMock();
+		mock.day = {
+			status: 200,
+			body: {
+				data: { slots: [{ start: `${DAY}T09:00:00.000Z`, end: `${DAY}T09:30:00.000Z` }] }
+			}
+		};
+		const { root } = await open(mock);
+		await fireEvent.click(dayButton(root));
+		expect(first(await screen.findAllByText('1 time available'))).toBeInTheDocument();
+	});
+
+	it('says when a day has no times', async () => {
+		const mock = bookingMock();
+		mock.day = { status: 200, body: { data: { slots: [] } } };
+		const { root } = await open(mock);
+		await fireEvent.click(dayButton(root));
+		expect(await screen.findByText('No available times for this date')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Select a time' })).toBeDisabled();
+	});
+
+	it('offers a retry when the times cannot be read', async () => {
+		const mock = bookingMock({ day: 'drop' });
+		const { root } = await open(mock);
+		await fireEvent.click(dayButton(root));
+		const retry = await screen.findByRole('button', { name: 'Retry times' });
+		expect(
+			first(screen.getAllByText('Unable to load times. Please try again.'))
+		).toBeInTheDocument();
+		mock.day = undefined;
+		await fireEvent.click(retry);
+		expect(await screen.findByRole('button', { name: '9:00 AM' })).toBeInTheDocument();
+	});
+
+	it('goes back to the calendar and forgets the day', async () => {
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+		expect(root.dataset.step).toBe('calendar');
+		expect(dayButton(root)).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
+	});
+});
+
+describe('the 12 or 24 hour switch', () => {
+	it('is a named group of two radios, and rewrites every time', async () => {
+		const { root, mock } = await open();
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		const group = first(screen.getAllByRole('group', { name: 'Time format' }));
+		const twelve = within(group).getByRole('radio', { name: '12h' });
+		const twentyFour = within(group).getByRole('radio', { name: '24h' });
+		expect(twelve).toBeChecked();
+		expect(localStorage.length).toBe(0);
+
+		await fireEvent.click(twentyFour);
+		expect(twentyFour).toBeChecked();
+		expect(await screen.findByRole('button', { name: '9:00' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: '14:00' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: '9:00 AM' })).toBeNull();
+		expect(localStorage.getItem(TIME_FORMAT_KEY)).toBe('24h');
+
+		await fireEvent.click(screen.getByRole('button', { name: '9:00' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Confirm 9:00' }));
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent[0].time_format).toBe('24h');
+		expect(screen.getByText(/9:00 - 9:30 · UK, Ireland Time/)).toBeInTheDocument();
+	});
+
+	it('stores nothing until it is pressed, whatever else the guest does', async () => {
+		const set = vi.spyOn(Storage.prototype, 'setItem');
+		await toDetails();
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(set).not.toHaveBeenCalled();
+		expect(localStorage.length).toBe(0);
+		expect(sessionStorage.length).toBe(0);
+		expect(document.cookie).toBe('');
+	});
+
+	it('opens on a returning visitor’s choice', async () => {
+		localStorage.setItem(TIME_FORMAT_KEY, '24h');
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		expect(await screen.findByRole('button', { name: '9:00' })).toBeInTheDocument();
+	});
+});
+
+describe('the time zone chooser', () => {
+	it('opens as a named dialog with a search, and lists zones with their time', async () => {
+		await open();
+		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		const dialog = screen.getByRole('dialog', { name: 'Choose your time zone' });
+		expect(within(dialog).getByRole('textbox', { name: 'Search time zones' })).toBeInTheDocument();
+		expect(within(dialog).getByRole('group', { name: 'US/Canada' })).toBeInTheDocument();
+		const london = within(dialog).getByRole('button', { name: /^UK, Ireland, Lisbon Time/ });
+		expect(london).toHaveAttribute('aria-pressed', 'true');
+		expect(london).toHaveTextContent('10:00 AM GMT');
+		expect(
+			within(dialog).getByRole('button', { name: /^Eastern Time - US & Canada/ })
+		).toHaveAttribute('aria-pressed', 'false');
+	});
+
+	it('searches by name, by zone and by group, and says when nothing matches', async () => {
+		await open();
+		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		const dialog = screen.getByRole('dialog');
+		const search = within(dialog).getByRole('textbox', { name: 'Search time zones' });
+		const zones = () =>
+			within(dialog)
+				.getAllByRole('button')
+				.filter((button) => button.hasAttribute('aria-pressed'));
+
+		await type(search, 'japan');
+		expect(zones()).toHaveLength(1);
+		expect(zones()[0]).toHaveTextContent('Japan, Korea Time');
+		await type(search, 'Europe/Berlin');
+		expect(zones()[0]).toHaveTextContent('Berlin Time');
+		await type(search, 'australia');
+		expect(zones().length).toBeGreaterThan(3);
+		await type(search, 'atlantis<b>');
+		expect(zones()).toHaveLength(0);
+		expect(within(dialog).getByText('No timezones found for "atlantis<b>"')).toBeInTheDocument();
+	});
+
+	it('changes the zone: the day stays, the time goes, and the times are read again', async () => {
+		const { root, mock } = await open();
+		await fireEvent.click(dayButton(root));
+		await fireEvent.click(await screen.findByRole('button', { name: '9:00 AM' }));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', {
+				name: /^Eastern Time - US & Canada/
+			})
+		);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		// 09:00 in London is 04:00 in New York.
+		expect(await screen.findByRole('button', { name: '4:00 AM' })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		expect(dayButton(root)).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('button', { name: 'Select a time' })).toBeDisabled();
+		expect(mock.requests.at(-1)).toContain('timezone=America%2FNew_York');
+		expect(screen.getByText('30 min · Eastern Time')).toBeInTheDocument();
+	});
+
+	it('closes without a change', async () => {
+		await open();
+		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close time zone chooser' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+});
+
+describe('the details step', () => {
+	it('is a flat form for a link with only the standard fields', async () => {
+		const { root, container } = await toDetails();
+		expect(root.dataset.step).toBe('form');
+		expect(
+			screen.getByRole('heading', { level: 2, name: 'Enter your details' })
+		).toBeInTheDocument();
+		expect(screen.getByText('Sat 26 Dec at 9:00 AM GMT')).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeRequired();
+		expect(screen.getByRole('textbox', { name: 'Email' })).toBeRequired();
+		expect(screen.getByRole('textbox', { name: 'Email' })).toHaveAttribute('type', 'email');
+		expect(screen.queryByRole('textbox', { name: 'Phone' })).toBeNull();
+		const notes = screen.getByRole('textbox', {
+			name: 'Please share anything that will help prepare for our interview'
+		});
+		expect(notes).toHaveAttribute(
+			'placeholder',
+			"Topics you'd like to discuss, your background, questions you have..."
+		);
+		expect(screen.queryByRole('button', { name: 'Your details' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Add another guest' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Schedule Interview' })).toBeEnabled();
+		// The star beside a required field is for the eye: the field says it is required.
+		expect(root.querySelector('.fd-star')).toHaveAttribute('aria-hidden', 'true');
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('shows the phone field when the link collects it, optional and limited', async () => {
+		await toDetails(bookingMock({ data: linkData({ collect_phone: true }) }));
+		const phone = screen.getByRole('textbox', { name: 'Phone' });
+		expect(phone).not.toBeRequired();
+		expect(phone).toHaveAttribute('type', 'tel');
+		expect(phone).toHaveAttribute('maxlength', '50');
+	});
+
+	it('words the notes for a meeting, and the button too', async () => {
+		await toDetails(bookingMock({ data: linkData({ kind: 'meeting' }) }));
+		expect(
+			screen.getByRole('textbox', {
+				name: 'Please share anything that will help prepare for our meeting'
+			})
+		).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Book Meeting' })).toBeInTheDocument();
+	});
+
+	it('uses the link’s own text for the button', async () => {
+		await toDetails(bookingMock({ data: linkData({ submit_label: 'Request my slot' }) }));
+		expect(screen.getByRole('button', { name: 'Request my slot' })).toBeInTheDocument();
+	});
+
+	it('goes back to the times with the time still chosen', async () => {
+		const { root } = await toDetails();
+		await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada Lovelace');
+		await fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+		expect(root.dataset.step).toBe('times');
+		expect(screen.getByRole('button', { name: '9:00 AM' })).toHaveAttribute('aria-pressed', 'true');
+		await fireEvent.click(screen.getByRole('button', { name: 'Confirm 9:00 AM' }));
+		// What was typed is still there.
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+	});
+
+	it('has a second way back for the wide layout, named for what it does', async () => {
+		const { root } = await toDetails();
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Go back to select a different time' })
+		);
+		expect(root.dataset.step).toBe('times');
+	});
+
+	it('links the legal texts the link read names, and needs the box ticked', async () => {
+		const { mock } = await toDetails();
+		const box = screen.getByRole('checkbox', {
+			name: 'I agree to the Terms of Service and acknowledge the Privacy Policy.'
+		});
+		expect(box).toBeRequired();
+		expect(box).not.toBeChecked();
+		const terms = screen.getByRole('link', { name: 'Terms of Service' });
+		const privacy = screen.getByRole('link', { name: 'Privacy Policy' });
+		expect(terms).toHaveAttribute('href', `${BOOKING_ORIGIN}/terms`);
+		expect(privacy).toHaveAttribute('href', `${BOOKING_ORIGIN}/privacy`);
+		for (const link of [terms, privacy]) {
+			expect(link).toHaveAttribute('target', '_blank');
+			expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+		}
+		await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada Lovelace');
+		await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
+		await send();
+		expect(mock.sent).toEqual([]);
+	});
+
+	it('sends nothing while a required field is empty', async () => {
+		const { mock } = await toDetails();
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^I agree to the/ }));
+		await send();
+		expect(mock.sent).toEqual([]);
+		expect(screen.getByRole('heading', { name: 'Enter your details' })).toBeInTheDocument();
+	});
+
+	it('says what is missing when the browser lets a blank name through', async () => {
+		const { mock } = await toDetails();
+		await type(screen.getByRole('textbox', { name: 'Name' }), '   ');
+		await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^I agree to the/ }));
+		await send();
+		await alertSays('Please fill in all required fields');
+		expect(mock.sent).toEqual([]);
+	});
+});
+
+describe('the link’s own questions', () => {
+	const questions = () =>
+		bookingMock({
+			data: linkData({
+				custom_fields: [
+					{ key: 'company', label: 'Company', type: 'text', required: true, placeholder: 'Acme' },
+					{
+						key: 'story',
+						label: 'Your story',
+						type: 'textarea',
+						required: false,
+						placeholder: 'A few lines'
+					},
+					{
+						key: 'size',
+						label: 'Team size',
+						type: 'dropdown',
+						required: true,
+						placeholder: null,
+						options: ['Just me', '2 to 10', 'More']
+					},
+					{
+						key: 'news',
+						label: 'Newsletter',
+						type: 'checkbox',
+						required: false,
+						placeholder: 'Send me the newsletter'
+					},
+					{
+						key: 'rules',
+						label: 'House rules',
+						type: 'checkbox',
+						required: true,
+						placeholder: null
+					}
+				]
+			})
+		});
+
+	it('draws each kind of question, with its hint', async () => {
+		const { container } = await toDetails(questions());
+		const company = screen.getByRole('textbox', { name: 'Company' });
+		expect(company).toBeRequired();
+		expect(company).toHaveAttribute('placeholder', 'Acme');
+		const story = screen.getByRole('textbox', { name: 'Your story' });
+		expect(story.tagName).toBe('TEXTAREA');
+		expect(story).toHaveAttribute('placeholder', 'A few lines');
+		expect(story).not.toBeRequired();
+		const size = screen.getByRole('combobox', { name: 'Team size' });
+		expect(size).toBeRequired();
+		expect(
+			within(size)
+				.getAllByRole('option')
+				.map((option) => option.textContent)
+		).toEqual(['Select an option', 'Just me', '2 to 10', 'More']);
+		// A checkbox question reads its label and then its own words, or "Yes".
+		expect(
+			screen.getByRole('checkbox', { name: 'Newsletter Send me the newsletter' })
+		).not.toBeRequired();
+		expect(screen.getByRole('checkbox', { name: 'House rules Yes' })).toBeRequired();
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('sends each answer under its key', async () => {
+		const { mock } = await toDetails(questions());
+		await fill();
+		await type(screen.getByRole('textbox', { name: 'Company' }), 'Analytical Engines');
+		await type(screen.getByRole('textbox', { name: 'Your story' }), 'It began with a loom.');
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Team size' }), {
+			target: { value: '2 to 10' }
+		});
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'House rules Yes' }));
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent[0].answers).toEqual({
+			company: 'Analytical Engines',
+			story: 'It began with a loom.',
+			size: '2 to 10',
+			rules: true
+		});
+	});
+
+	it('folds the form into sections, each with a chip that follows the answers', async () => {
+		await toDetails(questions());
+		const details = screen.getByRole('button', { name: /^Your details/ });
+		const own = screen.getByRole('button', { name: /^Additional questions/ });
+		expect(details).toHaveAttribute('aria-expanded', 'true');
+		expect(details).toHaveTextContent('Required');
+		expect(own).toHaveTextContent('0 of 6 answered');
+		expect(screen.getByRole('region', { name: /^Your details/ })).toBeVisible();
+
+		await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada Lovelace');
+		expect(details).toHaveTextContent('Required');
+		await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
+		expect(details).toHaveTextContent('Complete');
+		await type(screen.getByRole('textbox', { name: 'Company' }), 'Engines');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'House rules Yes' }));
+		expect(own).toHaveTextContent('2 of 6 answered');
+
+		// A folded section stays in the page, hidden.
+		await fireEvent.click(details);
+		expect(details).toHaveAttribute('aria-expanded', 'false');
+		const panel = document.getElementById(details.getAttribute('aria-controls')!)!;
+		expect(panel).toHaveAttribute('hidden');
+		expect(panel.querySelector('input')).toHaveValue('Ada Lovelace');
+	});
+
+	it('opens every section when a folded one still needs an answer', async () => {
+		const { mock } = await toDetails(questions());
+		const details = screen.getByRole('button', { name: /^Your details/ });
+		await fireEvent.click(details);
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^I agree to the/ }));
+		await send();
+		await waitFor(() => expect(details).toHaveAttribute('aria-expanded', 'true'));
+		expect(mock.sent).toEqual([]);
+	});
+});
+
+describe('research questions', () => {
+	const research = (required = false) =>
+		bookingMock({
+			data: linkData({
+				research: {
+					enabled: true,
+					fields: [
+						{ kind: 'website', label: 'Your website', required },
+						{ kind: 'topic', label: 'Your topic', required: false },
+						{ kind: 'bio', label: 'About you', required: false },
+						{ kind: 'talking_points', label: 'Talking points', required: false },
+						{ kind: 'avoid', label: 'Topics to avoid', required: false }
+					]
+				}
+			})
+		});
+
+	it('puts them in a section of their own, folded, with the notes in a last "Anything else?" card', async () => {
+		const { container } = await toDetails(research());
+		const section = screen.getByRole('button', { name: /^Help your host prepare/ });
+		expect(section).toHaveAttribute('aria-expanded', 'false');
+		expect(section).toHaveTextContent('Optional');
+		// With research on there is no "Additional questions" card: the notes move.
+		expect(screen.queryByRole('button', { name: /^Additional questions/ })).toBeNull();
+		const other = screen.getByRole('button', { name: /^Anything else\?/ });
+		expect(other).toHaveTextContent('Optional');
+		const notes = screen.getByRole('textbox', { name: 'Anything else your host should know?' });
+		expect(notes).toHaveAttribute(
+			'placeholder',
+			'Scheduling constraints, accessibility needs, anything not covered above...'
+		);
+		await type(notes, 'Mornings only.');
+		expect(other).toHaveTextContent('Added');
+
+		await fireEvent.click(section);
+		expect(section).toHaveAttribute('aria-expanded', 'true');
+		expect(
+			screen.getByText(
+				'These answers help the host prepare for your conversation, with AI assistance.'
+			)
+		).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Your topic' }).tagName).toBe('INPUT');
+		for (const name of ['About you', 'Talking points', 'Topics to avoid']) {
+			expect(screen.getByRole('textbox', { name }).tagName).toBe('TEXTAREA');
+		}
+		expect(screen.getByRole('textbox', { name: 'Your topic' })).toHaveAttribute(
+			'placeholder',
+			'The topic or story you want to talk about'
+		);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('takes up to three links, each a web address', async () => {
+		const { mock } = await toDetails(research());
+		await fireEvent.click(screen.getByRole('button', { name: /^Help your host prepare/ }));
+		const website = screen.getByRole('textbox', { name: 'Your website' });
+		expect(website).toHaveAttribute('type', 'url');
+		expect(website).toHaveAttribute('pattern', 'https?://.*');
+		expect(website).toHaveAttribute('title', 'Link must start with http:// or https://');
+		expect(website).toHaveAttribute('maxlength', '500');
+		expect(screen.queryByRole('button', { name: 'Remove link 1' })).toBeNull();
+
+		const add = screen.getByRole('button', { name: 'Add another link' });
+		await fireEvent.click(add);
+		await fireEvent.click(add);
+		expect(screen.queryByRole('button', { name: 'Add another link' })).toBeNull();
+		await type(website, 'https://example.test/one');
+		await type(screen.getByRole('textbox', { name: 'Your website 2' }), 'https://example.test/two');
+		await type(
+			screen.getByRole('textbox', { name: 'Your website 3' }),
+			'https://example.test/three'
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove link 2' }));
+		expect(screen.getByRole('textbox', { name: 'Your website 2' })).toHaveValue(
+			'https://example.test/three'
+		);
+		expect(screen.getByRole('button', { name: /^Help your host prepare/ })).toHaveTextContent(
+			'1 added'
+		);
+		await type(screen.getByRole('textbox', { name: 'Your topic' }), 'The first program');
+		expect(screen.getByRole('button', { name: /^Help your host prepare/ })).toHaveTextContent(
+			'2 added'
+		);
+
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent[0].research).toEqual({
+			website: ['https://example.test/one', 'https://example.test/three'],
+			topic: 'The first program'
+		});
+	});
+
+	it('starts open and says "Required" while a required question is unanswered', async () => {
+		await toDetails(research(true));
+		const section = screen.getByRole('button', { name: /^Help your host prepare/ });
+		expect(section).toHaveAttribute('aria-expanded', 'true');
+		expect(section).toHaveTextContent('Required');
+		expect(screen.getByRole('textbox', { name: 'Your website' })).toBeRequired();
+		await type(screen.getByRole('textbox', { name: 'Your website' }), 'https://example.test');
+		expect(section).toHaveTextContent('1 added');
+	});
+
+	it('words the section for a meeting', async () => {
+		const mock = research();
+		mock.data = { ...mock.data, link: { ...mock.data.link, kind: 'meeting' } };
+		await toDetails(mock);
+		expect(
+			screen.getByRole('button', { name: /^Help your organiser prepare/ })
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole('textbox', { name: 'Anything else your organiser should know?' })
+		).toBeInTheDocument();
+	});
+
+	it('keeps the questions card for the link’s own questions', async () => {
+		const mock = research();
+		mock.data = {
+			...mock.data,
+			link: {
+				...mock.data.link,
+				custom_fields: [
+					{ key: 'company', label: 'Company', type: 'text', required: false, placeholder: null }
+				]
+			}
+		};
+		await toDetails(mock);
+		expect(screen.getByRole('button', { name: /^Additional questions/ })).toHaveTextContent(
+			'0 of 1 answered'
+		);
+	});
+});
+
+describe('extra guests', () => {
+	const allowing = (max = 2, kind: 'episode' | 'meeting' = 'episode') =>
+		bookingMock({
+			data: linkData({ allow_additional_guests: true, max_additional_guests: max, kind })
+		});
+	const informed = () =>
+		screen.getByRole('checkbox', {
+			name: 'I have told these people about this invitation and have permission to share their email addresses.'
+		});
+
+	it('says how many may be added and what happens to them', async () => {
+		await toDetails(allowing());
+		expect(
+			screen.getByRole('heading', { level: 3, name: 'Additional guests' })
+		).toBeInTheDocument();
+		expect(screen.getByText('0 / 2')).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'Invite up to 2 other people to join this recording. Each person will receive an invitation to accept or decline. Joining details and guest portal access follow only after they accept and the host confirms.'
+			)
+		).toBeInTheDocument();
+	});
+
+	it('words the help for one guest and for a meeting', async () => {
+		await toDetails(allowing(1, 'meeting'));
+		expect(
+			screen.getByText(
+				'Invite up to 1 other person to join this meeting. Each person will receive an invitation to accept or decline. Joining details follow only after they accept and the organiser confirms.'
+			)
+		).toBeInTheDocument();
+	});
+
+	it('adds and removes guests, up to the link’s limit', async () => {
+		const { container } = await toDetails(allowing());
+		const add = screen.getByRole('button', { name: 'Add another guest' });
+		expect(guestRows()).toHaveLength(0);
+		await fireEvent.click(add);
+		const row = guestRow();
+		expect(within(row).getByText('Guest 1')).toBeInTheDocument();
+		expect(within(row).getByRole('textbox', { name: 'Name' })).toBeRequired();
+		expect(within(row).getByRole('textbox', { name: 'Email' })).toHaveAttribute('type', 'email');
+		expect(informed()).toBeRequired();
+		expect(screen.getByText('1 / 2')).toBeInTheDocument();
+		expect(await axe(container)).toHaveNoViolations();
+
+		await fireEvent.click(add);
+		expect(guestRows()).toHaveLength(2);
+		expect(add).toBeDisabled();
+		expect(
+			screen.getByText("You've added the maximum number of additional guests for this booking.")
+		).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove guest 1' }));
+		expect(guestRows()).toHaveLength(1);
+		expect(add).toBeEnabled();
+	});
+
+	it('moves the focus to a new guest’s name, and to the button when a guest is removed', async () => {
+		await toDetails(allowing());
+		const add = screen.getByRole('button', { name: 'Add another guest' });
+		await fireEvent.click(add);
+		const name = () => within(guestRows().at(-1)!).getByRole('textbox', { name: 'Name' });
+		await waitFor(() => expect(name()).toHaveFocus());
+		// Typing keeps the focus where the guest is typing.
+		const email = within(guestRow()).getByRole('textbox', { name: 'Email' });
+		email.focus();
+		await type(email, 'charles@example.test');
+		expect(email).toHaveFocus();
+		// The second guest is the last the link allows: the button is then off.
+		await fireEvent.click(add);
+		expect(guestRows()).toHaveLength(2);
+		await waitFor(() => expect(name()).toHaveFocus());
+		expect(add).toBeDisabled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove guest 2' }));
+		await waitFor(() => expect(add).toHaveFocus());
+		expect(add).toBeEnabled();
+	});
+
+	it('unticks the consent whenever the guests change', async () => {
+		await toDetails(allowing());
+		const add = screen.getByRole('button', { name: 'Add another guest' });
+		await fireEvent.click(add);
+		await fireEvent.click(informed());
+		expect(informed()).toBeChecked();
+
+		await type(within(guestRow()).getByRole('textbox', { name: 'Name' }), 'Charles');
+		expect(informed()).not.toBeChecked();
+
+		await fireEvent.click(informed());
+		await type(within(guestRow()).getByRole('textbox', { name: 'Email' }), 'charles@example.test');
+		expect(informed()).not.toBeChecked();
+
+		await fireEvent.click(informed());
+		await fireEvent.click(add);
+		expect(informed()).not.toBeChecked();
+
+		await fireEvent.click(informed());
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove guest 2' }));
+		expect(informed()).not.toBeChecked();
+	});
+
+	it('sends the guests and the consent', async () => {
+		const { mock } = await toDetails(allowing());
+		await fill();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add another guest' }));
+		const row = guestRow();
+		await type(within(row).getByRole('textbox', { name: 'Name' }), 'Charles Babbage');
+		await type(within(row).getByRole('textbox', { name: 'Email' }), 'charles@example.test');
+		await fireEvent.click(informed());
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent[0].additional_guests).toEqual([
+			{ name: 'Charles Babbage', email: 'charles@example.test' }
+		]);
+		expect(mock.sent[0].additional_guests_informed).toBe(true);
+	});
+
+	it('does not send while the consent is unticked', async () => {
+		const { mock } = await toDetails(allowing());
+		await fill();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add another guest' }));
+		const row = guestRow();
+		await type(within(row).getByRole('textbox', { name: 'Name' }), 'Charles Babbage');
+		await type(within(row).getByRole('textbox', { name: 'Email' }), 'charles@example.test');
+		await send();
+		expect(mock.sent).toEqual([]);
+	});
+
+	it('is a section with a chip in a form that has sections', async () => {
+		const mock = allowing();
+		mock.data = {
+			...mock.data,
+			link: {
+				...mock.data.link,
+				custom_fields: [
+					{ key: 'company', label: 'Company', type: 'text', required: false, placeholder: null }
+				]
+			}
+		};
+		await toDetails(mock);
+		const section = screen.getByRole('button', { name: /^Additional guests/ });
+		expect(section).toHaveTextContent('Optional');
+		await fireEvent.click(screen.getByRole('button', { name: 'Add another guest' }));
+		expect(section).toHaveTextContent('1 added');
+	});
+});
+
+describe('sending', () => {
+	it('says "Scheduling..." and locks the form while the request is on its way', async () => {
+		const { container } = await toDetails(bookingMock({ submit: ['pending'] }));
+		await fill();
+		await send();
+		const button = await screen.findByRole('button', { name: 'Scheduling...' });
+		expect(button).toBeDisabled();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+		expect(screen.getByRole('checkbox', { name: /^I agree to the/ })).toBeDisabled();
+		for (const back of screen.getAllByRole('button', { name: /^Go back/ }))
+			expect(back).toBeDisabled();
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('keeps the form locked while it asks again, then offers "Check again" with the same request', async () => {
+		vi.useRealTimers();
+		vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+		const mock = bookingMock({ submit: ['drop', 'drop', 'drop', 'drop', accepted()] });
+		const { container } = await toDetails(mock);
+		await fill();
+		await send();
+		// Said once to a screen reader and once on the page.
+		expect(
+			await screen.findAllByText('Still checking that your request arrived. Please wait…')
+		).toHaveLength(2);
+		expect(screen.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+		expect(await axe(container)).toHaveNoViolations();
+
+		// One send, then one after 1, 3 and 6 seconds.
+		await vi.advanceTimersByTimeAsync(11_000);
+		const again = await screen.findByRole('button', { name: 'Check again' });
+		expect(again).toBeEnabled();
+		expect(screen.getByRole('alert')).toHaveTextContent(
+			'We could not confirm that your request arrived. Check your connection and try again. Your request will not be sent twice.'
+		);
+		expect(mock.sent).toHaveLength(4);
+		// Still locked: nothing can be edited until the request is settled.
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(await axe(container)).toHaveNoViolations();
+
+		await fireEvent.click(again);
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent).toHaveLength(5);
+		expect(new Set(mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
+	});
+
+	it('shows a refusal as an alert and keeps the guest on the form', async () => {
+		const mock = bookingMock({
+			submit: [refusal(409, 'session_full', 'That time has just been taken.'), accepted()]
+		});
+		const { container } = await toDetails(mock);
+		await fill();
+		await send();
+		await alertSays('That time has just been taken.');
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+		expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Schedule Interview' })).toBeEnabled();
+		expect(await axe(container)).toHaveNoViolations();
+		// A change, then a new attempt with a new key.
+		await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada King');
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(mock.sent[1].idempotency_key).not.toBe(mock.sent[0].idempotency_key);
+		expect(mock.sent[1].guest.name).toBe('Ada King');
+	});
+
+	it.each([
+		['de', BOOKING_DE.error_session_full],
+		['fr', BOOKING_FR.error_session_full]
+	])('shows its own sentence for the code in %s', async (lang, sentence) => {
+		const strings = lang === 'de' ? BOOKING_DE : BOOKING_FR;
+		const drawn = await draw(
+			bookingMock({ submit: [refusal(409, 'session_full', 'That time has just been taken.')] }),
+			{ lang }
+		);
+		await screen.findByText(strings.chooseDate);
+		await fireEvent.click(dayButton(drawn.root));
+		await fireEvent.click(await screen.findByRole('button', { name: '9:00' }));
+		await fireEvent.click(
+			screen.getByRole('button', { name: strings.confirmTime.replace('{time}', '9:00') })
+		);
+		await screen.findByRole('heading', { name: strings.enterDetails });
+		await type(screen.getByRole('textbox', { name: strings.name }), 'Ada Lovelace');
+		await type(screen.getByRole('textbox', { name: strings.email }), 'ada@example.test');
+		await fireEvent.click(
+			screen.getByRole('checkbox', { name: new RegExp(strings.termsOfService) })
+		);
+		await fireEvent.click(screen.getByRole('button', { name: strings.submitEpisode }));
+		await alertSays(sentence);
+	});
+
+	it('marks the fields a refusal names, each with its own sentence, and goes to the first', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				collect_phone: true,
+				allow_additional_guests: true,
+				max_additional_guests: 2,
+				custom_fields: [
+					{ key: 'company', label: 'Company', type: 'text', required: false, placeholder: null }
+				],
+				research: {
+					enabled: true,
+					fields: [{ kind: 'topic', label: 'Your topic', required: false }]
+				}
+			}),
+			submit: [
+				refusal(400, 'validation_failed', 'Some answers need another look.', {
+					fields: [
+						{ key: 'guest.email', code: 'invalid' },
+						{ key: 'guest.phone', code: 'too_long' },
+						{ key: 'answers.company', code: 'required' },
+						{ key: 'additional_guests.0.email', code: 'invalid' },
+						{ key: 'research.topic', code: 'too_long' },
+						{ key: 'guest.notes', code: 'too_long' },
+						{ key: 'somewhere.else', code: 'invalid' }
+					]
+				}),
+				accepted()
+			]
+		});
+		const { container } = await toDetails(mock);
+		await fill();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add another guest' }));
+		const row = guestRow();
+		await type(within(row).getByRole('textbox', { name: 'Name' }), 'Charles Babbage');
+		await type(within(row).getByRole('textbox', { name: 'Email' }), 'charles@example.test');
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^I have told these people/ }));
+		// The research section is folded when the request goes.
+		expect(screen.getByRole('button', { name: /^Help your host prepare/ })).toHaveAttribute(
+			'aria-expanded',
+			'false'
+		);
+		await send();
+
+		await alertSays('Some answers need another look.');
+		const email = first(screen.getAllByRole('textbox', { name: 'Email' }));
+		const marked = (field: HTMLElement, sentence: string) => {
+			expect(field).toHaveAttribute('aria-invalid', 'true');
+			const described = document.getElementById(field.getAttribute('aria-describedby')!);
+			expect(described).toHaveTextContent(sentence);
+		};
+		marked(email, 'Please check this answer.');
+		marked(screen.getByRole('textbox', { name: 'Phone' }), 'This answer is too long.');
+		marked(screen.getByRole('textbox', { name: 'Company' }), 'This field is required.');
+		marked(within(guestRow()).getByRole('textbox', { name: 'Email' }), 'Please check this answer.');
+		marked(screen.getByRole('textbox', { name: 'Your topic' }), 'This answer is too long.');
+		marked(
+			screen.getByRole('textbox', { name: 'Anything else your host should know?' }),
+			'This answer is too long.'
+		);
+		// The name was not named, so it is not marked.
+		expect(first(screen.getAllByRole('textbox', { name: 'Name' }))).not.toHaveAttribute(
+			'aria-invalid'
+		);
+		// Every section is open, and the first marked field has the focus.
+		expect(screen.getByRole('button', { name: /^Help your host prepare/ })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
+		await waitFor(() => expect(email).toHaveFocus());
+		expect(await axe(container)).toHaveNoViolations();
+
+		// The marks go with the next send.
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+	});
+
+	it('shows only the sentence when a refusal names no field', async () => {
+		await toDetails(
+			bookingMock({ submit: [refusal(400, 'validation_failed', 'Please check your answers.')] })
+		);
+		await fill();
+		await send();
+		await alertSays('Please check your answers.');
+		expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+	});
+});
+
+describe('after an accepted request', () => {
+	it('shows the success screen, with what was booked and what comes next', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				confirmation_message: 'Bring your own microphone.',
+				will_send_calendar_invite: true
+			})
+		});
+		const { container } = await toDetails(mock);
+		await fill();
+		await send();
+		const heading = await screen.findByRole('heading', { level: 1, name: 'Booking Request Sent!' });
+		await waitFor(() => expect(heading).toHaveFocus());
+		expect(
+			screen.getByText(
+				'Your booking request has been submitted. The host will review and confirm shortly.'
+			)
+		).toBeInTheDocument();
+		expect(screen.getByText('Guest interview')).toBeInTheDocument();
+		expect(screen.getByText('Test Signal')).toBeInTheDocument();
+		expect(
+			screen.getByText(/Saturday 26 December 2026\s*9:00 AM - 9:30 AM · UK, Ireland Time/)
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole('heading', { level: 2, name: 'What happens next?' })
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("You'll receive a confirmation email once the host accepts your booking.")
+		).toBeInTheDocument();
+		expect(
+			screen.getByText('A calendar invite will be sent with meeting details.')
+		).toBeInTheDocument();
+		expect(
+			screen.getByText('The host will review your request and respond shortly.')
+		).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'Message from the host' })).toBeInTheDocument();
+		expect(screen.getByText('Bring your own microphone.')).toBeInTheDocument();
+		const another = screen.getByRole('link', { name: 'Book Another Time' });
+		expect(another).toHaveAttribute('href', PAGE_URL);
+		expect(another).toHaveAttribute('target', '_blank');
+		expect(another).toHaveAttribute('rel', 'noopener noreferrer');
+		// The page offers nothing to add the booking to a calendar.
+		expect(screen.queryByText(/add to (your )?calendar/i)).toBeNull();
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('leaves out the calendar line and the host’s message when there are none', async () => {
+		await toDetails(bookingMock({ data: linkData({ kind: 'meeting' }) }));
+		await fill();
+		await send('Book Meeting');
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(
+			screen.getByText(
+				'Your booking request has been submitted. The organiser will review and confirm shortly.'
+			)
+		).toBeInTheDocument();
+		expect(screen.queryByText('A calendar invite will be sent with meeting details.')).toBeNull();
+		expect(screen.queryByRole('heading', { name: /^Message from/ })).toBeNull();
+	});
+
+	it('warns when an invitation could not be sent', async () => {
+		await toDetails(bookingMock({ submit: [accepted(null, 1)] }));
+		await fill();
+		await send();
+		await alertSays(
+			'Your booking request is saved, but an additional-guest invitation could not be sent. Please tell the organiser which guests need an invitation.'
+		);
+	});
+
+	it('shows a notice before another site’s page: its host, Continue and Stay', async () => {
+		const url = 'https://thanks.example.test/after?showfm_receipt=r1';
+		const { container } = await toDetails(bookingMock({ submit: [accepted(url)] }));
+		await fill();
+		await send();
+		const heading = await screen.findByRole('heading', { name: 'Your request has been sent' });
+		await waitFor(() => expect(heading).toHaveFocus());
+		expect(screen.getByText('Next, continue to thanks.example.test.')).toBeInTheDocument();
+		const go = screen.getByRole('link', { name: 'Continue' });
+		expect(go).toHaveAttribute('href', url);
+		expect(go).not.toHaveAttribute('target');
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(await axe(container)).toHaveNoViolations();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Stay here' }));
+		expect(
+			await screen.findByRole('heading', { name: 'Booking Request Sent!' })
+		).toBeInTheDocument();
+	});
+
+	it('in a frame, opens the next page in the whole window and writes its address out', async () => {
+		const url = 'https://thanks.example.test/after';
+		await toDetails(bookingMock({ submit: [accepted(url)] }), { framed: true });
+		await fill();
+		await send();
+		const go = await screen.findByRole('link', { name: 'Continue' });
+		expect(go).toHaveAttribute('target', '_top');
+		expect(go).toHaveAttribute('href', url);
+		expect(screen.getByText(`Address: ${url}`)).toBeInTheDocument();
+	});
+});
+
+describe('whole-form states', () => {
+	it('is loading until the link answers', async () => {
+		const mock = bookingMock({ link: 'pending' });
+		const { container } = render(BookingForm, {
+			props: { link: 'test-signal/guest-interview', host: BOOKING_ORIGIN, fetch: mockFetch(mock) }
+		});
+		expect(await screen.findByText('Loading booking form…')).toHaveAttribute('role', 'status');
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it.each([
+		[
+			'link not found',
+			refusal(404, 'not_found'),
+			"This booking link is no longer active or doesn't exist. The host may have disabled it or changed their availability settings.",
+			false
+		],
+		[
+			'not accepting',
+			refusal(503, 'not_accepting'),
+			'This podcast is not currently accepting bookings. Please check back later.',
+			false
+		],
+		[
+			'upgrade required',
+			refusal(426, 'upgrade_required'),
+			'This booking form is out of date. Please use the booking page instead.',
+			false
+		],
+		[
+			'rate limited',
+			refusal(429, 'rate_limited'),
+			'Too many requests. Please try again later.',
+			true
+		],
+		[
+			'network error',
+			'drop' as const,
+			'The booking form could not be loaded. Please check your connection and try again.',
+			true
+		]
+	])('shows the %s state with a link to the booking page', async (_name, link, sentence, retry) => {
+		const { container } = await draw(bookingMock({ link }));
+		expect(
+			screen.getByRole('heading', { level: 1, name: 'Booking Unavailable' })
+		).toBeInTheDocument();
+		expect(screen.getByRole('alert')).toHaveTextContent(sentence);
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(fallbackLink()).toHaveAttribute('rel', 'noopener noreferrer');
+		expect(!!screen.queryByRole('button', { name: 'Try again' })).toBe(retry);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('tries again from the network error state', async () => {
+		const mock = bookingMock({ link: 'drop' });
+		await draw(mock);
+		mock.link = undefined;
+		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(await screen.findByText('Choose an available date.')).toBeInTheDocument();
+	});
+
+	it('shows the upgrade state when the request is refused as out of date', async () => {
+		const { container } = await toDetails(
+			bookingMock({ submit: [refusal(426, 'upgrade_required')] })
+		);
+		await fill();
+		await send();
+		await alertSays('This booking form is out of date. Please use the booking page instead.');
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('shows the "check could not load" state for a link that requires a check the form cannot run', async () => {
+		const mock = bookingMock();
+		mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required: true } };
+		const { container } = await toDetails(mock);
+		await fill();
+		await send();
+		await alertSays('The security check could not load. Please use the booking page instead.');
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		expect(mock.sent).toEqual([]);
+		expect(await axe(container)).toHaveNoViolations();
+	});
+
+	it('can be drawn without the link to the booking page, for the booking page itself', async () => {
+		await open(bookingMock(), { fallbackLink: false });
+		expect(screen.queryByRole('link', { name: 'Open the booking page' })).toBeNull();
+	});
+
+	it('is axe-clean on the calendar and on the times', async () => {
+		const { root, container } = await open();
+		expect(await axe(container)).toHaveNoViolations();
+		await fireEvent.click(dayButton(root));
+		await fireEvent.click(await screen.findByRole('button', { name: '9:00 AM' }));
+		expect(await axe(container)).toHaveNoViolations();
+		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		expect(await axe(container)).toHaveNoViolations();
+	});
+});
+
+describe('what the page is told', () => {
+	it('sends showfm:booking-requested with a receipt and whether a page follows, and nothing else', async () => {
+		const onrequested = vi.fn();
+		const { root } = await toDetails(bookingMock(), { onrequested });
+		const heard: CustomEvent[] = [];
+		document.body.addEventListener('showfm:booking-requested', (event) =>
+			heard.push(event as CustomEvent)
+		);
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(heard).toHaveLength(1);
+		expect(heard[0].target).toBe(root);
+		expect(heard[0].bubbles).toBe(true);
+		expect(heard[0].composed).toBe(true);
+		expect(heard[0].detail).toEqual({ receipt: 'rcpt_test_reference', redirecting: false });
+		expect(Object.keys(heard[0].detail).sort()).toEqual(['receipt', 'redirecting']);
+		// Nothing the guest typed is in it.
+		expect(JSON.stringify(heard[0].detail)).not.toMatch(/Ada|example\.test/);
+		expect(onrequested).toHaveBeenCalledWith({
+			receipt: 'rcpt_test_reference',
+			redirecting: false
+		});
+	});
+
+	it('says a page follows when one does', async () => {
+		const onrequested = vi.fn();
+		await toDetails(bookingMock({ submit: [accepted('https://thanks.example.test/after')] }), {
+			onrequested
+		});
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Your request has been sent' });
+		expect(onrequested).toHaveBeenCalledWith({ receipt: 'rcpt_test_reference', redirecting: true });
+	});
+
+	it('sends nothing for a refused request', async () => {
+		const onrequested = vi.fn();
+		await toDetails(bookingMock({ submit: [refusal(409, 'session_full')] }), { onrequested });
+		await fill();
+		await send();
+		await alertSays(BOOKING_EN.error_session_full);
+		expect(onrequested).not.toHaveBeenCalled();
+	});
+});
+
+describe('text from the booking host', () => {
+	const MARKUP = '<img src=x onerror="window.ran=1"><script>window.ran=1</script>';
+
+	it('is drawn as text everywhere, never as markup', async () => {
+		const mock = bookingMock({
+			data: linkData({
+				name: `Name ${MARKUP}`,
+				description: `Description ${MARKUP}`,
+				submit_label: `Send ${MARKUP}`,
+				confirmation_message: `Message ${MARKUP}`,
+				allow_additional_guests: true,
+				max_additional_guests: 1,
+				custom_fields: [
+					{
+						key: 'q1',
+						label: `Text ${MARKUP}`,
+						type: 'text',
+						required: false,
+						placeholder: `Hint ${MARKUP}`
+					},
+					{
+						key: 'q2',
+						label: `Choice ${MARKUP}`,
+						type: 'dropdown',
+						required: false,
+						placeholder: null,
+						options: [`Option ${MARKUP}`]
+					},
+					{
+						key: 'q3',
+						label: `Tick ${MARKUP}`,
+						type: 'checkbox',
+						required: false,
+						placeholder: `Beside ${MARKUP}`
+					}
+				],
+				research: {
+					enabled: true,
+					fields: [{ kind: 'topic', label: `Research ${MARKUP}`, required: true }]
+				}
+			}),
+			submit: [refusal(422, 'session_full', `Refused ${MARKUP} and more`), accepted()]
+		});
+		mock.data = { ...mock.data, show: { ...mock.data.show, title: `Show ${MARKUP}` } };
+		const { container } = await toDetails(mock);
+		const clean = () => {
+			expect(container.querySelector('script')).toBeNull();
+			expect(container.querySelector('img[onerror]')).toBeNull();
+			expect(container.querySelector('img[src="x"]')).toBeNull();
+			expect((window as unknown as { ran?: number }).ran).toBeUndefined();
+		};
+		clean();
+		expect(screen.getByText(`Text ${MARKUP}`)).toBeInTheDocument();
+		expect(screen.getByRole('option', { name: `Option ${MARKUP}` })).toBeInTheDocument();
+		expect(screen.getByText(`Beside ${MARKUP}`)).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: `Research ${MARKUP}` })).toBeInTheDocument();
+
+		await fill();
+		await type(screen.getByRole('textbox', { name: `Research ${MARKUP}` }), 'Engines');
+		await send(`Send ${MARKUP}`);
+		await alertSays(`Refused ${MARKUP} and more`);
+		clean();
+
+		await send(`Send ${MARKUP}`);
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		expect(screen.getByText(`Message ${MARKUP}`)).toBeInTheDocument();
+		expect(screen.getByText(`Name ${MARKUP}`)).toBeInTheDocument();
+		expect(screen.getByText(`Show ${MARKUP}`)).toBeInTheDocument();
+		clean();
+	});
+
+	it('links only to web addresses', async () => {
+		const mock = bookingMock();
+		mock.data = {
+			...mock.data,
+			page_url: 'javascript:alert(1)',
+			show: { ...mock.data.show, cover_image_url: 'javascript:alert(2)' },
+			legal: {
+				...mock.data.legal,
+				terms_url: 'javascript:alert(3)',
+				privacy_url: 'data:text/html,x'
+			}
+		};
+		const { root, container } = await toDetails(mock);
+		// The booking page's address falls back to the one made from the slugs.
+		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
+		// No cover it can show: the show's initial. The legal texts are named, not linked.
+		expect(root.querySelector('img')).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Terms of Service' })).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Privacy Policy' })).toBeNull();
+		expect(
+			screen.getByRole('checkbox', {
+				name: 'I agree to the Terms of Service and acknowledge the Privacy Policy.'
+			})
+		).toBeInTheDocument();
+		for (const link of container.querySelectorAll('a')) {
+			expect(link.getAttribute('href')).toMatch(/^https:\/\//);
+		}
+	});
+});
+
+describe('languages and wording', () => {
+	it('draws the form in German, formally, with the 24 hour clock', async () => {
+		const { root } = await draw(bookingMock(), { lang: 'de' });
+		expect(await screen.findByText(BOOKING_DE.chooseDate)).toBeInTheDocument();
+		expect(root).toHaveAttribute('lang', 'de');
+		expect(screen.getByRole('heading', { name: 'Dezember 2026' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Samstag, 26. Dezember 2026' })).toBeInTheDocument();
+		await fireEvent.click(dayButton(root));
+		expect(await screen.findByRole('button', { name: '9:00' })).toBeInTheDocument();
+		expect(BOOKING_DE.guestsInformed).toMatch(/Ich habe/);
+		expect(BOOKING_DE.requiredFields).toMatch(/Sie/);
+	});
+
+	it('draws the form in French', async () => {
+		const { root } = await draw(bookingMock(), { lang: 'fr-CA' });
+		expect(await screen.findByText(BOOKING_FR.chooseDate)).toBeInTheDocument();
+		expect(screen.getByRole('heading', { name: 'décembre 2026' })).toBeInTheDocument();
+		expect(root).toHaveAttribute('lang', 'fr-CA');
+	});
+
+	it('takes other wording for any string', async () => {
+		await open(bookingMock(), {
+			strings: { selectDateTime: 'Pick a day', openBookingPage: 'Use the full page' }
+		});
+		expect(screen.getByRole('heading', { name: 'Pick a day' })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Use the full page' })).toBeInTheDocument();
+	});
+
+	it('starts its headings at the level it is given', async () => {
+		await toDetails(
+			bookingMock({ data: linkData({ allow_additional_guests: true, max_additional_guests: 1 }) }),
+			{ headingLevel: 3 }
+		);
+		expect(
+			screen.getByRole('heading', { level: 4, name: 'Enter your details' })
+		).toBeInTheDocument();
+		expect(
+			screen.getByRole('heading', { level: 5, name: 'Additional guests' })
+		).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+		expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+	});
+});
+
+describe('colours', () => {
+	const vars = (root: HTMLElement) => root.getAttribute('style') ?? '';
+
+	it('takes the show’s accent, and a pinned one over it', async () => {
+		const shown = await open();
+		expect(vars(shown.root)).toMatch(/--pp-accent: ?#7e22ce/i);
+		shown.unmount();
+		const pinned = await open(bookingMock(), { accent: '#0ea5e9' });
+		expect(vars(pinned.root)).not.toMatch(/--pp-accent: ?#7e22ce/i);
+		expect(vars(pinned.root)).toMatch(/--pp-accent: ?#0[0-9a-f]{5}/i);
+	});
+
+	it('draws dark when asked', async () => {
+		const light = await open(bookingMock(), { theme: 'light' });
+		expect(vars(light.root)).toMatch(/--pp-bg: ?#ffffff/i);
+		light.unmount();
+		const dark = await open(bookingMock(), { theme: 'dark' });
+		expect(vars(dark.root)).not.toMatch(/--pp-bg: ?#ffffff/i);
+		expect(vars(dark.root)).toContain('--pp-error:');
+	});
+});

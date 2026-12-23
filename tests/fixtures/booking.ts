@@ -24,8 +24,20 @@ export function bookingLinkData(overrides: Partial<BookingLinkData['link']> = {}
 			allow_additional_guests: false,
 			max_additional_guests: 0,
 			custom_fields: [
-				{ key: 'topic', label: 'What would you like to talk about?', type: 'text', required: true },
-				{ key: 'bio', label: 'A short bio', type: 'textarea', required: false }
+				{
+					key: 'topic',
+					label: 'What would you like to talk about?',
+					type: 'text',
+					required: true,
+					placeholder: null
+				},
+				{
+					key: 'bio',
+					label: 'A short bio',
+					type: 'textarea',
+					required: false,
+					placeholder: 'Two or three sentences'
+				}
 			],
 			research: { enabled: false, fields: [] },
 			bookable: { from: null, until: null, state: 'open', opening_month: null },

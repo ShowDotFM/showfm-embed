@@ -350,7 +350,7 @@
 							"name": "--showfm-radius",
 							"syntax": "<length>",
 							"default": "14px",
-							"description": "Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 						}
 					],
 					"cssParts": [
@@ -761,7 +761,7 @@
 							"name": "--showfm-radius",
 							"syntax": "<length>",
 							"default": "14px",
-							"description": "Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 						}
 					],
 					"cssParts": [
@@ -1033,19 +1033,19 @@
 							"name": "--showfm-font-scale",
 							"syntax": "<number>",
 							"default": "1",
-							"description": "Scales the list's type and the transcript's lines, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
+							"description": "Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
 						},
 						{
 							"name": "--showfm-radius",
 							"syntax": "<length>",
 							"default": "14px",
-							"description": "Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 						},
 						{
 							"name": "--showfm-space",
 							"syntax": "<number>",
 							"default": "1",
-							"description": "The list's spacing, 0.85 to 1.4, held there so tap targets keep their size."
+							"description": "The list's and the booking form's spacing, 0.85 to 1.4, held there so tap targets keep their size."
 						},
 						{
 							"name": "--showfm-bottom-offset",
@@ -1263,7 +1263,7 @@
 							"name": "--showfm-radius",
 							"syntax": "<length>",
 							"default": "14px",
-							"description": "Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 						},
 						{
 							"name": "--showfm-bottom-offset",
@@ -1408,13 +1408,13 @@
 							"name": "--showfm-font-scale",
 							"syntax": "<number>",
 							"default": "1",
-							"description": "Scales the list's type and the transcript's lines, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
+							"description": "Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
 						},
 						{
 							"name": "--showfm-radius",
 							"syntax": "<length>",
 							"default": "14px",
-							"description": "Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 						},
 						{
 							"name": "--showfm-height",
@@ -1427,6 +1427,249 @@
 						{
 							"name": "card",
 							"description": "The transcript panel."
+						}
+					]
+				},
+				{
+					"kind": "class",
+					"name": "ShowfmBooking",
+					"tagName": "showfm-booking",
+					"customElement": true,
+					"description": "A show's booking form: a calendar, the times of a day in the visitor's time zone, the link's questions, and a request sent to the host. After a request it shows a confirmation, or a notice with a link to the page the show sends its guests to. Every state it can be in links to the booking page. Its code loads the first time one is on the page. It has no `load=\"click\"` mode. The visitor's choice of the 12 or 24 hour clock is the one thing it stores, at their press.",
+					"attributes": [
+						{
+							"name": "link",
+							"type": {
+								"text": "string"
+							},
+							"description": "The booking link: the booking page's address (`https://book.show.fm/{show}/{link}`) or `{show}/{link}`."
+						},
+						{
+							"name": "accent",
+							"type": {
+								"text": "string"
+							},
+							"description": "Accent colour as a hex value. Absent follows the show's colour."
+						},
+						{
+							"name": "theme",
+							"type": {
+								"text": "'light' | 'dark'"
+							},
+							"description": "Pins the theme. Absent follows the visitor's colour scheme."
+						},
+						{
+							"name": "host",
+							"type": {
+								"text": "string"
+							},
+							"default": "'https://book.show.fm'",
+							"description": "Booking host override, for development and testing only."
+						}
+					],
+					"members": [
+						{
+							"kind": "field",
+							"name": "strings",
+							"type": {
+								"text": "Partial<Record<string, string>>"
+							},
+							"description": "Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element."
+						}
+					],
+					"cssProperties": [
+						{
+							"name": "--showfm-accent",
+							"syntax": "<color>",
+							"description": "The accent, one colour in. The fill (3:1 on the card and the tint), text in the accent (4.5:1), the colour on the fill, the tint and the glow are derived from it for light and dark. A pinned `accent` attribute wins over it; it wins over the show's colour."
+						},
+						{
+							"name": "--showfm-accent-text",
+							"syntax": "<color>",
+							"default": "derived from the accent",
+							"description": "Text and links in the accent. Darkened or lightened until it reaches 4.5:1 on the card, the tint and the controls."
+						},
+						{
+							"name": "--showfm-surface",
+							"syntax": "<color>",
+							"default": "the theme's (#ffffff or #17151f)",
+							"description": "The card background. The text colours are derived from it: it decides between dark and light text, whatever `theme` says. A mid-tone is lightened or darkened until text can reach 7:1 on it."
+						},
+						{
+							"name": "--showfm-text",
+							"syntax": "<color>",
+							"description": "Titles and body text. Adjusted until it reaches 4.5:1 on every surface it sits on."
+						},
+						{
+							"name": "--showfm-muted",
+							"syntax": "<color>",
+							"description": "Secondary text: dates, times, \"Powered by\". Adjusted until it reaches 4.5:1 on every surface it sits on."
+						},
+						{
+							"name": "--showfm-border",
+							"syntax": "<color>",
+							"description": "Card borders and dividers. Decorative, so it is used as written."
+						},
+						{
+							"name": "--showfm-focus",
+							"syntax": "<color>",
+							"default": "the accent text",
+							"description": "The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls."
+						},
+						{
+							"name": "--showfm-error",
+							"syntax": "<color>",
+							"default": "the theme's red (#b3261e or #ff8a80)",
+							"description": "Text that reports a problem with an answer or a request. Adjusted until it reaches 4.5:1 on the card, the tint and the controls."
+						},
+						{
+							"name": "--showfm-font",
+							"syntax": "<family-name>#",
+							"default": "inherit",
+							"description": "The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font."
+						},
+						{
+							"name": "--showfm-font-scale",
+							"syntax": "<number>",
+							"default": "1",
+							"description": "Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
+						},
+						{
+							"name": "--showfm-radius",
+							"syntax": "<length>",
+							"default": "14px",
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+						},
+						{
+							"name": "--showfm-space",
+							"syntax": "<number>",
+							"default": "1",
+							"description": "The list's and the booking form's spacing, 0.85 to 1.4, held there so tap targets keep their size."
+						},
+						{
+							"name": "--showfm-booking-wide",
+							"syntax": "<length>",
+							"default": "960px",
+							"description": "The width of the booking form from which it uses its wide layout: the details, the calendar and the times side by side. Narrower, it shows one step at a time. Set it inside a media query to switch at a width of the window instead."
+						}
+					],
+					"cssParts": [
+						{
+							"name": "booking",
+							"description": "The whole form."
+						},
+						{
+							"name": "card",
+							"description": "The card: the steps, the screen after a request, or a message."
+						},
+						{
+							"name": "day",
+							"description": "A day in the calendar."
+						},
+						{
+							"name": "slot",
+							"description": "A time."
+						},
+						{
+							"name": "submit",
+							"description": "The button that sends the request."
+						}
+					]
+				},
+				{
+					"kind": "class",
+					"name": "ShowfmBookingReceipt",
+					"tagName": "showfm-booking-receipt",
+					"customElement": true,
+					"description": "The thank-you message for the page a show sends its guests to after a booking request. It reads `showfm_receipt` from the address, takes it out of the address, and thanks the guest by first name with what was booked. Without a reference it can read, it shows a general thank-you. It shares its code with the booking form and has no `load=\"click\"` mode.",
+					"attributes": [
+						{
+							"name": "accent",
+							"type": {
+								"text": "string"
+							},
+							"description": "Colour of the tick as a hex value. Absent is the show.fm purple."
+						},
+						{
+							"name": "theme",
+							"type": {
+								"text": "'light' | 'dark'"
+							},
+							"description": "Pins the theme. Absent follows the visitor's colour scheme."
+						},
+						{
+							"name": "host",
+							"type": {
+								"text": "string"
+							},
+							"default": "'https://book.show.fm'",
+							"description": "Booking host override, for development and testing only."
+						}
+					],
+					"members": [
+						{
+							"kind": "field",
+							"name": "strings",
+							"type": {
+								"text": "Partial<Record<string, string>>"
+							},
+							"description": "Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element."
+						}
+					],
+					"cssProperties": [
+						{
+							"name": "--showfm-accent",
+							"syntax": "<color>",
+							"description": "The accent, one colour in. The fill (3:1 on the card and the tint), text in the accent (4.5:1), the colour on the fill, the tint and the glow are derived from it for light and dark. A pinned `accent` attribute wins over it; it wins over the show's colour."
+						},
+						{
+							"name": "--showfm-surface",
+							"syntax": "<color>",
+							"default": "the theme's (#ffffff or #17151f)",
+							"description": "The card background. The text colours are derived from it: it decides between dark and light text, whatever `theme` says. A mid-tone is lightened or darkened until text can reach 7:1 on it."
+						},
+						{
+							"name": "--showfm-text",
+							"syntax": "<color>",
+							"description": "Titles and body text. Adjusted until it reaches 4.5:1 on every surface it sits on."
+						},
+						{
+							"name": "--showfm-muted",
+							"syntax": "<color>",
+							"description": "Secondary text: dates, times, \"Powered by\". Adjusted until it reaches 4.5:1 on every surface it sits on."
+						},
+						{
+							"name": "--showfm-border",
+							"syntax": "<color>",
+							"description": "Card borders and dividers. Decorative, so it is used as written."
+						},
+						{
+							"name": "--showfm-font",
+							"syntax": "<family-name>#",
+							"default": "inherit",
+							"description": "The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font."
+						},
+						{
+							"name": "--showfm-font-scale",
+							"syntax": "<number>",
+							"default": "1",
+							"description": "Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
+						},
+						{
+							"name": "--showfm-radius",
+							"syntax": "<length>",
+							"default": "14px",
+							"description": "Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+						}
+					],
+					"cssParts": [
+						{
+							"name": "card",
+							"description": "The message."
+						},
+						{
+							"name": "receipt",
+							"description": "The whole element, a live region that is empty until the message shows."
 						}
 					]
 				}
@@ -1469,6 +1712,22 @@
 					"name": "showfm-transcript",
 					"declaration": {
 						"name": "ShowfmTranscript",
+						"module": "dist/index.js"
+					}
+				},
+				{
+					"kind": "custom-element-definition",
+					"name": "showfm-booking",
+					"declaration": {
+						"name": "ShowfmBooking",
+						"module": "dist/index.js"
+					}
+				},
+				{
+					"kind": "custom-element-definition",
+					"name": "showfm-booking-receipt",
+					"declaration": {
+						"name": "ShowfmBookingReceipt",
 						"module": "dist/index.js"
 					}
 				}
