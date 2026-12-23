@@ -1275,3 +1275,440 @@ describe('what the page changes while a request is unanswered', () => {
 		expect(started.booking.fields.email).toBe('ada@example.test');
 	});
 });
+
+describe('fresher data for the link the visitor is on', () => {
+	const QUESTIONS = [
+		{ key: 'topic', label: 'Topic', type: 'text' as const, placeholder: null },
+		{
+			key: 'format',
+			label: 'Format',
+			type: 'dropdown' as const,
+			options: ['Audio', 'Video'],
+			placeholder: null
+		},
+		{ key: 'newsletter', label: 'Newsletter', type: 'checkbox' as const, placeholder: 'Yes please' }
+	];
+	const LINK = {
+		custom_fields: QUESTIONS,
+		collect_phone: true,
+		allow_additional_guests: true,
+		max_additional_guests: 2,
+		research: {
+			enabled: true,
+			fields: [
+				{ kind: 'topic' as const, label: 'What is your topic?', required: false },
+				{ kind: 'website' as const, label: 'Links', required: false }
+			]
+		}
+	};
+	/** What the page gives the form, as values a test can change. */
+	let given = $state.raw(linkData(LINK));
+	let named = $state('test-signal/guest-interview');
+	beforeEach(() => {
+		given = linkData(LINK);
+		named = 'test-signal/guest-interview';
+	});
+	const live: Partial<BookingOptions> = { initial: () => given, link: () => named };
+
+	/** A form at the details, with every kind of answer given. */
+	async function answered() {
+		const started = await start(bookingMock({ data: linkData(LINK) }), live);
+		await toDetails(started);
+		const { booking } = started;
+		fill(booking);
+		booking.setField('phone', '+44 20 7946 0000');
+		booking.setAnswer('topic', 'Engines');
+		booking.setAnswer('format', 'Video');
+		booking.setAnswer('newsletter', true);
+		booking.setResearch('topic', 'The analytical engine');
+		booking.setLinks(['https://example.test/ada']);
+		booking.setGuests([{ name: 'Charles Babbage', email: 'charles@example.test' }]);
+		booking.setGuestsInformed(true);
+		flushSync();
+		return started;
+	}
+	const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
+	const NOT_TAKEN = 'One of your answers could not be accepted. Please check it and try again.';
+
+	it('keeps the day, the time and every answer, reads nothing again, and sends the request', async () => {
+		const { booking, mock } = await answered();
+		const slot = booking.selectedSlot;
+		const focus = booking.focus;
+		const answers = JSON.stringify(booking.fields);
+		const reads = mock.requests.length;
+
+		given = linkData(LINK);
+		await settle();
+		expect(booking.data).toBe(given);
+		expect(booking.step).toBe('form');
+		expect(booking.selectedDate).toBe(DAY);
+		expect(booking.selectedSlot).toBe(slot);
+		expect(JSON.stringify(booking.fields)).toBe(answers);
+		expect(booking.error).toBe('');
+		expect(booking.focus).toBe(focus);
+		expect(mock.requests).toHaveLength(reads);
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].start_time).toBe(slot!.start);
+		expect(mock.sent[0].answers).toEqual({ topic: 'Engines', format: 'Video', newsletter: true });
+		expect(booking.view).toBe('success');
+	});
+
+	it('uses what the fresher data says from then on', async () => {
+		const { booking } = await answered();
+		given = linkData({ ...LINK, name: 'Guest interview, renamed', max_advance_days: 10 });
+		await settle();
+		expect(booking.data?.link.name).toBe('Guest interview, renamed');
+		expect(booking.canGoForward).toBe(false);
+		expect(booking.selectedSlot).not.toBeNull();
+	});
+
+	it('drops the answer to a question that has gone, and says nothing', async () => {
+		const { booking } = await answered();
+		given = linkData({ ...LINK, custom_fields: QUESTIONS.slice(1) });
+		await settle();
+		expect(booking.fields.answers).toEqual({ format: 'Video', newsletter: true });
+		expect(booking.error).toBe('');
+		expect(booking.selectedSlot).not.toBeNull();
+	});
+
+	it('drops a choice the question no longer offers, says so, and keeps the rest and the time', async () => {
+		const { booking } = await answered();
+		const focus = booking.focus;
+		given = linkData({
+			...LINK,
+			custom_fields: [QUESTIONS[0], { ...QUESTIONS[1], options: ['Audio'] }, QUESTIONS[2]]
+		});
+		await settle();
+		expect(booking.fields.answers).toEqual({ topic: 'Engines', newsletter: true });
+		expect(booking.error).toBe(NOT_TAKEN);
+		expect(booking.step).toBe('form');
+		expect(booking.selectedSlot).not.toBeNull();
+		expect(booking.focus).toBe(focus);
+	});
+
+	it('keeps a choice the question still offers, and an empty one', async () => {
+		const { booking } = await answered();
+		booking.setAnswer('format', '');
+		given = linkData({
+			...LINK,
+			custom_fields: [QUESTIONS[0], { ...QUESTIONS[1], options: ['Video'] }, QUESTIONS[2]]
+		});
+		await settle();
+		expect(booking.fields.answers).toEqual({ topic: 'Engines', format: '', newsletter: true });
+		expect(booking.error).toBe('');
+	});
+
+	it('sends no research answer, extra guest or phone number the link no longer asks for', async () => {
+		const { booking, mock } = await answered();
+		given = linkData({
+			...LINK,
+			collect_phone: false,
+			allow_additional_guests: false,
+			research: { enabled: true, fields: [] }
+		});
+		await settle();
+		expect(booking.error).toBe('');
+		expect(booking.selectedSlot).not.toBeNull();
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].guest).toEqual({ name: 'Ada Lovelace', email: 'ada@example.test' });
+		expect(mock.sent[0].research).toBeUndefined();
+		expect(mock.sent[0].additional_guests).toBeUndefined();
+		expect(mock.sent[0].additional_guests_informed).toBe(false);
+		expect(mock.sent[0].answers).toEqual({ topic: 'Engines', format: 'Video', newsletter: true });
+	});
+
+	it('sends the phone number, the research answers and the extra guests while the link asks for them', async () => {
+		const { booking, mock } = await answered();
+		given = linkData(LINK);
+		await settle();
+		await booking.submit();
+		expect(mock.sent[0].guest.phone).toBe('+44 20 7946 0000');
+		expect(mock.sent[0].research).toEqual({
+			topic: 'The analytical engine',
+			website: ['https://example.test/ada']
+		});
+		expect(mock.sent[0].additional_guests).toEqual([
+			{ name: 'Charles Babbage', email: 'charles@example.test' }
+		]);
+		expect(mock.sent[0].additional_guests_informed).toBe(true);
+	});
+
+	it.each([
+		['length', { duration_minutes: 60 }],
+		['time zone', { timezone: 'Europe/Berlin' }]
+	])(
+		'drops the time when the link’s %s has changed, says so at the details, and reads the day again',
+		async (_name, change) => {
+			const { booking, mock } = await answered();
+			const focus = booking.focus;
+			const reads = mock.requests.length;
+
+			given = linkData({ ...LINK, ...change });
+			await settle();
+			expect(booking.selectedSlot).toBeNull();
+			expect(booking.selectedDate).toBe(DAY);
+			expect(booking.step).toBe('form');
+			expect(booking.error).toBe(TAKEN);
+			expect(booking.focus).toBe(focus);
+			expect(booking.fields.answers).toEqual({
+				topic: 'Engines',
+				format: 'Video',
+				newsletter: true
+			});
+			const again = mock.requests.slice(reads).map((request) => request.split('?')[0]);
+			expect(again).toEqual(
+				expect.arrayContaining([
+					'GET /api/embed/v1/links/test-signal/guest-interview/availability/month',
+					'GET /api/embed/v1/links/test-signal/guest-interview/availability/day'
+				])
+			);
+			expect(again).toHaveLength(2);
+
+			// Nothing is sent without a time, and the form says why.
+			booking.setField('name', 'Ada King');
+			await booking.submit();
+			expect(mock.sent).toEqual([]);
+			expect(booking.error).toBe(TAKEN);
+
+			// Back to the times, another time, and the request goes.
+			booking.back();
+			expect(booking.error).toBe('');
+			expect(booking.step).toBe('times');
+			booking.selectSlot(booking.slots[1]);
+			booking.confirmSlot();
+			await booking.submit();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].start_time).toBe(booking.slots[1].start);
+			expect(booking.view).toBe('success');
+		}
+	);
+
+	it('says the time has gone both for a dropped time and a dropped answer', async () => {
+		const { booking } = await answered();
+		given = linkData({
+			...LINK,
+			duration_minutes: 60,
+			custom_fields: [QUESTIONS[0], { ...QUESTIONS[1], options: ['Audio'] }, QUESTIONS[2]]
+		});
+		await settle();
+		expect(booking.fields.answers).toEqual({ topic: 'Engines', newsletter: true });
+		expect(booking.error).toBe(TAKEN);
+	});
+
+	it('says so at the times when the time was chosen and not yet confirmed, until another is chosen', async () => {
+		const started = await start(bookingMock({ data: linkData(LINK) }), live);
+		const { booking } = started;
+		booking.selectDate(DAY);
+		await settle();
+		booking.selectSlot(booking.slots[0]);
+		flushSync();
+
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(booking.step).toBe('times');
+		expect(booking.selectedSlot).toBeNull();
+		expect(booking.slotsStatus).toBe('ready');
+		expect(booking.error).toBe(TAKEN);
+
+		booking.selectSlot(booking.slots[0]);
+		expect(booking.error).toBe('');
+	});
+
+	it('stops saying so when another day is chosen', async () => {
+		const started = await start(bookingMock({ data: linkData(LINK) }), live);
+		const { booking } = started;
+		booking.selectDate(DAY);
+		await settle();
+		booking.selectSlot(booking.slots[0]);
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(booking.error).toBe(TAKEN);
+
+		booking.selectDate('2026-12-28');
+		expect(booking.error).toBe('');
+	});
+
+	it('reads the times again and says nothing when no time was chosen', async () => {
+		const started = await start(bookingMock({ data: linkData(LINK) }), live);
+		const { booking, mock } = started;
+		booking.selectDate(DAY);
+		await settle();
+		const reads = mock.requests.length;
+
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(mock.requests.length).toBe(reads + 2);
+		expect(booking.selectedDate).toBe(DAY);
+		expect(booking.error).toBe('');
+	});
+
+	it('leaves a confirmation as it is', async () => {
+		const { booking } = await answered();
+		await booking.submit();
+		expect(booking.view).toBe('success');
+		const confirmed = booking.confirmed;
+
+		given = linkData({ ...LINK, duration_minutes: 60, custom_fields: [] });
+		await settle();
+		expect(booking.view).toBe('success');
+		expect(booking.confirmed).toBe(confirmed);
+		expect(booking.error).toBe('');
+	});
+
+	it('waits for an unanswered request, which is sent again as it was', async () => {
+		const started = await start(
+			bookingMock({ data: linkData(LINK), submit: ['drop', 'drop', 'drop', accepted()] }),
+			live
+		);
+		await toDetails(started);
+		const { booking, mock } = started;
+		fill(booking);
+		await booking.submit();
+		expect(booking.sending).toBe('unresolved');
+
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(booking.selectedSlot).not.toBeNull();
+		expect(booking.error).toBe('');
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(mock.sent[3]).toEqual(mock.sent[0]);
+		expect(booking.view).toBe('success');
+	});
+
+	it('starts again when the new data names another link', async () => {
+		const { booking } = await answered();
+		const other = linkData(LINK);
+		given = { ...other, link: { ...other.link, slug: 'second-link' } };
+		await settle();
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.fields.answers).toEqual({});
+		expect(booking.error).toBe('');
+	});
+
+	it('starts again when the page names another link beside the same data', async () => {
+		const { booking } = await answered();
+		named = 'test-signal/second-link';
+		await settle();
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.fields.answers).toEqual({});
+	});
+
+	it('keeps everything when the page first gives the data the form had read itself', async () => {
+		let late = $state.raw<ReturnType<typeof linkData> | null>(null);
+		const started = await start(bookingMock(), { initial: () => late });
+		await toDetails(started);
+		const { booking, mock } = started;
+		fill(booking);
+		const slot = booking.selectedSlot;
+		const reads = mock.requests.length;
+
+		late = linkData();
+		await settle();
+		expect(booking.data).toBe(late);
+		expect(booking.step).toBe('form');
+		expect(booking.selectedSlot).toBe(slot);
+		expect(mock.requests).toHaveLength(reads);
+	});
+});
+
+describe('a form taken out of the page while a request is unanswered', () => {
+	const keys = (mock: BookingMock) => new Set(mock.sent.map((body) => body.idempotency_key));
+
+	/** A form whose first send has gone unanswered, then taken out for good. Every timer is counted from here. */
+	async function removedAfterTheFirstSend(submit: BookingMock['submit']) {
+		const started = await start(bookingMock({ submit }), { resendDelays: [1000, 3000] });
+		await toDetails(started);
+		fill(started.booking);
+		vi.useFakeTimers({ now: NOW });
+		const answer = started.booking.submit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(started.mock.sent).toHaveLength(1);
+		stop!();
+		stop = undefined;
+		return { ...started, answer };
+	}
+
+	it('sends the request again under the same key, to the usual limit, and then stops', async () => {
+		const { booking, mock, answer, navigated, requested } = await removedAfterTheFirstSend([
+			'drop'
+		]);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(mock.sent).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(mock.sent).toHaveLength(2);
+		await vi.advanceTimersByTimeAsync(3000);
+		await expect(answer).resolves.toBeUndefined();
+		expect(mock.sent).toHaveLength(3);
+		expect(keys(mock).size).toBe(1);
+		expect(mock.sent[2]).toEqual(mock.sent[0]);
+		expect(booking.sending).toBe('unresolved');
+
+		// Nothing is left running, and nothing more is sent.
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(mock.sent).toHaveLength(3);
+		expect(navigated).toEqual([]);
+		expect(requested).toEqual([]);
+	});
+
+	it('still takes the visitor to a page on the site the form was on when the request is accepted', async () => {
+		const url = `https://${location.hostname}/thanks?showfm_receipt=r1`;
+		const { mock, answer, navigated, requested } = await removedAfterTheFirstSend([
+			'drop',
+			accepted(url)
+		]);
+		await vi.advanceTimersByTimeAsync(1000);
+		await expect(answer).resolves.toBeUndefined();
+		expect(mock.sent).toHaveLength(2);
+		expect(keys(mock).size).toBe(1);
+		expect(navigated).toEqual([url]);
+		expect(requested).toEqual([{ receipt: 'rcpt_test_reference', redirecting: true }]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('goes nowhere when the accepted request names no page, and leaves nothing running', async () => {
+		const { booking, mock, answer, navigated } = await removedAfterTheFirstSend([
+			'drop',
+			accepted()
+		]);
+		await vi.advanceTimersByTimeAsync(1000);
+		await expect(answer).resolves.toBeUndefined();
+		expect(mock.sent).toHaveLength(2);
+		expect(booking.view).toBe('success');
+		expect(navigated).toEqual([]);
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(mock.sent).toHaveLength(2);
+	});
+
+	it('goes nowhere by itself when the accepted request names another site’s page', async () => {
+		const { answer, navigated } = await removedAfterTheFirstSend([
+			'drop',
+			accepted('https://thanks.example.test/after')
+		]);
+		await vi.advanceTimersByTimeAsync(1000);
+		await expect(answer).resolves.toBeUndefined();
+		expect(navigated).toEqual([]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('shows nothing of a refusal and leaves nothing running', async () => {
+		const { booking, mock, answer } = await removedAfterTheFirstSend([
+			'drop',
+			refusal(409, 'session_full')
+		]);
+		await vi.advanceTimersByTimeAsync(1000);
+		await expect(answer).resolves.toBeUndefined();
+		expect(mock.sent).toHaveLength(2);
+		expect(booking.sending).toBe('idle');
+		expect(vi.getTimerCount()).toBe(0);
+	});
+});

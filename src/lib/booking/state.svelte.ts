@@ -155,9 +155,13 @@ export function createBooking(options: BookingOptions) {
 	const asked = $derived(parseBookingLink(linkOf()));
 	const data = $derived(initialOf() ?? loaded);
 	// A renamed show answers under its old address with its current slugs:
-	// those are used from then on.
+	// those are used from then on. Fresher data for the same link names the
+	// same two, and no read is made again for it.
+	const ready = $derived(!!data);
+	const showSlug = $derived(data ? data.show.slug : asked?.show);
+	const linkSlug = $derived(data ? data.link.slug : asked?.link);
 	const slugs = $derived<BookingSlugs | null>(
-		data ? { show: data.show.slug, link: data.link.slug } : asked
+		showSlug && linkSlug ? { show: showSlug, link: linkSlug } : null
 	);
 	const phase = $derived<BookingPhase>(
 		failure ?? (data ? 'ready' : asked ? 'loading' : 'not_found')
@@ -241,7 +245,7 @@ export function createBooking(options: BookingOptions) {
 	// month or a day the visitor has left is dropped.
 	$effect(() => {
 		const who = slugs;
-		if (!mounted || !who || !data || ended || failure) return;
+		if (!mounted || !who || !ready || ended || failure) return;
 		const query = { year: month.year, month: month.month, timezone: zone };
 		const api = client;
 		void datesRetry;
@@ -311,6 +315,35 @@ export function createBooking(options: BookingOptions) {
 	let sent: BookingSent | null = null;
 	let confirmed = $state.raw<BookingSent | null>(null);
 
+	// ── Fresher data for the same link ────────────────────────────────────
+	// The visitor's work stays. An answer goes when its question has gone or
+	// no longer offers it, and the time goes when the link's length or zone
+	// has changed; the step the visitor is on then says so.
+	function adopt(before: BookingLinkData, fresh: BookingLinkData) {
+		if (view !== 'flow') return;
+		const strings = options.strings();
+		const link = fresh.link;
+		for (const [key, value] of Object.entries(fields.answers)) {
+			const field = link.custom_fields.find((question) => question.key === key);
+			if (
+				field &&
+				(field.type !== 'dropdown' || !value || field.options?.includes(value as string))
+			) {
+				continue;
+			}
+			delete fields.answers[key];
+			if (field) error = strings.error_custom_field_invalid_value;
+		}
+		if (
+			before.link.duration_minutes !== link.duration_minutes ||
+			before.link.timezone !== link.timezone
+		) {
+			if (selectedSlot) error = strings.error_session_full;
+			datesRetry += 1;
+			slotsRetry += 1;
+		}
+	}
+
 	// ── Another link ──────────────────────────────────────────────────────
 	// The visitor's choices belong to one link on one host. When the page
 	// names another, the form starts again; a confirmation stays when the
@@ -318,15 +351,22 @@ export function createBooking(options: BookingOptions) {
 	const linkKey = $derived.by(() => {
 		const given = initialOf();
 		const who = given ? { show: given.show.slug, link: given.link.slug } : asked;
-		return `${hostOf() ?? ''} ${who ? `${who.show}/${who.link}` : ''}`;
+		return `${hostOf() ?? ''} ${linkOf() ?? ''} ${who ? `${who.show}/${who.link}` : ''}`;
 	});
 	let shown: string | undefined;
+	let known: BookingLinkData | null = null;
 	let confirmedOn: string | undefined;
 	$effect(() => {
 		const next = linkKey;
+		const fresh = data;
+		const before = known;
 		const changed = shown !== undefined && shown !== next;
 		shown = next;
-		if (!changed) return;
+		if (fresh || changed) known = fresh;
+		if (!changed) {
+			if (fresh && before && fresh !== before) untrack(() => adopt(before, fresh));
+			return;
+		}
 		untrack(() => {
 			step = 'calendar';
 			shownMonth = null;
@@ -393,7 +433,7 @@ export function createBooking(options: BookingOptions) {
 			guest: {
 				name: fields.name.trim(),
 				email: fields.email.trim(),
-				...(fields.phone.trim() ? { phone: fields.phone.trim() } : {}),
+				...(link.collect_phone && fields.phone.trim() ? { phone: fields.phone.trim() } : {}),
 				...(fields.notes.trim() ? { notes: fields.notes } : {})
 			},
 			...(Object.keys(fields.answers).length ? { answers: { ...fields.answers } } : {}),
@@ -416,7 +456,8 @@ export function createBooking(options: BookingOptions) {
 		if (!sent) {
 			const request = draft();
 			if (!request || !request.guest.name || !request.guest.email) {
-				error = strings.requiredFields;
+				// At the details with no time: the time has gone since it was chosen.
+				error = request ? strings.requiredFields : strings.error_session_full;
 				return;
 			}
 			if (!fields.legal) {
@@ -620,6 +661,7 @@ export function createBooking(options: BookingOptions) {
 
 		selectDate(day: string) {
 			if (locked || !dates.includes(day)) return;
+			error = '';
 			selectedDate = day;
 			selectedSlot = null;
 			slots = [];
@@ -661,7 +703,9 @@ export function createBooking(options: BookingOptions) {
 			writeTimeFormat(format);
 		},
 		selectSlot(slot: BookingSlot) {
-			if (!locked) selectedSlot = slot;
+			if (locked) return;
+			error = '';
+			selectedSlot = slot;
 		},
 		confirmSlot() {
 			if (locked || !selectedSlot || slotsStatus !== 'ready') return;
@@ -671,6 +715,7 @@ export function createBooking(options: BookingOptions) {
 		},
 		back() {
 			if (locked) return;
+			error = '';
 			if (step === 'form') {
 				step = 'times';
 				moveFocus('times');

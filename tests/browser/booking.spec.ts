@@ -21,6 +21,7 @@ import {
 	DAY,
 	PAGE_ORIGIN,
 	accepted,
+	bookingFormPage,
 	bookingMock,
 	bookingTag,
 	linkData,
@@ -1286,6 +1287,51 @@ test.describe('a request the host has not answered', () => {
 	const readsOf = (mock: BookingMock, link: string) =>
 		mock.requests.filter((request) => request.startsWith(`GET /api/embed/v1/links/${link}`));
 
+	test('carries on when the page takes the form out: it asks again under the same key and goes to the page on its own site', async ({
+		page
+	}) => {
+		const url = `${PAGE_ORIGIN}/thanks?from=form`;
+		const mock = bookingMock({ submit: ['drop', accepted(url)] });
+		const form = await open(page, { mock, pages: { '/thanks': '<p>Thank you for booking.</p>' } });
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect.poll(() => mock.sent.length).toBe(1);
+
+		await form.evaluate((element) => element.remove());
+		await expect(page.locator('showfm-booking')).toHaveCount(0);
+		await expect(async () => {
+			await page.clock.fastForward(1_000);
+			expect(mock.sent).toHaveLength(2);
+		}).toPass({ timeout: 10_000 });
+		await page.waitForURL(url);
+		await expect(page.getByText('Thank you for booking.')).toBeVisible();
+		expect(mock.sent).toHaveLength(2);
+		expect(keys(mock).size).toBe(1);
+		expect(mock.sent[1]).toEqual(mock.sent[0]);
+	});
+
+	test('stops at the usual limit when the page takes the form out and no answer comes', async ({
+		page
+	}) => {
+		const mock = bookingMock({ submit: ['drop'] });
+		const form = await open(page, { mock });
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		await expect.poll(() => mock.sent.length).toBe(1);
+
+		await form.evaluate((element) => element.remove());
+		await expect(async () => {
+			await page.clock.fastForward(6_000);
+			expect(mock.sent).toHaveLength(4);
+		}).toPass({ timeout: 15_000 });
+		await page.clock.fastForward(120_000);
+		expect(mock.sent).toHaveLength(4);
+		expect(keys(mock).size).toBe(1);
+		expect(page.url()).toBe(`${PAGE_ORIGIN}/`);
+	});
+
 	test('gives "Check again" to the keyboard, says why once, and sends the same request', async ({
 		page
 	}) => {
@@ -1508,6 +1554,82 @@ test('every heading is a heading element, from the second level inside a page', 
 	await send(form);
 	expect(await tag('Booking Request Sent!')).toBe('H2');
 	await expect(form.locator('[role="heading"]')).toHaveCount(0);
+});
+
+test.describe('the Svelte form, given the link’s data by its page', () => {
+	const props = (data = linkData()) => ({
+		link: 'test-signal/guest-interview',
+		host: BOOKING_ORIGIN,
+		initial: data
+	});
+	const give = (page: Page, data: unknown) =>
+		page.evaluate(
+			(initial) =>
+				(
+					window as unknown as { showfmBookingSet: (next: { initial: unknown }) => void }
+				).showfmBookingSet({ initial }),
+			data
+		);
+
+	test('changes nothing at the details when the page gives the same data again, and the request is sent', async ({
+		page
+	}) => {
+		const mock = bookingMock();
+		await open(page, { mock, body: bookingFormPage(props()) });
+		const form = page.locator('#app');
+		await toDetails(form);
+		await fill(form);
+		await form.getByRole('textbox', { name: 'Name' }).first().focus();
+		const reads = mock.requests.length;
+		expect(reads).toBeGreaterThanOrEqual(2);
+		// The link's data came from the page: the form did not read it.
+		expect(mock.requests.filter((request) => !request.includes('/availability/'))).toEqual([]);
+
+		await give(page, linkData());
+		await page.clock.runFor(100);
+		await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeVisible();
+		await expect(form.getByText('9:00 AM - 9:30 AM')).toBeVisible();
+		await expect(form.getByRole('textbox', { name: 'Name' }).first()).toHaveValue('Ada Lovelace');
+		await expect(form.getByRole('textbox', { name: 'Name' }).first()).toBeFocused();
+		await expect(form.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+		await expect(form.locator('.fd-error')).toHaveText('');
+		expect(mock.requests).toHaveLength(reads);
+
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].start_time).toBe('2026-12-26T09:00:00.000Z');
+	});
+
+	test('says the time has gone, once, when the link’s length has changed, and books another', async ({
+		page
+	}) => {
+		const mock = bookingMock();
+		await open(page, { mock, body: bookingFormPage(props()) });
+		const form = page.locator('#app');
+		await toDetails(form);
+		await fill(form);
+
+		await give(page, linkData({ duration_minutes: 60 }));
+		const told = form
+			.getByRole('status')
+			.filter({ hasText: 'Sorry, that time has just been taken. Please choose another slot.' });
+		await expect(told).toHaveCount(1);
+		await expect(told).toBeVisible();
+		await expect(form.getByRole('alert')).toHaveCount(0);
+		await expect(form.getByText('9:00 AM - 9:30 AM')).toHaveCount(0);
+		await expectNoAxeViolations(page);
+
+		await form.getByRole('button', { name: 'Go back' }).click();
+		await expect(told).toHaveCount(0);
+		await slot(form, '9:30 AM').click();
+		await form.getByRole('button', { name: 'Confirm 9:30 AM' }).click();
+		await expect(form.getByRole('textbox', { name: 'Name' }).first()).toHaveValue('Ada Lovelace');
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].start_time).toBe('2026-12-26T09:30:00.000Z');
+	});
 });
 
 test.describe('sends no referrer', () => {

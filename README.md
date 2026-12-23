@@ -396,7 +396,7 @@ How it behaves:
 
 - `link` is the booking page's address (`https://book.show.fm/your-show/guest-interview`) or its last two parts.
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
-- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 39 kB gzipped). A page with no booking element loads none of it.
+- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 40 kB gzipped). A page with no booking element loads none of it.
 - With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
 
 What the guest does:
@@ -431,6 +431,7 @@ How it behaves:
 Every state links to the booking page ("Open the booking page"), so a guest always has a way to book: loading, the calendar, the times, the details, sending, checking that a request arrived, the screen after a request, the notice before another page, link not found, not accepting bookings, bookings ended, check could not load, upgrade required, too many requests, and no connection.
 
 - A request is sent once. If the answer does not arrive, the form asks again with the same request, three times over ten seconds, and says "Still checking that your request arrived". Nothing can be edited meanwhile. If it still does not know, it says so and the submit button becomes "Check again", which takes the keyboard focus and sends the same request again, exactly as it was first sent.
+- A form taken out of the page while a request is unanswered carries on: it asks again in the same way, and an accepted request with a page on the form's own site still takes the visitor there.
 - When the host refuses a request, the form says why, once, above the submit button, and keeps what the guest typed. When the refusal names fields, each is marked with its own message and the first takes focus.
 - A link that requires a check before a request shows "The security check could not load", with the link to the booking page.
 - "This booking form is out of date" shows when the booking host no longer accepts this version of the form. A newer version of the package, or of a cached `v1.js`, clears it.
@@ -505,7 +506,7 @@ It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` o
 <BookingForm link="your-show/guest-interview" initial={data.booking} headingLevel={2} />
 ```
 
-- `initial` is the link's data when your server has already read it (`GET https://book.show.fm/api/embed/v1/links/{show}/{link}?contract=1`, the `data` of the answer). With it the server's HTML is the calendar; without it, the loading state.
+- `initial` is the link's data when your server has already read it (`GET https://book.show.fm/api/embed/v1/links/{show}/{link}?contract=1`, the `data` of the answer). With it the server's HTML is the calendar; without it, the loading state. A new object for the same link is fresher data: the form takes it and keeps the day, the time and the answers. It drops an answer only when its question has gone or no longer takes it, and the time only when the link's length or time zone has changed, and then says so on the step the visitor is on. An object that names another link starts the form again.
 - `headingLevel` is the level of the form's first heading: 1 (the default) for a page of its own, 2 inside a page. `fallbackLink={false}` leaves out the link to the booking page. `framed` says the form is inside a frame. `onrequested` is called with the event's `detail`; `BookingReceipt` has `onreceipt`.
 - `bookAnotherHref` is where "Book Another Time" leads. Without it the link goes to the link's booking page, written from the root (`/your-show/guest-interview`) when the page is on the booking host itself. `successFooter` is a snippet drawn at the foot of the confirmation, inside its card.
 - `BOOKING_ERROR_CODES` lists every refusal the booking host can send, and `BOOKING_DEFAULT_HOST` is `https://book.show.fm`.

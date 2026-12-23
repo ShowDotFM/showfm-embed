@@ -6,7 +6,7 @@ Add the booking form. `<showfm-booking link="show/link">` puts a show's booking 
 
 `<showfm-booking-receipt>` is the thank-you message for that page: it reads `showfm_receipt` from the address, takes it out, thanks the guest by first name, and fires `showfm:booking-receipt` with `detail: { state }`.
 
-Both elements share one chunk next to `v1.js` (39 kB gzipped), loaded when one is on the page; the npm root imports it on first use. With `load="click"` either one loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs; neither has a facade to press. The form stores one thing, at the visitor's press: the 12 or 24 hour choice, in `localStorage` (`showfm:booking-time-format`). Both send no referrer: not with a request to the booking host, not for the cover, and not from a link.
+Both elements share one chunk next to `v1.js` (40 kB gzipped), loaded when one is on the page; the npm root imports it on first use. With `load="click"` either one loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs; neither has a facade to press. The form stores one thing, at the visitor's press: the 12 or 24 hour choice, in `localStorage` (`showfm:booking-time-format`). Both send no referrer: not with a request to the booking host, not for the cover, and not from a link.
 
 `@showfm/embed/svelte` exports `BookingForm` and `BookingReceipt` as Svelte source that renders on the server. The root and `@showfm/embed/server` export `readBookingReceipt({ ref, apiKey })`, `BOOKING_DEFAULT_HOST`, `BOOKING_ERROR_CODES` and the booking types. The JSX typings and the element types cover both tags and both events.
 

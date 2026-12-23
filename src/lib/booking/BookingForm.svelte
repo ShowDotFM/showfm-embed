@@ -294,6 +294,7 @@
 					{#if booking.step === 'form'}
 						<Fields {booking} strings={s} {language} headingLevel={level + 1} />
 					{:else}
+						<p class="bk-told" role="status">{booking.error}</p>
 						<div class="bk-pick">
 							<div class="bk-dates">
 								{#if booking.rangeNotice}
@@ -557,6 +558,13 @@
 		margin-top: 0.25rem;
 		padding-top: 1.5rem;
 		border-top: 1px solid var(--pp-border);
+	}
+	.bk-told {
+		margin: 0 0 0.75rem;
+		color: var(--pp-error);
+	}
+	.bk-told:empty {
+		display: none;
 	}
 	.bk-range {
 		margin: 0 0 1.25rem;

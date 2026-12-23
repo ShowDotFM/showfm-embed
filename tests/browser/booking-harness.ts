@@ -9,8 +9,10 @@
  * booking host and for an image that carried a referrer.
  */
 import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page, Route } from '@playwright/test';
+import { VIDEO_FIXTURE } from './video-fixture';
 import {
 	BOOKING_ORIGIN,
 	NOW,
@@ -85,6 +87,13 @@ export async function serveBooking(
 				answerFor(mock, request.method(), request.url(), request.postData() ?? undefined)
 			);
 		}
+		// The Svelte entry's form, bundled by the global setup.
+		if (file === '/harness/booking.js') {
+			return route.fulfill({
+				body: readFileSync(resolve(VIDEO_FIXTURE, 'booking-harness/harness.js')),
+				contentType: 'text/javascript'
+			});
+		}
 		if (file.startsWith('/player/')) {
 			const name = file.slice('/player/'.length);
 			const known = ['v1.js', ...readdirSync(dist('chunks')).map((chunk) => `chunks/${chunk}`)];
@@ -122,6 +131,10 @@ export async function serveBooking(
 	await page.goto(`${PAGE_ORIGIN}${path}`);
 	return mock;
 }
+
+/** A page of a Svelte app: the Svelte entry's form with `props`, changed by `window.showfmBookingSet`. */
+export const bookingFormPage = (props: Record<string, unknown>) =>
+	`<div id="app"></div><script>window.showfmBooking=${JSON.stringify(props).replace(/</g, '\\u003c')}</script><script type="module" src="/harness/booking.js"></script>`;
 
 /** The booking element's markup. */
 export const bookingTag = (attributes = '') =>

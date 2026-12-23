@@ -1731,3 +1731,74 @@ describe('going back on a narrow form', () => {
 		expect(chosen).toHaveAttribute('aria-pressed', 'false');
 	});
 });
+
+describe('fresher data for the same link', () => {
+	const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
+	const given = (mock: BookingMock, data = linkData()) => ({
+		link: 'test-signal/guest-interview',
+		host: BOOKING_ORIGIN,
+		fetch: mockFetch(mock),
+		initial: data
+	});
+
+	it('changes nothing at the details when the page gives the same data again, and the request is sent', async () => {
+		const mock = bookingMock();
+		const { rerender } = await toDetails(mock, given(mock));
+		await fill();
+		const reads = mock.requests.length;
+
+		await rerender(given(mock));
+		expect(screen.getByRole('heading', { name: 'Enter your details' })).toBeInTheDocument();
+		expect(screen.getByText('9:00 AM - 9:30 AM')).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+		expect(screen.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+		expect(requestLine()).toHaveTextContent('');
+		expect(mock.requests).toHaveLength(reads);
+
+		await send();
+		expect(
+			await screen.findByRole('heading', { name: 'Booking Request Sent!' })
+		).toBeInTheDocument();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].start_time).toBe('2026-12-26T09:00:00.000Z');
+	});
+
+	it('says above the button that the time has gone when the link’s length changes, as a status, once', async () => {
+		const mock = bookingMock();
+		const { rerender } = await toDetails(mock, given(mock));
+		await fill();
+		const button = screen.getByRole('button', { name: 'Schedule Interview' });
+		button.focus();
+
+		await rerender(given(mock, linkData({ duration_minutes: 60 })));
+		formSays(TAKEN);
+		expect(button).toHaveFocus();
+		expect(screen.queryByText('9:00 AM - 9:30 AM')).toBeNull();
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+
+		await send();
+		formSays(TAKEN);
+		expect(mock.sent).toEqual([]);
+	});
+
+	it('says it at the times when the time was chosen there, until another is chosen', async () => {
+		const mock = bookingMock();
+		const { rerender, root, container } = await open(mock, given(mock));
+		await fireEvent.click(dayButton(root));
+		const time = await screen.findByRole('button', { name: '9:00 AM' });
+		await fireEvent.click(time);
+		expect(screen.queryByText(TAKEN)).toBeNull();
+
+		await rerender(given(mock, linkData({ duration_minutes: 60 })));
+		const told = await screen.findByText(TAKEN);
+		expect(told).toHaveAttribute('role', 'status');
+		expect(screen.getAllByText(TAKEN)).toHaveLength(1);
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Confirm 9:00 AM' })).toBeNull();
+		expect(await axe(container)).toHaveNoViolations();
+
+		await fireEvent.click(await screen.findByRole('button', { name: '9:30 AM' }));
+		expect(screen.queryByText(TAKEN)).toBeNull();
+		expect(screen.getByRole('button', { name: 'Confirm 9:30 AM' })).toBeInTheDocument();
+	});
+});

@@ -12,6 +12,7 @@ import {
 	BOOKING_ORIGIN,
 	DAY,
 	NOW,
+	accepted,
 	bookingMock,
 	mockFetch,
 	type BookingMock
@@ -253,6 +254,56 @@ describe('<showfm-booking> moved within the page', () => {
 		host.setAttribute('lang', 'de');
 		await waitFor(() => expect(root.textContent).toContain('Uhrzeit wählen'));
 		expect(form()).toBe(drawn);
+	});
+});
+
+describe('<showfm-booking> taken out of the page while a request is unanswered', () => {
+	it('sends the request again under the same key, and stops watching the page', async () => {
+		mock.submit = ['drop', accepted()];
+		const watched = vi.spyOn(MutationObserver.prototype, 'observe');
+		const { host, root, view, connection } = await booking();
+		// The watch the element keeps on its own attributes.
+		const watch = watched.mock.contexts[watched.mock.calls.findIndex(([node]) => node === host)];
+		expect(watch).toBeInstanceOf(MutationObserver);
+		const heard: Event[] = [];
+		const listen = (event: Event) => heard.push(event);
+		host.addEventListener('showfm:booking-requested', listen);
+		await view.findByText('Choose an available date.');
+		await fireEvent.click(root.querySelector(`[data-day="${DAY}"]`)!);
+		await fireEvent.click(await view.findByRole('button', { name: '9:00 AM' }));
+		await fireEvent.click(view.getByRole('button', { name: 'Confirm 9:00 AM' }));
+		await fireEvent.input(view.getByRole('textbox', { name: 'Name' }), {
+			target: { value: 'Ada Lovelace' }
+		});
+		await fireEvent.input(view.getByRole('textbox', { name: 'Email' }), {
+			target: { value: 'ada@example.test' }
+		});
+		await fireEvent.click(view.getByRole('checkbox', { name: /^I agree to the/ }));
+		await fireEvent.click(view.getByRole('button', { name: 'Schedule Interview' }));
+		await waitFor(() => expect(mock.sent).toHaveLength(1));
+
+		const stopped = vi.spyOn(MutationObserver.prototype, 'disconnect');
+		host.remove();
+		connection(false);
+		await Promise.resolve();
+		expect(root.querySelector('.bk')).toBeNull();
+		expect(stopped.mock.contexts).toContain(watch);
+
+		// The form asks again after a second, as it would in the page.
+		await waitFor(() => expect(mock.sent).toHaveLength(2), { timeout: 4000 });
+		expect(mock.sent[1]).toEqual(mock.sent[0]);
+		const reads = mock.requests.length;
+
+		// Out of the page it follows nothing: not its attributes, not the page's language.
+		host.setAttribute('link', 'test-signal/second-link');
+		document.documentElement.lang = 'de';
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(mock.requests).toHaveLength(reads);
+		expect(mock.sent).toHaveLength(2);
+		expect(root.querySelector('.bk')).toBeNull();
+		// It has no place in the page to send its event from.
+		expect(heard).toEqual([]);
+		host.removeEventListener('showfm:booking-requested', listen);
 	});
 });
 

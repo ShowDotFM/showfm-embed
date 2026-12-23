@@ -152,6 +152,36 @@ describe('reads', () => {
 	});
 });
 
+describe('a read that can be called off', () => {
+	it.each([
+		['an answer', json(200, { data: { ok: true } })],
+		['a refusal', json(404, { error: { code: 'not_found', message: 'Not found' } })],
+		['no answer', new TypeError('Failed to fetch')]
+	])('leaves no listener on the signal it was given after %s', async (_name, response) => {
+		const { fetcher } = fakeFetch(response);
+		const controller = new AbortController();
+		const added = vi.spyOn(controller.signal, 'addEventListener');
+		const removed = vi.spyOn(controller.signal, 'removeEventListener');
+		await createBookingClient({ host: HOST, fetch: fetcher }).link(SLUGS, controller.signal);
+		expect(added).toHaveBeenCalledTimes(1);
+		expect(removed).toHaveBeenCalledTimes(1);
+		expect(removed.mock.calls[0]).toEqual(added.mock.calls[0]);
+	});
+
+	it('leaves no timer behind', async () => {
+		vi.useFakeTimers();
+		try {
+			const { fetcher } = fakeFetch(json(200, { data: { ok: true } }), new TypeError('Failed'));
+			const client = createBookingClient({ host: HOST, fetch: fetcher });
+			await client.link(SLUGS);
+			await client.submit(draft() as BookingRequestBody);
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
 describe('refusals', () => {
 	const REFUSALS = BOOKING_ERROR_CODES.filter((code) => code !== 'internal_error');
 
