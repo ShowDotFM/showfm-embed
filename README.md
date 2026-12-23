@@ -396,8 +396,8 @@ How it behaves:
 
 - `link` is the booking page's address (`https://book.show.fm/your-show/guest-interview`) or its last two parts.
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
-- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 38 kB gzipped). A page with no booking element loads none of it.
-- The form has no `load="click"` mode: see [Load on click](#load-on-click).
+- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 39 kB gzipped). A page with no booking element loads none of it.
+- With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
 
 What the guest does:
 
@@ -420,17 +420,18 @@ How it behaves:
   }
   ```
 
-- Focus follows the steps: to the times after a day is chosen (on a narrow form), to the details' heading, back to the chosen day, and to the heading of the screen after a request. Step changes and problems are announced to screen readers. The calendar is one tab stop with arrow keys, Home, End, Page Up and Page Down.
+- Focus follows the steps: to the times after a day is chosen (on a narrow form), to the details' heading, back to the times, back to the calendar's first day with a time, and to the heading of the screen after a request. Step changes and problems are announced to screen readers, each once. The calendar is one tab stop with arrow keys, Home, End, Page Up and Page Down.
 - Its type follows the page's font and font size. Nothing in it has a fixed pixel size, so it holds at 200% text size and at 320px wide.
-- Its headings start at the second level (`h2`), for a form inside a page that has its own `h1`.
-- Every attribute is live: change `link` and it loads that link; change `theme`, `accent` or `lang` and it redraws.
+- Its headings are heading elements and start at the second level (`h2`), for a form inside a page that has its own `h1`.
+- Every attribute is live: change `link` and it starts again on that link; change `theme`, `accent` or `lang` and it redraws. From the press of the submit button until the booking host has answered, a change of `link` or `host` waits, and a request that is accepted always shows its confirmation. Moving the element within the page changes nothing in it.
+- Its filled buttons and the chosen day take the colour the booking page gives the same show: the show's colour (or `accent`), darkened on a light form until white text reads on it, and lightened on a dark form until dark text does.
 - Everything the booking host sends is drawn as text.
 - It grows and shrinks with its steps, so there is no height to reserve.
 
 Every state links to the booking page ("Open the booking page"), so a guest always has a way to book: loading, the calendar, the times, the details, sending, checking that a request arrived, the screen after a request, the notice before another page, link not found, not accepting bookings, bookings ended, check could not load, upgrade required, too many requests, and no connection.
 
-- A request is sent once. If the answer does not arrive, the form asks again with the same request until it knows, and nothing can be edited meanwhile; "Check again" does the same by hand.
-- When the host refuses a request, the form says why and keeps what the guest typed. When the refusal names fields, each is marked with its own message and the first takes focus.
+- A request is sent once. If the answer does not arrive, the form asks again with the same request, three times over ten seconds, and says "Still checking that your request arrived". Nothing can be edited meanwhile. If it still does not know, it says so and the submit button becomes "Check again", which takes the keyboard focus and sends the same request again, exactly as it was first sent.
+- When the host refuses a request, the form says why, once, above the submit button, and keeps what the guest typed. When the refusal names fields, each is marked with its own message and the first takes focus.
 - A link that requires a check before a request shows "The security check could not load", with the link to the booking page.
 - "This booking form is out of date" shows when the booking host no longer accepts this version of the form. A newer version of the package, or of a cached `v1.js`, clears it.
 
@@ -505,7 +506,8 @@ It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` o
 ```
 
 - `initial` is the link's data when your server has already read it (`GET https://book.show.fm/api/embed/v1/links/{show}/{link}?contract=1`, the `data` of the answer). With it the server's HTML is the calendar; without it, the loading state.
-- `headingLevel` (1 to 4, default 1) is the level of the form's first heading. `fallbackLink={false}` leaves out the link to the booking page. `framed` says the form is inside a frame. `onrequested` is called with the event's `detail`; `BookingReceipt` has `onreceipt`.
+- `headingLevel` is the level of the form's first heading: 1 (the default) for a page of its own, 2 inside a page. `fallbackLink={false}` leaves out the link to the booking page. `framed` says the form is inside a frame. `onrequested` is called with the event's `detail`; `BookingReceipt` has `onreceipt`.
+- `bookAnotherHref` is where "Book Another Time" leads. Without it the link goes to the link's booking page, written from the root (`/your-show/guest-interview`) when the page is on the booking host itself. `successFooter` is a snippet drawn at the foot of the confirmation, inside its card.
 - `BOOKING_ERROR_CODES` lists every refusal the booking host can send, and `BOOKING_DEFAULT_HOST` is `https://book.show.fm`.
 
 ### Content Security Policy
@@ -595,7 +597,7 @@ For sites that need consent before any third-party request, `load="click"` makes
 - A list's facade loads the list and moves focus to its first episode. Without the loader, a `load="click"` list shows its fallback links until `showfm.load()` runs.
 - A play button's facade is its button alone, in its 40px line. One press loads and plays, and opens the mini-player; focus stays on the button. Without the loader, it shows its fallback until `showfm.load()` runs.
 - A transcript's facade, "Load transcript", keeps the height the element reserves (`--showfm-height`, else 377px) and hides the fallback text behind it. One press loads the transcript. On a page with only a transcript, `showfm.load()` adds `v1.js` too.
-- The booking form and its thank-you message have no `load="click"` mode, and the loader draws no facade for them: leave `load` off them. On a page that uses the loader they show their fallback until `v1.js` loads, which a press on any facade or `showfm.load()` brings.
+- The booking form and its thank-you message have no facade: the loader draws nothing for them and there is nothing to press. With `load="click"` one of them loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs or the attribute is taken away. Without `load="click"`, on a page that uses the loader, they show their fallback until `v1.js` loads, which a press on any facade or `showfm.load()` brings.
 - Set `data-src` on the loader's `<script>` to load a self-hosted copy of `v1.js`. Without it, the loader loads `v1.js` from embed.cdn.media.
 - The loader is about 4.7 kB as written (2.3 kB gzipped). iframes cannot be facades.
 

@@ -788,7 +788,7 @@ export function buildManifest() {
 						tagName: 'showfm-booking',
 						customElement: true,
 						description:
-							"A show's booking form: a calendar, the times of a day in the visitor's time zone, the link's questions, and a request sent to the host. After a request it shows a confirmation, or a notice with a link to the page the show sends its guests to. Every state it can be in links to the booking page. Its code loads the first time one is on the page. It has no `load=\"click\"` mode. The visitor's choice of the 12 or 24 hour clock is the one thing it stores, at their press.",
+							"A show's booking form: a calendar, the times of a day in the visitor's time zone, the link's questions, and a request sent to the host. After a request it shows a confirmation, or a notice with a link to the page the show sends its guests to. Every state it can be in links to the booking page. Its code loads the first time one is on the page. With `load=\"click\"` it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs; it has no facade to press. The visitor's choice of the 12 or 24 hour clock is the one thing it stores, at their press.",
 						attributes: attributesOf(bookingNames, BOOKING_ATTRIBUTES),
 						members: [
 							{
@@ -810,7 +810,7 @@ export function buildManifest() {
 						tagName: 'showfm-booking-receipt',
 						customElement: true,
 						description:
-							'The thank-you message for the page a show sends its guests to after a booking request. It reads `showfm_receipt` from the address, takes it out of the address, and thanks the guest by first name with what was booked. Without a reference it can read, it shows a general thank-you. It shares its code with the booking form and has no `load="click"` mode.',
+							'The thank-you message for the page a show sends its guests to after a booking request. It reads `showfm_receipt` from the address, takes it out of the address, and thanks the guest by first name with what was booked. Without a reference it can read, it shows a general thank-you. It shares its code with the booking form. With `load="click"` it loads no code and asks the booking host nothing until `showfm.load()` runs; it has no facade to press.',
 						attributes: attributesOf(receiptNames, BOOKING_RECEIPT_ATTRIBUTES),
 						members: [
 							{

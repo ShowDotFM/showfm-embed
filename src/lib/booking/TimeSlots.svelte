@@ -11,7 +11,7 @@
 	import { formatString, type Language } from '../strings.js';
 	import Icon from './Icon.svelte';
 	import TimeFormat from './TimeFormat.svelte';
-	import type { BookingStrings } from './strings.js';
+	import { plural, type BookingStrings } from './strings.js';
 	import type { LoadStatus } from './state.svelte.js';
 	import { formatClock, formatDay, zoneLabel } from './time.js';
 	import type { BookingSlot, BookingTimeFormat } from './types.js';
@@ -56,25 +56,25 @@
 	} = $props();
 
 	const clock = (moment: string) => formatClock(moment, zone, timeFormat);
+	const day = $derived(formatDay(date, 'weekday-short', language));
 	const count = $derived(
 		status === 'loading'
 			? strings.findingTimes
 			: status === 'error'
 				? strings.timesError
-				: formatString(
-						slots.length === 1 ? strings.timesAvailableOne : strings.timesAvailableOther,
-						{
-							n: slots.length
-						}
-					)
+				: formatString(strings[`timesAvailable${plural(language, slots.length)}`], {
+						n: slots.length
+					})
 	);
 </script>
 
 <section class="ts">
 	<div class="ts-narrow">
-		<div class="ts-title" role="heading" aria-level={headingLevel} data-focus="times" tabindex="-1">
-			{strings.selectTime}
-		</div>
+		{#if headingLevel < 3}
+			<h2 class="ts-title" data-focus="times" tabindex="-1">{strings.selectTime}</h2>
+		{:else}
+			<h3 class="ts-title" data-focus="times" tabindex="-1">{strings.selectTime}</h3>
+		{/if}
 		<p class="ts-date">{formatDay(date, 'weekday', language)}</p>
 		<div class="ts-tools">
 			<button
@@ -101,15 +101,11 @@
 
 	<div class="ts-wide ts-head">
 		<div class="ts-head-text">
-			<div
-				class="ts-day"
-				role="heading"
-				aria-level={headingLevel + 1}
-				data-focus="times"
-				tabindex="-1"
-			>
-				{formatDay(date, 'weekday-short', language)}
-			</div>
+			{#if headingLevel < 3}
+				<h3 class="ts-day" data-focus="times" tabindex="-1">{day}</h3>
+			{:else}
+				<h4 class="ts-day" data-focus="times" tabindex="-1">{day}</h4>
+			{/if}
 			<p class="ts-count" role="status">{count}</p>
 		</div>
 		<TimeFormat format={timeFormat} {strings} disabled={locked} onchange={onformat} />

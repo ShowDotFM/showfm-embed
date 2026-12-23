@@ -9,6 +9,7 @@
  * a control that both layouts draw is taken with `first()`.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import { axe } from 'jest-axe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BookingForm from '../booking/BookingForm.svelte';
@@ -102,9 +103,20 @@ const guestRow = () => {
 	return guestRows()[0];
 };
 
-/** Waits for the form's alert to say `sentence` (it is in the page, empty, until then). */
+/** Waits for the form's alert to say `sentence`: a state of the whole form, or a warning after a request. */
 const alertSays = (sentence: string) =>
 	waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(sentence));
+
+/** The form's one line about a request (it is in the page, empty, until there is something to say). */
+const requestLine = () => document.querySelector<HTMLElement>('.fd-error')!;
+/** Waits for that line to say `sentence`: as a status, once on the page, with no alert. */
+const formSays = (sentence: string) =>
+	waitFor(() => {
+		expect(requestLine()).toHaveTextContent(sentence);
+		expect(requestLine()).toHaveAttribute('role', 'status');
+		expect(screen.getAllByText(sentence, { exact: false })).toHaveLength(1);
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 
 describe('the calendar step', () => {
 	it('names the link and the show, and says how long and where', async () => {
@@ -576,7 +588,7 @@ describe('the details step', () => {
 		await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
 		await fireEvent.click(screen.getByRole('checkbox', { name: /^I agree to the/ }));
 		await send();
-		await alertSays('Please fill in all required fields');
+		await formSays('Please fill in all required fields');
 		expect(mock.sent).toEqual([]);
 	});
 });
@@ -1001,10 +1013,8 @@ describe('sending', () => {
 		const { container } = await toDetails(mock);
 		await fill();
 		await send();
-		// Said once to a screen reader and once on the page.
-		expect(
-			await screen.findAllByText('Still checking that your request arrived. Please wait…')
-		).toHaveLength(2);
+		// Said once, in the line a screen reader follows.
+		await formSays('Still checking that your request arrived. Please wait…');
 		expect(screen.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
 		expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
 		expect(await axe(container)).toHaveNoViolations();
@@ -1013,9 +1023,11 @@ describe('sending', () => {
 		await vi.advanceTimersByTimeAsync(11_000);
 		const again = await screen.findByRole('button', { name: 'Check again' });
 		expect(again).toBeEnabled();
-		expect(screen.getByRole('alert')).toHaveTextContent(
+		await formSays(
 			'We could not confirm that your request arrived. Check your connection and try again. Your request will not be sent twice.'
 		);
+		// The keyboard is on the button that asks again.
+		expect(again).toHaveFocus();
 		expect(mock.sent).toHaveLength(4);
 		// Still locked: nothing can be edited until the request is settled.
 		expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
@@ -1028,14 +1040,17 @@ describe('sending', () => {
 		expect(new Set(mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
 	});
 
-	it('shows a refusal as an alert and keeps the guest on the form', async () => {
+	it('says a refusal once, as a status, and keeps the guest on the form', async () => {
 		const mock = bookingMock({
 			submit: [refusal(409, 'session_full', 'That time has just been taken.'), accepted()]
 		});
 		const { container } = await toDetails(mock);
 		await fill();
 		await send();
-		await alertSays('That time has just been taken.');
+		await formSays('That time has just been taken.');
+		// Nothing is left over from the sending.
+		expect(container.querySelector('.bk-vh')?.textContent).toBe('');
+		expect(screen.queryByText('Scheduling...')).toBeNull();
 		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
 		expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled();
 		expect(screen.getByRole('button', { name: 'Schedule Interview' })).toBeEnabled();
@@ -1070,7 +1085,7 @@ describe('sending', () => {
 			screen.getByRole('checkbox', { name: new RegExp(strings.termsOfService) })
 		);
 		await fireEvent.click(screen.getByRole('button', { name: strings.submitEpisode }));
-		await alertSays(sentence);
+		await formSays(sentence);
 	});
 
 	it('marks the fields a refusal names, each with its own sentence, and goes to the first', async () => {
@@ -1116,7 +1131,7 @@ describe('sending', () => {
 		);
 		await send();
 
-		await alertSays('Some answers need another look.');
+		await formSays('Some answers need another look.');
 		const email = first(screen.getAllByRole('textbox', { name: 'Email' }));
 		const marked = (field: HTMLElement, sentence: string) => {
 			expect(field).toHaveAttribute('aria-invalid', 'true');
@@ -1155,7 +1170,7 @@ describe('sending', () => {
 		);
 		await fill();
 		await send();
-		await alertSays('Please check your answers.');
+		await formSays('Please check your answers.');
 		expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
 	});
 });
@@ -1404,7 +1419,7 @@ describe('what the page is told', () => {
 		await toDetails(bookingMock({ submit: [refusal(409, 'session_full')] }), { onrequested });
 		await fill();
 		await send();
-		await alertSays(BOOKING_EN.error_session_full);
+		await formSays(BOOKING_EN.error_session_full);
 		expect(onrequested).not.toHaveBeenCalled();
 	});
 });
@@ -1469,7 +1484,7 @@ describe('text from the booking host', () => {
 		await fill();
 		await type(screen.getByRole('textbox', { name: `Research ${MARKUP}` }), 'Engines');
 		await send(`Send ${MARKUP}`);
-		await alertSays(`Refused ${MARKUP} and more`);
+		await formSays(`Refused ${MARKUP} and more`);
 		clean();
 
 		await send(`Send ${MARKUP}`);
@@ -1538,19 +1553,18 @@ describe('languages and wording', () => {
 		expect(screen.getByRole('link', { name: 'Use the full page' })).toBeInTheDocument();
 	});
 
-	it('starts its headings at the level it is given', async () => {
+	it('starts its headings at the second level inside a page, with heading elements', async () => {
 		await toDetails(
 			bookingMock({ data: linkData({ allow_additional_guests: true, max_additional_guests: 1 }) }),
-			{ headingLevel: 3 }
+			{ headingLevel: 2 }
 		);
-		expect(
-			screen.getByRole('heading', { level: 4, name: 'Enter your details' })
-		).toBeInTheDocument();
-		expect(
-			screen.getByRole('heading', { level: 5, name: 'Additional guests' })
-		).toBeInTheDocument();
+		expect(screen.getByRole('heading', { level: 3, name: 'Enter your details' }).tagName).toBe(
+			'H3'
+		);
+		expect(screen.getByRole('heading', { level: 4, name: 'Additional guests' }).tagName).toBe('H4');
 		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
-		expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+		// Every heading is a heading element.
+		expect(document.querySelectorAll('[role="heading"]')).toHaveLength(0);
 	});
 });
 
@@ -1566,6 +1580,32 @@ describe('colours', () => {
 		expect(vars(pinned.root)).toMatch(/--pp-accent: ?#0[0-9a-f]{5}/i);
 	});
 
+	// The filled controls take the booking page's own colours: the show's
+	// colour moved until the text on it reads, white in light and ink in dark.
+	const fill = (root: HTMLElement) => [
+		root.style.getPropertyValue('--pp-accent'),
+		root.style.getPropertyValue('--pp-accent-fg')
+	];
+	it.each([
+		['show.fm’s purple', '#7E22CE', 'light', '#7e22ce', '#ffffff'],
+		['show.fm’s purple', '#7E22CE', 'dark', '#a564dd', '#111827'],
+		['an amber show', '#f59e0b', 'light', '#a26807', '#ffffff'],
+		['an amber show', '#f59e0b', 'dark', '#f59e0b', '#111827']
+	])(
+		'fills its buttons as the booking page does for %s (%s, %s)',
+		async (_n, show, theme, accent, on) => {
+			const mock = bookingMock();
+			mock.data.show.accent_color = show;
+			const { root } = await open(mock, { theme });
+			expect(fill(root)).toEqual([accent, on]);
+		}
+	);
+
+	it('gives a pinned colour the same treatment', async () => {
+		const { root } = await open(bookingMock(), { accent: '#f59e0b', theme: 'light' });
+		expect(fill(root)).toEqual(['#a26807', '#ffffff']);
+	});
+
 	it('draws dark when asked', async () => {
 		const light = await open(bookingMock(), { theme: 'light' });
 		expect(vars(light.root)).toMatch(/--pp-bg: ?#ffffff/i);
@@ -1573,5 +1613,118 @@ describe('colours', () => {
 		const dark = await open(bookingMock(), { theme: 'dark' });
 		expect(vars(dark.root)).not.toMatch(/--pp-bg: ?#ffffff/i);
 		expect(vars(dark.root)).toContain('--pp-error:');
+	});
+});
+
+describe('the confirmation and the page it is on', () => {
+	/** Books the test time and waits for the confirmation. */
+	async function book(mock: BookingMock = bookingMock(), props: Props = {}) {
+		const drawn = await toDetails(mock, props);
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		return drawn;
+	}
+	const another = () => screen.getByRole('link', { name: 'Book Another Time' });
+
+	it('leads "Book Another Time" to the address the page gives', async () => {
+		await book(bookingMock(), { bookAnotherHref: '/test-signal/guest-interview' });
+		expect(another()).toHaveAttribute('href', '/test-signal/guest-interview');
+		expect(another()).toHaveAttribute('target', '_blank');
+	});
+
+	it('writes that address from the root when the page is on the booking host', async () => {
+		const mock = bookingMock();
+		mock.data.page_url = `${location.origin}/test-signal/guest-interview?from=form`;
+		await book(mock, { host: location.origin });
+		expect(another()).toHaveAttribute('href', '/test-signal/guest-interview?from=form');
+	});
+
+	it('writes it in full on any other page', async () => {
+		await book();
+		expect(another()).toHaveAttribute('href', PAGE_URL);
+	});
+
+	it('draws what the page gives at the foot of the confirmation card, and nowhere before it', async () => {
+		const successFooter = createRawSnippet(() => ({
+			render: () => '<a href="https://show.fm">Learn About show.fm</a>'
+		}));
+		await toDetails(bookingMock(), { successFooter });
+		expect(screen.queryByRole('link', { name: 'Learn About show.fm' })).toBeNull();
+		await fill();
+		await send();
+		await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		const learn = screen.getByRole('link', { name: 'Learn About show.fm' });
+		const card = document.querySelector('.af-card')!;
+		expect(card).toContainElement(learn);
+		expect(card.lastElementChild).toBe(learn);
+		expect(another().compareDocumentPosition(learn)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+
+	it('leaves it out of the notice before the host’s own page', async () => {
+		const successFooter = createRawSnippet(() => ({ render: () => '<p>From the page</p>' }));
+		const mock = bookingMock({ submit: [accepted('https://guests.example.test/welcome')] });
+		await toDetails(mock, { successFooter });
+		await fill();
+		await send();
+		await screen.findByRole('link', { name: 'Continue' });
+		expect(screen.queryByText('From the page')).toBeNull();
+	});
+
+	it('shows the confirmation of the request made when the page names another link while it is on its way', async () => {
+		const mock = bookingMock();
+		const inner = mockFetch(mock);
+		let answer!: () => void;
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		const gated = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (init?.method === 'POST') await held;
+			return inner(input, init);
+		}) as typeof fetch;
+		const { rerender, root } = await toDetails(mock, { fetch: gated });
+		await fill();
+		await send();
+		await screen.findByRole('button', { name: 'Scheduling...' });
+
+		await rerender({ link: 'test-signal/second-link' });
+		// The form the guest filled in is still there, waiting for its answer.
+		expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+		expect(root.dataset.phase).toBe('ready');
+
+		// The other link's own read will never be answered.
+		mock.link = 'pending';
+		answer();
+		const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+		await waitFor(() => expect(heading).toHaveFocus());
+		// It stays, with what was booked, while the other link loads behind it.
+		await waitFor(() =>
+			expect(
+				mock.requests.some((request) => request.includes('/links/test-signal/second-link'))
+			).toBe(true)
+		);
+		await waitFor(() => expect(root.dataset.phase).toBe('loading'));
+		expect(screen.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(
+			screen.getByText(/Saturday 26 December 2026\s*9:00 AM - 9:30 AM · UK, Ireland Time/)
+		).toBeInTheDocument();
+		expect(another()).toHaveAttribute('href', PAGE_URL);
+		expect(screen.queryByText('Loading booking form...')).toBeNull();
+	});
+});
+
+describe('going back on a narrow form', () => {
+	it('puts the focus on the first day with a time, not on the day just left', async () => {
+		const { root } = await open();
+		const chosen = dayButton(root);
+		chosen.focus();
+		await fireEvent.click(chosen);
+		await screen.findByRole('button', { name: '9:00 AM' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+		const firstDay = root.querySelector<HTMLButtonElement>('[data-day]:not([disabled])')!;
+		expect(firstDay).not.toBe(chosen);
+		await waitFor(() => expect(firstDay).toHaveFocus());
+		expect(firstDay).toHaveAttribute('tabindex', '0');
+		expect(chosen).toHaveAttribute('tabindex', '-1');
+		expect(chosen).toHaveAttribute('aria-pressed', 'false');
 	});
 });

@@ -14,6 +14,7 @@
  *
  * Call `createBooking` while a component initialises: it sets up effects.
  */
+import { untrack } from 'svelte';
 import { formatString, type Language } from '../strings.js';
 import {
 	bookingPageUrl,
@@ -71,13 +72,25 @@ export type BookingSending = 'idle' | 'sending' | 'resolving' | 'unresolved';
 export type BookingView = 'flow' | 'redirect' | 'success';
 
 /** Where the keyboard focus goes after a move between steps. */
-export type BookingFocus = 'times' | 'details' | 'day' | 'done' | 'invalid' | 'guest' | 'add-guest';
+export type BookingFocus =
+	'times' | 'details' | 'day' | 'done' | 'invalid' | 'guest' | 'add-guest' | 'submit';
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
 
 export interface BookingGuest {
 	name: string;
 	email: string;
+}
+
+/** A request as it was sent, and what its confirmation shows. */
+export interface BookingSent {
+	request: BookingRequestDraft;
+	data: BookingLinkData;
+	date: string;
+	slot: BookingSlot;
+	zone: string;
+	/** The booking page of the link the request was made for. */
+	pageUrl: string;
 }
 
 /** The most links a guest can give for research. */
@@ -113,14 +126,34 @@ const TERMINAL: Record<string, BookingPhase> = {
 };
 
 export function createBooking(options: BookingOptions) {
-	const client = $derived(createBookingClient({ host: options.host(), fetch: options.fetch }));
+	// ── What the page asks for ────────────────────────────────────────────
+	// From the press of submit until the host has answered, the form keeps
+	// the link and the host the request was made for: a change the page
+	// makes meanwhile waits, and applies once the request is settled.
+	let sending = $state<BookingSending>('idle');
+	const locked = $derived(sending !== 'idle');
+	function steady<T>(read: () => T): () => T {
+		let kept: { value: T } | undefined;
+		const value = $derived.by(() => {
+			const next = read();
+			if (locked && kept) return kept.value;
+			kept = { value: next };
+			return next;
+		});
+		return () => value;
+	}
+	const hostOf = steady(options.host);
+	const linkOf = steady(options.link);
+	const initialOf = steady(options.initial);
+
+	const client = $derived(createBookingClient({ host: hostOf(), fetch: options.fetch }));
 
 	// ── The link ──────────────────────────────────────────────────────────
 	let loaded = $state.raw<BookingLinkData | null>(null);
 	let failure = $state<BookingPhase | null>(null);
 	let reload = $state(0);
-	const asked = $derived(parseBookingLink(options.link()));
-	const data = $derived(options.initial() ?? loaded);
+	const asked = $derived(parseBookingLink(linkOf()));
+	const data = $derived(initialOf() ?? loaded);
 	// A renamed show answers under its old address with its current slugs:
 	// those are used from then on.
 	const slugs = $derived<BookingSlugs | null>(
@@ -129,9 +162,7 @@ export function createBooking(options: BookingOptions) {
 	const phase = $derived<BookingPhase>(
 		failure ?? (data ? 'ready' : asked ? 'loading' : 'not_found')
 	);
-	const pageUrl = $derived(
-		webAddress(data?.page_url) ?? bookingPageUrl(options.host(), slugs ?? asked)
-	);
+	const pageUrl = $derived(webAddress(data?.page_url) ?? bookingPageUrl(hostOf(), slugs ?? asked));
 
 	/** A refusal that ends the form: the whole form shows it. */
 	function ends(error: BookingFailure): boolean {
@@ -141,7 +172,7 @@ export function createBooking(options: BookingOptions) {
 	}
 
 	$effect(() => {
-		if (options.initial()) return;
+		if (initialOf()) return;
 		const wanted = asked;
 		const api = client;
 		void reload;
@@ -185,9 +216,9 @@ export function createBooking(options: BookingOptions) {
 	});
 	const firstMonth = $derived(monthOf(today));
 	const lastMonth = $derived.by(() => {
-		const horizon = addDays(today, data?.link.max_advance_days ?? 60);
-		const until = data?.link.bookable.until;
-		const last = monthOf(until && until < horizon ? until : horizon);
+		// The link's last day does not shorten this: its later days are in
+		// the calendar, with no time to offer.
+		const last = monthOf(addDays(today, data?.link.max_advance_days ?? 60));
 		const least = openingMonth ?? firstMonth;
 		return compareMonths(last, least) < 0 ? least : last;
 	});
@@ -266,16 +297,56 @@ export function createBooking(options: BookingOptions) {
 		guestsInformed: false,
 		legal: false
 	});
-	let sending = $state<BookingSending>('idle');
 	let error = $state('');
 	// The fields the booking host did not accept, by their path in the request.
 	let fieldErrors = $state.raw<Record<string, BookingFieldError['code']>>({});
-	const locked = $derived(sending !== 'idle');
 
 	// ── After a request ───────────────────────────────────────────────────
 	let view = $state<BookingView>('flow');
 	let invitationFailed = $state(false);
 	let redirect = $state.raw<{ url: string; host: string; framed: boolean } | null>(null);
+	// A request as it was sent, with what the confirmation says about it.
+	// It is sent again exactly so until the host has answered, whatever
+	// changes on the page meanwhile.
+	let sent: BookingSent | null = null;
+	let confirmed = $state.raw<BookingSent | null>(null);
+
+	// ── Another link ──────────────────────────────────────────────────────
+	// The visitor's choices belong to one link on one host. When the page
+	// names another, the form starts again; a confirmation stays when the
+	// change had waited for its request.
+	const linkKey = $derived.by(() => {
+		const given = initialOf();
+		const who = given ? { show: given.show.slug, link: given.link.slug } : asked;
+		return `${hostOf() ?? ''} ${who ? `${who.show}/${who.link}` : ''}`;
+	});
+	let shown: string | undefined;
+	let confirmedOn: string | undefined;
+	$effect(() => {
+		const next = linkKey;
+		const changed = shown !== undefined && shown !== next;
+		shown = next;
+		if (!changed) return;
+		untrack(() => {
+			step = 'calendar';
+			shownMonth = null;
+			selectedDate = null;
+			selectedSlot = null;
+			slots = [];
+			hasOpenedTimes = false;
+			error = '';
+			fieldErrors = {};
+			Object.assign(fields, {
+				answers: {},
+				research: {},
+				links: [''],
+				guests: [],
+				guestsInformed: false,
+				legal: false
+			});
+			if (next !== confirmedOn) view = 'flow';
+		});
+	});
 
 	const submitter = createSubmitter({
 		send: (body) => client.submit(body),
@@ -283,7 +354,7 @@ export function createBooking(options: BookingOptions) {
 		delays: options.resendDelays,
 		onResend: () => {
 			sending = 'resolving';
-			announcement = options.strings().resolving;
+			announcement = '';
 		}
 	});
 
@@ -342,47 +413,57 @@ export function createBooking(options: BookingOptions) {
 	async function submit(): Promise<void> {
 		if (sending === 'sending' || sending === 'resolving') return;
 		const strings = options.strings();
-		const request = draft();
-		if (!request || !request.guest.name || !request.guest.email) {
-			error = strings.requiredFields;
-			return;
+		if (!sent) {
+			const request = draft();
+			if (!request || !request.guest.name || !request.guest.email) {
+				error = strings.requiredFields;
+				return;
+			}
+			if (!fields.legal) {
+				error = strings.legalRequired;
+				return;
+			}
+			// A link that requires the check cannot take a request from a form
+			// that has no way to run it: the guest is sent to the booking page.
+			if (data?.check.required && !options.token) {
+				failure = 'check';
+				return;
+			}
+			sent = { request, data: data!, date: selectedDate!, slot: selectedSlot!, zone, pageUrl };
 		}
-		if (!fields.legal) {
-			error = strings.legalRequired;
-			return;
-		}
-		// A link that requires the check cannot take a request from a form
-		// that has no way to run it: the guest is sent to the booking page.
-		if (data?.check.required && !options.token) {
-			failure = 'check';
-			return;
-		}
+		const attempt = sent;
 		error = '';
 		fieldErrors = {};
 		sending = 'sending';
 		announcement = strings.submitting;
-		const result = await submitter.submit(request);
+		const result = await submitter.submit(attempt.request);
+		announcement = '';
+		if (!result.ok && result.error.uncertain) {
+			// Still unanswered: the form stays as it is until this request is
+			// settled, and the next press sends the same request again.
+			sending = 'unresolved';
+			moveFocus('submit');
+			return;
+		}
+		sent = null;
 		if (result.ok) {
-			sending = 'idle';
 			invitationFailed = (result.data.invitation_delivery_failures ?? 0) > 0;
 			const target = redirectTarget(result.data.redirect_url);
 			const framed =
 				options.framed() || (typeof window !== 'undefined' && window.self !== window.top);
 			redirect = target ? { url: target.href, host: target.hostname, framed } : null;
+			confirmed = attempt;
 			view = redirect ? 'redirect' : 'success';
+			// From here a change the page made meanwhile applies, under the
+			// confirmation.
+			sending = 'idle';
+			confirmedOn = linkKey;
 			moveFocus('done');
 			options.onRequested?.({ receipt: result.data.receipt ?? null, redirecting: !!redirect });
 			// The host's page is on the site the form is on: no notice is needed.
 			if (redirect && !framed && sameSiteHost(location.hostname, target!.hostname)) {
 				(options.navigate ?? ((url: string) => location.assign(url)))(redirect.url);
 			}
-			return;
-		}
-		if (result.error.uncertain) {
-			// Still unanswered: the form stays as it is until this request is
-			// settled, and the next press sends the same request again.
-			sending = 'unresolved';
-			announcement = strings.unresolved;
 			return;
 		}
 		sending = 'idle';
@@ -394,7 +475,7 @@ export function createBooking(options: BookingOptions) {
 			failure = 'check';
 			return;
 		}
-		error = bookingErrorMessage(strings, options.language(), result.error);
+		error = bookingErrorMessage(options.strings(), options.language(), result.error);
 		fieldErrors = Object.fromEntries(result.error.fields.map((field) => [field.key, field.code]));
 		if (result.error.fields.length) moveFocus('invalid');
 	}
@@ -408,7 +489,7 @@ export function createBooking(options: BookingOptions) {
 		},
 		/** The booking page's address: every state links to it. */
 		get pageUrl() {
-			return pageUrl;
+			return (view !== 'flow' && confirmed?.pageUrl) || pageUrl;
 		},
 		get mounted() {
 			return mounted;
@@ -480,6 +561,10 @@ export function createBooking(options: BookingOptions) {
 		get redirect() {
 			return redirect;
 		},
+		/** The request the host accepted: what the confirmation shows. */
+		get confirmed() {
+			return view === 'flow' ? null : confirmed;
+		},
 		get invitationFailed() {
 			return invitationFailed;
 		},
@@ -543,9 +628,8 @@ export function createBooking(options: BookingOptions) {
 			hasOpenedTimes = true;
 			// A narrow form has just replaced the calendar with the times, so
 			// the focus follows. A wide one opens them beside the calendar and
-			// the focus stays on the day.
+			// the focus stays on the day; the count of times is its news.
 			if (!options.wide()) moveFocus('times');
-			else announcement = formatDay(day, 'weekday', options.language());
 		},
 		changeMonth(count: number) {
 			const next = addMonths(month, count);

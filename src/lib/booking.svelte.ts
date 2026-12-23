@@ -27,7 +27,8 @@ type Props = Record<string, unknown>;
 /**
  * Mounts `component` into `host`'s shadow root with the named attributes as
  * props. Returns the function the element calls on disconnect (false) and
- * reconnect (true).
+ * reconnect (true). A move within the page is both at once and changes
+ * nothing.
  */
 function mountInto(
 	host: HTMLElement,
@@ -72,12 +73,20 @@ function mountInto(
 	connect();
 
 	return (connected) => {
-		if (connected && !app) connect();
-		else if (!connected && app) {
+		if (connected) {
+			// Back in a page, perhaps under another language.
+			if (app) Object.assign(props, read());
+			else connect();
+			return;
+		}
+		// An element that is moved leaves the page and joins it again at
+		// once: it keeps what it shows. Only one that stays out is cleared.
+		queueMicrotask(() => {
+			if (host.isConnected || !app) return;
 			observer.disconnect();
 			void unmount(app);
 			app = null;
-		}
+		});
 	};
 }
 

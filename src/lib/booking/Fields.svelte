@@ -16,7 +16,7 @@
 	import Icon from './Icon.svelte';
 	import { webAddress } from './redirect.js';
 	import { MAX_RESEARCH_LINKS, type Booking } from './state.svelte.js';
-	import type { BookingStringKey, BookingStrings } from './strings.js';
+	import { plural, type BookingStringKey, type BookingStrings } from './strings.js';
 	import { formatDay, formatTime } from './time.js';
 	import type { BookingCustomField, BookingResearchField, BookingResearchKind } from './types.js';
 
@@ -85,10 +85,10 @@
 		researchFields.some((field) => field.required && !researchFilled(field))
 	);
 
-	const count = (n: number) => formatString(strings.chipCountAdded, { n });
+	const count = (n: number) => formatString(strings[`chipCountAdded${plural(language, n)}`], { n });
 	const guestsHelp = $derived(
 		formatString(
-			strings[`guestsHelp${meeting ? 'Meeting' : 'Episode'}${maxGuests === 1 ? 'One' : 'Other'}`],
+			strings[`guestsHelp${meeting ? 'Meeting' : 'Episode'}${plural(language, maxGuests)}`],
 			{ n: maxGuests }
 		)
 	);
@@ -559,15 +559,11 @@
 		>
 			<Icon name="left" /><span>{strings.back}</span>
 		</button>
-		<div
-			class="fd-title"
-			role="heading"
-			aria-level={headingLevel}
-			data-focus="details"
-			tabindex="-1"
-		>
-			{strings.enterDetails}
-		</div>
+		{#if headingLevel < 3}
+			<h2 class="fd-title" data-focus="details" tabindex="-1">{strings.enterDetails}</h2>
+		{:else}
+			<h3 class="fd-title" data-focus="details" tabindex="-1">{strings.enterDetails}</h3>
+		{/if}
 		{#if when}<p class="fd-when">{when}</p>{/if}
 	</div>
 
@@ -669,10 +665,15 @@
 	</div>
 
 	<div class="fd-foot">
-		<p class="fd-error" role="alert">
-			{booking.sending === 'unresolved' ? strings.unresolved : booking.error}
+		<!-- One line for all the form has to say about a request: it is
+		     announced when it changes. -->
+		<p class="fd-error" role="status" data-wait={booking.sending === 'resolving' || undefined}>
+			{booking.sending === 'resolving'
+				? strings.resolving
+				: booking.sending === 'unresolved'
+					? strings.unresolved
+					: booking.error}
 		</p>
-		{#if booking.sending === 'resolving'}<p class="fd-wait">{strings.resolving}</p>{/if}
 		<button
 			type="submit"
 			class="fd-submit"
@@ -1051,12 +1052,11 @@
 	.fd-foot {
 		margin-top: 1.25rem;
 	}
-	.fd-error,
-	.fd-wait {
+	.fd-error {
 		margin: 0 0 0.75rem;
 		color: var(--pp-error);
 	}
-	.fd-wait {
+	.fd-error[data-wait] {
 		color: var(--pp-muted);
 	}
 	.fd-error:empty {

@@ -86,9 +86,11 @@
 			<Icon name="close" />
 		</button>
 		<div class="tz-head">
-			<div class="tz-title" id="{id}-title" role="heading" aria-level={headingLevel}>
-				{strings.chooseTimeZone}
-			</div>
+			{#if headingLevel < 3}
+				<h2 class="tz-title" id="{id}-title">{strings.chooseTimeZone}</h2>
+			{:else}
+				<h3 class="tz-title" id="{id}-title">{strings.chooseTimeZone}</h3>
+			{/if}
 			<p class="tz-help" id="{id}-help">{strings.timeZoneHelp}</p>
 		</div>
 		<div class="tz-search">

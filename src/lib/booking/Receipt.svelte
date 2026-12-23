@@ -15,6 +15,7 @@
 	import { formatString, languageFromTag } from '../strings.js';
 	import Icon from './Icon.svelte';
 	import { createBookingClient } from './client.js';
+	import { bookingAccentVars } from './colours.js';
 	import { resolveBookingStrings } from './strings.js';
 	import {
 		defaultTimeFormat,
@@ -81,14 +82,28 @@
 		return `${formatDay(day, 'weekday', language)}, ${formatClock(start, receipt.timezone, format)}`;
 	});
 
+	/** A parameter's name as it reads once decoded. */
+	function decoded(name: string): string {
+		try {
+			return decodeURIComponent(name.replace(/\+/g, ' '));
+		} catch {
+			return name;
+		}
+	}
+
 	/** The reference from the address, which then no longer holds it. */
 	function takeReference(): string | null {
-		const url = new URL(location.href);
-		const reference = url.searchParams.get(PARAMETER);
-		if (url.searchParams.has(PARAMETER)) {
-			url.searchParams.delete(PARAMETER);
+		const reference = new URLSearchParams(location.search).get(PARAMETER);
+		// The other parameters stay exactly as they are written.
+		const pairs = location.search.slice(1).split('&').filter(Boolean);
+		const kept = pairs.filter((pair) => decoded(pair.split('=')[0]) !== PARAMETER);
+		if (kept.length !== pairs.length) {
 			try {
-				history.replaceState(history.state, '', url.href);
+				history.replaceState(
+					history.state,
+					'',
+					location.pathname + (kept.length ? `?${kept.join('&')}` : '') + location.hash
+				);
 			} catch {
 				// A page that may not change its address keeps it.
 			}
@@ -126,7 +141,7 @@
 	class="rc"
 	part="receipt"
 	bind:this={root}
-	style={look.vars}
+	style="{look.vars};{bookingAccentVars(look.accent, look.palette.bg)}"
 	lang={lang ?? undefined}
 	role="status"
 >

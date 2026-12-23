@@ -171,9 +171,9 @@
 		>
 			<Icon name="left" />
 		</button>
-		<div class="cal-title" role="heading" aria-level={headingLevel}>
+		<svelte:element this={`h${headingLevel}`} class="cal-title">
 			{monthTitle(month, language)}
-		</div>
+		</svelte:element>
 		<button
 			type="button"
 			class="cal-nav"
@@ -215,7 +215,12 @@
 								disabled={!open.includes(day)}
 								tabindex={day === entry ? 0 : -1}
 								onfocus={() => (anchor = day)}
-								onclick={() => onselect(day)}
+								onclick={() => {
+									// A chosen day is the way in while it is chosen. Once it
+									// no longer is, the first day with a time is again.
+									anchor = null;
+									onselect(day);
+								}}
 							>
 								{Number(day.slice(8))}
 								{#if open.includes(day)}<span class="cal-dot" aria-hidden="true"></span>{/if}
@@ -248,6 +253,7 @@
 	}
 	.cal-title {
 		flex: 1;
+		margin: 0;
 		min-width: 0;
 		overflow-wrap: anywhere;
 		text-align: center;

@@ -203,17 +203,22 @@ describe('the calendar', () => {
 		expect(booking.month).toEqual({ year: 2027, month: 2 });
 	});
 
-	it('stops at the month a link’s last bookable day is in', async () => {
+	it('goes on past the month a link’s last bookable day is in, as far as bookings can be made ahead', async () => {
 		const { booking } = await start(
 			bookingMock({
 				data: linkData({
-					max_advance_days: 365,
-					bookable: { from: null, until: '2027-01-15', state: 'open', opening_month: null }
+					max_advance_days: 90,
+					bookable: { from: null, until: '2027-01-31', state: 'open', opening_month: null }
 				})
 			})
 		);
 		booking.changeMonth(1);
 		expect(booking.month).toEqual({ year: 2027, month: 1 });
+		expect(booking.canGoForward).toBe(true);
+		booking.changeMonth(1);
+		booking.changeMonth(1);
+		// 90 days after 21 December 2026 is 21 March 2027.
+		expect(booking.month).toEqual({ year: 2027, month: 3 });
 		expect(booking.canGoForward).toBe(false);
 	});
 
@@ -301,7 +306,8 @@ describe('the steps', () => {
 		booking.selectDate(DAY);
 		expect(booking.step).toBe('times');
 		expect(booking.focus).toBeNull();
-		expect(booking.announcement).toBe('Saturday 26 December 2026');
+		// The count of times is the news: the day is not said a second time.
+		expect(booking.announcement).toBe('');
 	});
 
 	it('ignores a day with no times', async () => {
@@ -932,7 +938,9 @@ describe('a request with no answer', () => {
 		expect(booking.sending).toBe('unresolved');
 		expect(booking.locked).toBe(true);
 		expect(booking.view).toBe('flow');
-		expect(booking.announcement).toBe(BOOKING_EN.unresolved);
+		// The form's own line says it: nothing is said a second time.
+		expect(booking.announcement).toBe('');
+		expect(booking.focus?.target).toBe('submit');
 
 		// Nothing can be changed while the request is unsettled.
 		booking.setField('name', 'Someone Else');
@@ -1062,5 +1070,208 @@ describe('a link that requires the check', () => {
 		fill(started.booking);
 		await started.booking.submit();
 		expect(started.booking.phase).toBe('check');
+	});
+});
+
+describe('what the page changes while a request is unanswered', () => {
+	/** What the page gives the form, as values a test can change. */
+	const page = $state({
+		link: 'test-signal/guest-interview',
+		host: BOOKING_ORIGIN,
+		language: 'en' as 'en' | 'de'
+	});
+	beforeEach(() => {
+		page.link = 'test-signal/guest-interview';
+		page.host = BOOKING_ORIGIN;
+		page.language = 'en';
+	});
+	const live: Partial<BookingOptions> = {
+		link: () => page.link,
+		host: () => page.host,
+		language: () => page.language
+	};
+	const reads = (mock: BookingMock, path: string) =>
+		mock.requests.filter((request) => request.startsWith(`GET /api/embed/v1/links/${path}`));
+
+	/** A form whose request has gone unanswered three times and now offers to check again. */
+	async function unanswered(then: BookingMock['submit'][number]) {
+		const started = await start(bookingMock({ submit: ['drop', 'drop', 'drop', then] }), live);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		flushSync();
+		expect(started.booking.sending).toBe('unresolved');
+		expect(started.mock.sent).toHaveLength(3);
+		return started;
+	}
+
+	it('sends the request again exactly as it was sent, under its one key, when the language changes', async () => {
+		const { booking, mock } = await unanswered(accepted());
+		expect(mock.sent[0].time_format).toBe('12h');
+
+		page.language = 'de';
+		flushSync();
+		// The form itself now shows 24 hours.
+		expect(booking.timeFormat).toBe('24h');
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(mock.sent[3]).toEqual(mock.sent[0]);
+		expect(new Set(mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
+		expect(booking.view).toBe('success');
+	});
+
+	it('keeps the link it was sent for until the request is settled, then shows the confirmation over the new link', async () => {
+		const { booking, mock } = await unanswered(accepted());
+		page.link = 'test-signal/second-link';
+		await settle();
+
+		// Nothing has moved: the form still holds the request and can ask again.
+		expect(reads(mock, 'test-signal/second-link')).toEqual([]);
+		expect(booking.sending).toBe('unresolved');
+		expect(booking.step).toBe('form');
+		expect(booking.selectedSlot).not.toBeNull();
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(mock.sent[3]).toEqual(mock.sent[0]);
+		expect(booking.locked).toBe(false);
+		expect(booking.view).toBe('success');
+
+		// Now the other link is read, under the confirmation of the request made.
+		await settle();
+		expect(reads(mock, 'test-signal/second-link').length).toBeGreaterThan(0);
+		expect(booking.view).toBe('success');
+		expect(booking.confirmed).toMatchObject({
+			date: DAY,
+			slot: { start: mock.sent[0].start_time },
+			zone: 'Europe/London',
+			pageUrl: `${BOOKING_ORIGIN}/test-signal/guest-interview`
+		});
+		expect(booking.pageUrl).toBe(`${BOOKING_ORIGIN}/test-signal/guest-interview`);
+		// Underneath, the form has started again for the other link.
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.fields.legal).toBe(false);
+	});
+
+	it('starts again on the new link once the request it held is refused', async () => {
+		const { booking, mock } = await unanswered(refusal(409, 'session_full', 'That time is taken.'));
+		page.link = 'test-signal/second-link';
+		await settle();
+		expect(booking.locked).toBe(true);
+
+		await booking.submit();
+		await settle();
+		expect(mock.sent).toHaveLength(4);
+		expect(booking.locked).toBe(false);
+		expect(booking.view).toBe('flow');
+		expect(booking.confirmed).toBeNull();
+		expect(reads(mock, 'test-signal/second-link').length).toBeGreaterThan(0);
+		expect(booking.phase).toBe('ready');
+		expect(booking.step).toBe('calendar');
+		expect(booking.selectedDate).toBeNull();
+		expect(booking.selectedSlot).toBeNull();
+		// What the guest typed about themselves is kept.
+		expect(booking.fields.name).toBe('Ada Lovelace');
+	});
+
+	it('keeps sending to the host the request was made on when the host changes', async () => {
+		const mock = bookingMock({ submit: ['drop', 'drop', 'drop', accepted()] });
+		const inner = mockFetch(mock);
+		const hosts: string[] = [];
+		const sentTo: string[] = [];
+		const started = await start(mock, {
+			...live,
+			fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+				const origin = new URL(String(input)).origin;
+				hosts.push(origin);
+				if (init?.method === 'POST') sentTo.push(origin);
+				return inner(input, init);
+			}) as typeof fetch
+		});
+		await toDetails(started);
+		fill(started.booking);
+		const { booking } = started;
+		await booking.submit();
+		flushSync();
+		expect(booking.sending).toBe('unresolved');
+
+		page.host = 'https://other.example.test';
+		await settle();
+		expect(new Set(hosts)).toEqual(new Set([BOOKING_ORIGIN]));
+
+		await booking.submit();
+		expect(mock.sent).toHaveLength(4);
+		expect(sentTo).toEqual(Array(4).fill(BOOKING_ORIGIN));
+		expect(booking.view).toBe('success');
+		expect(booking.confirmed?.pageUrl).toBe(`${BOOKING_ORIGIN}/test-signal/guest-interview`);
+
+		// Settled: now the form reads from the host the page named.
+		await settle();
+		expect(hosts.at(-1)).toBe('https://other.example.test');
+		expect(booking.view).toBe('success');
+	});
+
+	it('shows the confirmation of a request that was on its way when the link changed', async () => {
+		const mock = bookingMock();
+		const inner = mockFetch(mock);
+		let answer!: () => void;
+		const held = new Promise<void>((resolve) => (answer = resolve));
+		const started = await start(mock, {
+			...live,
+			fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method === 'POST') await held;
+				return inner(input, init);
+			}) as typeof fetch
+		});
+		await toDetails(started);
+		fill(started.booking);
+		const { booking } = started;
+		const sending = booking.submit();
+		flushSync();
+		expect(booking.sending).toBe('sending');
+
+		page.link = 'test-signal/second-link';
+		await settle();
+		expect(reads(mock, 'test-signal/second-link')).toEqual([]);
+
+		answer();
+		await sending;
+		await settle();
+		expect(booking.view).toBe('success');
+		expect(booking.confirmed).toMatchObject({ date: DAY });
+		expect(started.requested).toEqual([{ receipt: 'rcpt_test_reference', redirecting: false }]);
+	});
+
+	it('starts a new form when the page names another link after a confirmation', async () => {
+		const started = await start(bookingMock(), live);
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		await settle();
+		expect(started.booking.view).toBe('success');
+
+		page.link = 'test-signal/second-link';
+		await settle();
+		expect(started.booking.view).toBe('flow');
+		expect(started.booking.confirmed).toBeNull();
+		expect(started.booking.step).toBe('calendar');
+	});
+
+	it('forgets the day, the time and the answers when the page names another link', async () => {
+		const started = await start(bookingMock(), live);
+		await toDetails(started);
+		fill(started.booking);
+		started.booking.setAnswer('topic', 'Engines');
+
+		page.link = 'test-signal/second-link';
+		await settle();
+		expect(started.booking.step).toBe('calendar');
+		expect(started.booking.selectedDate).toBeNull();
+		expect(started.booking.selectedSlot).toBeNull();
+		expect(started.booking.fields.answers).toEqual({});
+		expect(started.booking.fields.legal).toBe(false);
+		expect(started.booking.fields.email).toBe('ada@example.test');
 	});
 });

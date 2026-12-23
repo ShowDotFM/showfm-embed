@@ -8,29 +8,48 @@
 	that will not.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { formatString, type Language } from '../strings.js';
 	import Icon from './Icon.svelte';
-	import type { Booking } from './state.svelte.js';
+	import type { Booking, BookingSent } from './state.svelte.js';
 	import type { BookingStrings } from './strings.js';
 	import { formatClock, formatDay, zoneLabel } from './time.js';
 
 	let {
 		booking,
+		confirmed,
 		strings,
 		language,
-		headingLevel
+		headingLevel,
+		bookAnotherHref,
+		footer
 	}: {
 		booking: Booking;
+		/** The request the host accepted. */
+		confirmed: BookingSent;
 		strings: BookingStrings;
 		language: Language;
 		headingLevel: number;
+		bookAnotherHref?: string | null;
+		footer?: Snippet;
 	} = $props();
 
-	const data = $derived(booking.data!);
+	const data = $derived(confirmed.data);
 	const meeting = $derived(data.link.kind === 'meeting');
 	const redirect = $derived(booking.view === 'redirect' ? booking.redirect : null);
-	const clock = (moment: string) => formatClock(moment, booking.zone, booking.timeFormat);
-	const sub = $derived(`h${Math.min(6, headingLevel + 1)}`);
+	const clock = (moment: string) => formatClock(moment, confirmed.zone, booking.timeFormat);
+	const sub = $derived(`h${headingLevel + 1}`);
+	const title = $derived(redirect ? strings.redirectTitle : strings.successTitle);
+	/**
+	 * Where "Book Another Time" leads: the address the page gave, else the
+	 * link's booking page, written from the root when this page is on the
+	 * booking host itself.
+	 */
+	const another = $derived.by(() => {
+		if (bookAnotherHref) return bookAnotherHref;
+		const url = new URL(confirmed.pageUrl);
+		return url.origin === location.origin ? url.pathname + url.search : url.href;
+	});
 </script>
 
 <div class="af">
@@ -39,9 +58,11 @@
 	{/if}
 	<div class="af-card" part="card">
 		<div class="af-mark"><Icon name="check" /></div>
-		<div class="af-title" role="heading" aria-level={headingLevel} data-focus="done" tabindex="-1">
-			{redirect ? strings.redirectTitle : strings.successTitle}
-		</div>
+		{#if headingLevel < 2}
+			<h1 class="af-title" data-focus="done" tabindex="-1">{title}</h1>
+		{:else}
+			<h2 class="af-title" data-focus="done" tabindex="-1">{title}</h2>
+		{/if}
 
 		{#if redirect}
 			<p class="af-lead">{formatString(strings.redirectBody, { host: redirect.host })}</p>
@@ -64,22 +85,20 @@
 		{:else}
 			<p class="af-lead">{meeting ? strings.successBodyMeeting : strings.successBodyEpisode}</p>
 
-			{#if booking.selectedDate && booking.selectedSlot}
-				<div class="af-box af-row">
-					<Icon name="calendar" />
-					<div>
-						<p class="af-strong">{data.link.name}</p>
-						<p class="af-quiet">{data.show.title}</p>
-						<p class="af-quiet af-when">
-							{formatDay(booking.selectedDate, 'weekday', language)}<br />
-							{formatString(strings.timeRange, {
-								start: clock(booking.selectedSlot.start),
-								end: clock(booking.selectedSlot.end)
-							})} · {zoneLabel(booking.zone, language)}
-						</p>
-					</div>
+			<div class="af-box af-row">
+				<Icon name="calendar" />
+				<div>
+					<p class="af-strong">{data.link.name}</p>
+					<p class="af-quiet">{data.show.title}</p>
+					<p class="af-quiet af-when">
+						{formatDay(confirmed.date, 'weekday', language)}<br />
+						{formatString(strings.timeRange, {
+							start: clock(confirmed.slot.start),
+							end: clock(confirmed.slot.end)
+						})} · {zoneLabel(confirmed.zone, language)}
+					</p>
 				</div>
-			{/if}
+			</div>
 
 			<div class="af-box">
 				<svelte:element this={sub} class="af-strong af-sub">{strings.whatNext}</svelte:element>
@@ -107,9 +126,10 @@
 				</div>
 			{/if}
 
-			<a class="af-other" href={booking.pageUrl} target="_blank" rel="noopener noreferrer">
+			<a class="af-other" href={another} target="_blank" rel="noopener noreferrer">
 				{strings.bookAnother}
 			</a>
+			{@render footer?.()}
 		{/if}
 	</div>
 </div>
@@ -159,6 +179,8 @@
 	.af-lead {
 		margin: 0 0 1.5rem;
 		color: var(--pp-muted);
+		/* A long host name breaks inside the card, so all of it is read. */
+		overflow-wrap: anywhere;
 	}
 	.af-box {
 		margin-bottom: 1.5rem;
@@ -196,7 +218,6 @@
 		margin-top: 0.5rem;
 	}
 	.af-text {
-		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
 	.af-list {

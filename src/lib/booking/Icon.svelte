@@ -32,7 +32,7 @@
 </script>
 
 <svg
-	class="icon"
+	class="bk-icon"
 	viewBox="0 0 24 24"
 	fill="none"
 	stroke="currentColor"
@@ -46,7 +46,7 @@
 </svg>
 
 <style>
-	.icon {
+	.bk-icon {
 		display: block;
 		flex: none;
 		width: 1.25em;

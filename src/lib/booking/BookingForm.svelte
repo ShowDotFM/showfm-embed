@@ -19,6 +19,7 @@
 	Everything the booking host sends is drawn as text.
 -->
 <script lang="ts">
+	import { untrack, type Snippet } from 'svelte';
 	import { createLook } from '../look.svelte.js';
 	import { formatString, languageFromTag } from '../strings.js';
 	import After from './After.svelte';
@@ -27,6 +28,7 @@
 	import Icon from './Icon.svelte';
 	import TimeSlots from './TimeSlots.svelte';
 	import TimezonePicker from './TimezonePicker.svelte';
+	import { bookingAccentVars } from './colours.js';
 	import { webAddress } from './redirect.js';
 	import { createBooking, type BookingPhase } from './state.svelte.js';
 	import { resolveBookingStrings, type BookingStringKey } from './strings.js';
@@ -43,6 +45,8 @@
 		framed = false,
 		headingLevel = 1,
 		fallbackLink = true,
+		bookAnotherHref = undefined,
+		successFooter = undefined,
 		strings = undefined,
 		fetch: fetcher = undefined,
 		onrequested = undefined
@@ -61,10 +65,14 @@
 		theme?: string | null;
 		/** The form is inside a frame: it never leaves the page by itself. */
 		framed?: boolean;
-		/** The level of the form's first heading, 1 to 4. */
+		/** The level of the form's first heading: 1 for a page of its own, 2 inside a page. */
 		headingLevel?: number;
 		/** Whether the form shows a link to the booking page under itself. */
 		fallbackLink?: boolean;
+		/** Where "Book Another Time" leads. The link's booking page without it. */
+		bookAnotherHref?: string | null;
+		/** Drawn at the foot of the confirmation, inside its card. */
+		successFooter?: Snippet;
 		/** Other wording for any of the form's strings, by key. */
 		strings?: unknown;
 		/** The `fetch` to read and send with. */
@@ -79,7 +87,7 @@
 
 	const language = $derived(languageFromTag(lang));
 	const s = $derived(resolveBookingStrings(language, strings));
-	const level = $derived(Math.min(4, Math.max(1, Math.round(headingLevel) || 1)));
+	const level = $derived(headingLevel === 1 ? 1 : 2);
 
 	const booking = createBooking({
 		initial: () => initial,
@@ -90,7 +98,9 @@
 		framed: () => framed,
 		// The stylesheet shows the probe only in the wide layout.
 		wide: () => !!probe && probe.offsetWidth > 0,
-		fetch: (input, init) => (fetcher ?? fetch)(input, init),
+		// Looked up at each call and not followed: another `fetch` is used
+		// from the next call on, and nothing is read again because of it.
+		fetch: (input, init) => untrack(() => fetcher ?? fetch)(input, init),
 		onRequested: (detail) => {
 			onrequested?.(detail);
 			root?.dispatchEvent(
@@ -152,6 +162,7 @@
 		day: '[data-day][tabindex="0"]',
 		guest: '[data-focus="guest"]',
 		'add-guest': '[data-focus="add-guest"]',
+		submit: '.fd-submit',
 		invalid: ''
 	} as const;
 	$effect(() => {
@@ -166,7 +177,7 @@
 	class="bk"
 	part="booking"
 	bind:this={root}
-	style={look.vars}
+	style="{look.vars};{bookingAccentVars(look.accent, look.palette.bg)}"
 	lang={lang ?? undefined}
 	data-step={booking.step}
 	data-phase={booking.phase}
@@ -176,7 +187,18 @@
 		<p class="bk-vh" role="status">{booking.announcement}</p>
 		<span class="bk-probe" bind:this={probe}></span>
 
-		{#if booking.phase === 'loading'}
+		{#if booking.confirmed}
+			<!-- An accepted request is shown whatever became of the link since. -->
+			<After
+				{booking}
+				confirmed={booking.confirmed}
+				strings={s}
+				{language}
+				headingLevel={level}
+				{bookAnotherHref}
+				footer={successFooter}
+			/>
+		{:else if booking.phase === 'loading'}
 			<div class="bk-state" part="card">
 				<div class="bk-spinner"></div>
 				<p class="bk-state-text" role="status">{s.loading}</p>
@@ -192,8 +214,6 @@
 					<button type="button" class="bk-retry" onclick={() => booking.retry()}>{s.retry}</button>
 				{/if}
 			</div>
-		{:else if booking.view !== 'flow'}
-			<After {booking} strings={s} {language} headingLevel={level} />
 		{:else}
 			<div class="bk-card" part="card" data-size={size}>
 				{#if booking.step !== 'calendar'}

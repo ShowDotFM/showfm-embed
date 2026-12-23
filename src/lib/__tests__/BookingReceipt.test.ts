@@ -85,6 +85,17 @@ describe('with a reference the booking host knows', () => {
 		expect(removals).toHaveLength(1);
 	});
 
+	it('leaves the other parameters exactly as they are written', async () => {
+		await draw(
+			'/thanks?q=a%20b&showfm_receipt=rcpt_abc&plus=1+2&empty=&flag&enc=%E2%9C%93#top',
+			bookingMock({ receipt: found() })
+		);
+		expect(location.pathname + location.search + location.hash).toBe(
+			'/thanks?q=a%20b&plus=1+2&empty=&flag&enc=%E2%9C%93#top'
+		);
+		expect(screen.getByRole('status')).toHaveTextContent('Thanks, Ada.');
+	});
+
 	it('takes the reference out before the booking host has answered', async () => {
 		history.replaceState(null, '', '/thanks?showfm_receipt=rcpt_abc');
 		render(Receipt, {

@@ -178,7 +178,8 @@ export const BOOKING_EN = {
 	chipComplete: 'Complete',
 	chipOptional: 'Optional',
 	chipAdded: 'Added',
-	chipCountAdded: '{n} added',
+	chipCountAddedOne: '{n} added',
+	chipCountAddedOther: '{n} added',
 	chipAnswered: '{answered} of {total} answered',
 	guestsHelpEpisodeOne:
 		'Invite up to {n} other person to join this recording. Each person will receive an invitation to accept or decline. Joining details and guest portal access follow only after they accept and the host confirms.',
@@ -363,7 +364,8 @@ export const BOOKING_DE: BookingStrings = {
 	chipComplete: 'Vollständig',
 	chipOptional: 'Optional',
 	chipAdded: 'Hinzugefügt',
-	chipCountAdded: '{n} hinzugefügt',
+	chipCountAddedOne: '{n} hinzugefügt',
+	chipCountAddedOther: '{n} hinzugefügt',
 	chipAnswered: '{answered} von {total} beantwortet',
 	guestsHelpEpisodeOne:
 		'Laden Sie bis zu {n} weitere Person zu dieser Aufnahme ein. Jede Person erhält eine Einladung, die sie annehmen oder ablehnen kann. Die Zugangsdaten und der Zugang zum Gästeportal folgen erst, wenn sie angenommen hat und der Host bestätigt.',
@@ -597,7 +599,8 @@ export const BOOKING_FR: BookingStrings = {
 	chipComplete: 'Complet',
 	chipOptional: 'Facultatif',
 	chipAdded: 'Ajouté',
-	chipCountAdded: '{n} ajoutés',
+	chipCountAddedOne: '{n} ajouté',
+	chipCountAddedOther: '{n} ajoutés',
 	chipAnswered: '{answered} sur {total} répondues',
 	guestsHelpEpisodeOne:
 		'Invitez jusqu’à {n} autre personne à cet enregistrement. Chaque personne reçoit une invitation qu’elle peut accepter ou refuser. Les informations de connexion et l’accès au portail des invités ne suivent qu’après son acceptation et la confirmation de l’hôte.',
@@ -759,6 +762,14 @@ export function resolveBookingStrings(
 		...pickStrings(page, BOOKING_EN),
 		...pickStrings(overrides, BOOKING_EN)
 	};
+}
+
+/**
+ * Which of a string's two forms a number takes, by the language's own rule:
+ * French counts none as one.
+ */
+export function plural(language: Language, n: number): 'One' | 'Other' {
+	return new Intl.PluralRules(language).select(n) === 'one' ? 'One' : 'Other';
 }
 
 /**

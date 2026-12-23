@@ -209,16 +209,50 @@ describe('<showfm-booking>', () => {
 	it('stops when it leaves the page and starts again when it returns', async () => {
 		const { host, root, view, connection } = await booking();
 		await view.findByText('Choose an available date.');
+		const parent = host.parentNode!;
+		host.remove();
 		connection(false);
+		await Promise.resolve();
 		expect(root.querySelector('.bk')).toBeNull();
 		const before = mock.requests.length;
 		host.setAttribute('lang', 'de');
 		await Promise.resolve();
 		expect(mock.requests).toHaveLength(before);
 
+		parent.append(host);
 		connection(true);
 		expect(await view.findByText('Wählen Sie ein verfügbares Datum.')).toBeInTheDocument();
 		expect(root.querySelectorAll('.bk')).toHaveLength(1);
+	});
+});
+
+describe('<showfm-booking> moved within the page', () => {
+	it('keeps what it shows: the same form, the chosen day, and no new reads', async () => {
+		const { host, root, view, form, connection } = await booking();
+		await view.findByText('Choose an available date.');
+		await fireEvent.click(root.querySelector(`[data-day="${DAY}"]`)!);
+		await waitFor(() => expect(root.querySelector('[part="slot"]')).not.toBeNull());
+		const drawn = form();
+		const before = mock.requests.length;
+
+		// A move is a leave and a return in one go, as the browser reports it.
+		const place = document.createElement('section');
+		document.body.append(place);
+		host.remove();
+		connection(false);
+		place.append(host);
+		connection(true);
+		await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(form()).toBe(drawn);
+		expect(form().dataset.step).toBe('times');
+		expect(root.querySelector('[part="slot"]')).not.toBeNull();
+		expect(mock.requests).toHaveLength(before);
+		// It still follows its attributes where it now is.
+		host.setAttribute('lang', 'de');
+		await waitFor(() => expect(root.textContent).toContain('Uhrzeit wählen'));
+		expect(form()).toBe(drawn);
 	});
 });
 

@@ -10,6 +10,7 @@ import {
 	BOOKING_FR,
 	BOOKING_STRING_TABLES,
 	bookingErrorMessage,
+	plural,
 	resolveBookingStrings,
 	type BookingStringKey
 } from '../booking/strings';
@@ -179,5 +180,30 @@ describe('resolveBookingStrings', () => {
 		expect(BOOKING_EN.chooseDate).toBe('Choose an available date.');
 		expect(BOOKING_EN.selectDateFirst).toBe('Select a date to see available times.');
 		expect(BOOKING_EN.bookAnother).toBe('Book Another Time');
+	});
+});
+
+describe('a count and its word', () => {
+	it('follows the language: none is counted as one in French, and as many in English and German', () => {
+		expect([0, 1, 2].map((n) => plural('en', n))).toEqual(['Other', 'One', 'Other']);
+		expect([0, 1, 2].map((n) => plural('de', n))).toEqual(['Other', 'One', 'Other']);
+		expect([0, 1, 2].map((n) => plural('fr', n))).toEqual(['One', 'One', 'Other']);
+	});
+
+	it('has both forms of every counted string in every language', () => {
+		for (const language of LANGUAGES) {
+			const table = BOOKING_STRING_TABLES[language];
+			for (const key of [
+				'chipCountAdded',
+				'timesAvailable',
+				'guestsHelpMeeting',
+				'guestsHelpEpisode'
+			]) {
+				expect(table[`${key}One` as BookingStringKey], `${language} ${key}`).toContain('{n}');
+				expect(table[`${key}Other` as BookingStringKey], `${language} ${key}`).toContain('{n}');
+			}
+		}
+		expect(BOOKING_FR.chipCountAddedOne).toBe('{n} ajouté');
+		expect(BOOKING_FR.chipCountAddedOther).toBe('{n} ajoutés');
 	});
 });

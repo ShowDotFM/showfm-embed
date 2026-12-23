@@ -79,11 +79,12 @@ describe('BookingForm on the server', () => {
 		const first = render(BookingForm, { props: { initial: bookingLinkData() } }).body;
 		expect(first).toMatch(/<h1[^>]*>Guest interview(<!---->)?<\/h1>/);
 		expect(first).toMatch(/<h2[^>]*>Select a date &amp; time(<!---->)?<\/h2>/);
-		const third = render(BookingForm, {
-			props: { initial: bookingLinkData(), headingLevel: 3 }
+		const second = render(BookingForm, {
+			props: { initial: bookingLinkData(), headingLevel: 2 }
 		}).body;
-		expect(third).toMatch(/<h3[^>]*>Guest interview(<!---->)?<\/h3>/);
-		expect(third).toMatch(/<h4[^>]*>Select a date &amp; time(<!---->)?<\/h4>/);
+		expect(second).toMatch(/<h2[^>]*>Guest interview(<!---->)?<\/h2>/);
+		expect(second).toMatch(/<h3[^>]*>Select a date &amp; time(<!---->)?<\/h3>/);
+		expect(second).toMatch(/<h4[^>]*>December 2026(<!---->)?<\/h4>/);
 	});
 
 	it('renders server text as text, never as markup', () => {
