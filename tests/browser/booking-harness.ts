@@ -5,7 +5,8 @@
  *
  * The clock is fixed, so the calendar always opens on December 2026, and
  * every request to a host the test did not mock is refused and recorded:
- * `unexpected` must stay empty.
+ * `unexpected` must stay empty. So must `referrers`: the requests to the
+ * booking host and for an image that carried a referrer.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -68,8 +69,22 @@ export async function serveBooking(
 		mock.unexpected.push(route.request().url());
 		return route.abort('blockedbyclient');
 	});
-	const site = (route: Route) => {
-		const file = new URL(route.request().url()).pathname;
+	const noted = async (route: Route) => {
+		const request = route.request();
+		const referrer = await request.headerValue('referer');
+		if (referrer) mock.referrers.push(`${request.method()} ${request.url()} from ${referrer}`);
+	};
+	const site = async (route: Route) => {
+		const request = route.request();
+		const file = new URL(request.url()).pathname;
+		// A page of the booking host's own: its API is on the page's origin.
+		if (file.startsWith('/api/embed/')) {
+			await noted(route);
+			return answer(
+				route,
+				answerFor(mock, request.method(), request.url(), request.postData() ?? undefined)
+			);
+		}
 		if (file.startsWith('/player/')) {
 			const name = file.slice('/player/'.length);
 			const known = ['v1.js', ...readdirSync(dist('chunks')).map((chunk) => `chunks/${chunk}`)];
@@ -82,11 +97,13 @@ export async function serveBooking(
 		});
 	};
 	for (const origin of [PAGE_ORIGIN, ...origins]) await page.route(`${origin}/**`, site);
-	await page.route('https://media.example.test/**', (route) =>
-		route.fulfill({ body: PNG, contentType: 'image/png' })
-	);
+	await page.route('https://media.example.test/**', async (route) => {
+		await noted(route);
+		return route.fulfill({ body: PNG, contentType: 'image/png' });
+	});
 	await page.route(`${BOOKING_ORIGIN}/**`, async (route) => {
 		const request = route.request();
+		await noted(route);
 		if (request.method() === 'OPTIONS') {
 			return route.fulfill({
 				status: 204,

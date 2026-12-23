@@ -145,6 +145,7 @@ async function call<T>(
 		const response = await request(url, {
 			...init,
 			credentials: 'omit',
+			referrerPolicy: 'no-referrer',
 			signal: controller.signal
 		});
 		let body: {

@@ -98,7 +98,7 @@ describe('the booking host', () => {
 });
 
 describe('reads', () => {
-	it('sends the contract number on every read, and no cookies', async () => {
+	it('sends the contract number on every read, and no cookies or referrer', async () => {
 		const { fetcher, calls } = fakeFetch(json(200, { data: { ok: true } }));
 		const client = createBookingClient({ host: HOST, fetch: fetcher });
 		await client.link(SLUGS);
@@ -111,8 +111,10 @@ describe('reads', () => {
 			`${HOST}/api/embed/v1/links/test-signal/guest-interview/availability/day?date=2026-12-26&timezone=Europe%2FLondon&contract=1`,
 			`${HOST}/api/embed/v1/receipts/rcpt_reference?contract=1`
 		]);
+		expect(calls).toHaveLength(4);
 		for (const call of calls) {
 			expect(call.init.credentials).toBe('omit');
+			expect(call.init.referrerPolicy).toBe('no-referrer');
 			expect(new URL(call.url).searchParams.get('contract')).toBe(String(BOOKING_CONTRACT));
 		}
 	});
@@ -303,6 +305,7 @@ describe('sending a request', () => {
 		expect(calls[0].url).toBe(`${HOST}/api/embed/v1/requests`);
 		expect(calls[0].init.method).toBe('POST');
 		expect(calls[0].init.credentials).toBe('omit');
+		expect(calls[0].init.referrerPolicy).toBe('no-referrer');
 		expect((calls[0].init.headers as Record<string, string>)['Content-Type']).toBe(
 			'application/json'
 		);

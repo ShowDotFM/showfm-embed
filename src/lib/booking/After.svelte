@@ -72,6 +72,7 @@
 					href={redirect.url}
 					target={redirect.framed ? '_top' : undefined}
 					rel="noopener noreferrer"
+					referrerpolicy="no-referrer"
 				>
 					{strings.redirectContinue}
 				</a>
@@ -126,7 +127,13 @@
 				</div>
 			{/if}
 
-			<a class="af-other" href={another} target="_blank" rel="noopener noreferrer">
+			<a
+				class="af-other"
+				href={another}
+				target="_blank"
+				rel="noopener noreferrer"
+				referrerpolicy="no-referrer"
+			>
 				{strings.bookAnother}
 			</a>
 			{@render footer?.()}

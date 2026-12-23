@@ -49,8 +49,10 @@ const LISTEN = `<script>window.heard=[];for(const name of ['showfm:booking-reque
 let mocks: BookingMock[] = [];
 test.afterEach(() => {
 	const unexpected = mocks.flatMap((mock) => mock.unexpected);
+	const referrers = mocks.flatMap((mock) => mock.referrers);
 	mocks = [];
 	expect(unexpected).toEqual([]);
+	expect(referrers).toEqual([]);
 });
 
 interface Open extends BookingPage {
@@ -1506,6 +1508,72 @@ test('every heading is a heading element, from the second level inside a page', 
 	await send(form);
 	expect(await tag('Booking Request Sent!')).toBe('H2');
 	await expect(form.locator('[role="heading"]')).toHaveCount(0);
+});
+
+test.describe('sends no referrer', () => {
+	// A page that asks for its whole address to be sent with every request.
+	const WHOLE = '<meta name="referrer" content="unsafe-url">';
+
+	test('the form: to the booking host on any request, and for the cover', async ({ page }) => {
+		const cover = page.waitForRequest('https://media.example.test/**');
+		const mock = bookingMock();
+		const form = await open(page, { mock, head: WHOLE, path: '/guests/book?from=mail' });
+		expect(await (await cover).headerValue('referer')).toBeNull();
+		await expect(form.getByRole('img', { name: 'Test Signal' })).toHaveAttribute(
+			'referrerpolicy',
+			'no-referrer'
+		);
+		await toDetails(form);
+		await fill(form);
+		for (const link of await form.getByRole('link').all()) {
+			await expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+		}
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.requests.map((request) => request.split(' ')[0])).toEqual(
+			expect.arrayContaining(['GET', 'POST'])
+		);
+		expect(mock.requests.length).toBeGreaterThanOrEqual(4);
+		expect(mock.referrers).toEqual([]);
+		for (const link of await form.getByRole('link').all()) {
+			await expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+		}
+	});
+
+	test('a request made on a page of the booking host still names the page’s origin', async ({
+		page
+	}) => {
+		const mock = bookingMock();
+		const posted = page.waitForRequest((request) => request.method() === 'POST');
+		const form = await open(page, {
+			mock,
+			head: WHOLE,
+			body: `<showfm-booking link="test-signal/guest-interview" host="${PAGE_ORIGIN}"></showfm-booking>`
+		});
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		const request = await posted;
+		expect(request.url()).toBe(`${PAGE_ORIGIN}/api/embed/v1/requests`);
+		expect(await request.headerValue('origin')).toBe(PAGE_ORIGIN);
+		expect(await request.headerValue('referer')).toBeNull();
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.referrers).toEqual([]);
+	});
+
+	test('the thank-you message: to the booking host', async ({ page }) => {
+		const mock = bookingMock({ receipt: { status: 200, body: { data: RECEIPT } } });
+		mocks.push(mock);
+		await serveBooking(
+			page,
+			`<showfm-booking-receipt host="${BOOKING_ORIGIN}"><p>Thanks.</p></showfm-booking-receipt>`,
+			mock,
+			{ head: WHOLE, path: '/thanks?showfm_receipt=rcpt_abc' }
+		);
+		await expect(page.locator('showfm-booking-receipt').getByText('Thanks, Ada.')).toBeVisible();
+		expect(mock.requests).toEqual(['GET /api/embed/v1/receipts/rcpt_abc?contract=1']);
+		expect(mock.referrers).toEqual([]);
+	});
 });
 
 test.describe('<showfm-booking-receipt>', () => {

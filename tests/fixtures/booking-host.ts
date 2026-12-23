@@ -60,6 +60,8 @@ export interface BookingMock {
 	sent: BookingRequestBody[];
 	/** Requests to hosts the test did not mock (browser tests). */
 	unexpected: string[];
+	/** Every request to the booking host or for an image that named the page it came from (browser tests). */
+	referrers: string[];
 }
 
 /** The link the tests book, as the booking host describes it. */
@@ -84,6 +86,7 @@ export function bookingMock(overrides: Partial<BookingMock> = {}): BookingMock {
 		requests: [],
 		sent: [],
 		unexpected: [],
+		referrers: [],
 		...overrides
 	};
 }

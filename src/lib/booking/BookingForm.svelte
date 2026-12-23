@@ -233,7 +233,7 @@
 				<div class="bk-side">
 					<div class="bk-who">
 						{#if cover}
-							<img class="bk-cover" src={cover} alt={show.title} />
+							<img class="bk-cover" src={cover} alt={show.title} referrerpolicy="no-referrer" />
 						{:else}
 							<div class="bk-cover bk-initial" aria-hidden="true">
 								{show.title.trim().charAt(0) || 'P'}
@@ -349,7 +349,13 @@
 
 		{#if fallbackLink && booking.view !== 'success'}
 			<p class="bk-fallback">
-				<a class="bk-link" href={booking.pageUrl} target="_blank" rel="noopener noreferrer">
+				<a
+					class="bk-link"
+					href={booking.pageUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					referrerpolicy="no-referrer"
+				>
 					{s.openBookingPage}
 				</a>
 			</p>

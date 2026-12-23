@@ -128,10 +128,10 @@ describe('the calendar step', () => {
 		expect(screen.getByText('30 min')).toBeInTheDocument();
 		expect(screen.getByText('Zoom')).toBeInTheDocument();
 		expect(screen.getByText('A conversation.')).toBeInTheDocument();
-		expect(screen.getByRole('img', { name: 'Test Signal' })).toHaveAttribute(
-			'src',
-			'https://media.example.test/cover.png'
-		);
+		const cover = screen.getByRole('img', { name: 'Test Signal' });
+		expect(cover).toHaveAttribute('src', 'https://media.example.test/cover.png');
+		expect(cover).toHaveAttribute('referrerpolicy', 'no-referrer');
+		expect(fallbackLink()).toHaveAttribute('referrerpolicy', 'no-referrer');
 		expect(
 			screen.getByRole('heading', { level: 2, name: 'Select a date & time' })
 		).toBeInTheDocument();
@@ -567,6 +567,7 @@ describe('the details step', () => {
 		for (const link of [terms, privacy]) {
 			expect(link).toHaveAttribute('target', '_blank');
 			expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+			expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
 		}
 		await type(screen.getByRole('textbox', { name: 'Name' }), 'Ada Lovelace');
 		await type(screen.getByRole('textbox', { name: 'Email' }), 'ada@example.test');
@@ -1216,6 +1217,7 @@ describe('after an accepted request', () => {
 		expect(another).toHaveAttribute('href', PAGE_URL);
 		expect(another).toHaveAttribute('target', '_blank');
 		expect(another).toHaveAttribute('rel', 'noopener noreferrer');
+		expect(another).toHaveAttribute('referrerpolicy', 'no-referrer');
 		// The page offers nothing to add the booking to a calendar.
 		expect(screen.queryByText(/add to (your )?calendar/i)).toBeNull();
 		expect(await axe(container)).toHaveNoViolations();
@@ -1255,6 +1257,7 @@ describe('after an accepted request', () => {
 		const go = screen.getByRole('link', { name: 'Continue' });
 		expect(go).toHaveAttribute('href', url);
 		expect(go).not.toHaveAttribute('target');
+		expect(go).toHaveAttribute('referrerpolicy', 'no-referrer');
 		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
 		expect(await axe(container)).toHaveNoViolations();
 

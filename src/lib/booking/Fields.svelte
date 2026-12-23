@@ -655,8 +655,12 @@
 			<label for="{id}-legal">
 				{#each legalParts as part, at (at)}
 					{#if part.href}
-						<a class="fd-legal-link" href={part.href} target="_blank" rel="noopener noreferrer"
-							>{part.text}</a
+						<a
+							class="fd-legal-link"
+							href={part.href}
+							target="_blank"
+							rel="noopener noreferrer"
+							referrerpolicy="no-referrer">{part.text}</a
 						>
 					{:else}{part.text}{/if}
 				{/each}
