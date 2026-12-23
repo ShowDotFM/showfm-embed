@@ -1630,6 +1630,112 @@ test.describe('the Svelte form, given the link’s data by its page', () => {
 		expect(mock.sent).toHaveLength(1);
 		expect(mock.sent[0].start_time).toBe('2026-12-26T09:30:00.000Z');
 	});
+
+	test('asks for the legal tick again when the legal texts have changed, and then sends the versions now shown', async ({
+		page
+	}) => {
+		const AGREE = 'Please agree to the Terms of Service and acknowledge the Privacy Policy.';
+		const mock = bookingMock();
+		await open(page, { mock, body: bookingFormPage(props()) });
+		const form = page.locator('#app');
+		await toDetails(form);
+		await fill(form);
+		const box = form.getByRole('checkbox', { name: /^I agree to the/ });
+		await expect(box).toBeChecked();
+
+		const fresh = linkData();
+		await give(page, {
+			...fresh,
+			legal: {
+				...fresh.legal,
+				terms_version: '2027-02-02',
+				privacy_version: '2027-03-03',
+				terms_url: `${BOOKING_ORIGIN}/terms/2027`
+			}
+		});
+		await expect(box).not.toBeChecked();
+		const told = form.getByRole('status').filter({ hasText: AGREE });
+		await expect(told).toHaveCount(1);
+		await expect(told).toBeVisible();
+		await expect(form.getByRole('alert')).toHaveCount(0);
+		await expect(form.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
+			'href',
+			`${BOOKING_ORIGIN}/terms/2027`
+		);
+		// The rest of the visitor's work is as it was.
+		await expect(form.getByText('9:00 AM - 9:30 AM')).toBeVisible();
+		await expect(form.getByRole('textbox', { name: 'Name' }).first()).toHaveValue('Ada Lovelace');
+		await expectNoAxeViolations(page);
+
+		// Nothing goes without the tick.
+		await send(form);
+		await page.clock.runFor(200);
+		expect(mock.sent).toEqual([]);
+		await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeVisible();
+
+		await box.check();
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].legal_acceptance).toEqual({
+			terms_accepted: true,
+			privacy_acknowledged: true,
+			terms_version: '2027-02-02',
+			privacy_version: '2027-03-03'
+		});
+	});
+
+	test('clears a ticked question when its words have changed, says so, and sends what is on the screen', async ({
+		page
+	}) => {
+		const SAID = 'One of your answers could not be accepted. Please check it and try again.';
+		const topic = { key: 'topic', label: 'Topic', type: 'text' as const, placeholder: null };
+		const news = {
+			key: 'newsletter',
+			label: 'Newsletter',
+			type: 'checkbox' as const,
+			placeholder: 'Send me the show’s newsletter'
+		};
+		const mock = bookingMock();
+		await open(page, {
+			mock,
+			body: bookingFormPage(props(linkData({ custom_fields: [topic, news] })))
+		});
+		const form = page.locator('#app');
+		await toDetails(form);
+		await fill(form);
+		await form.getByRole('textbox', { name: 'Topic' }).fill('Engines');
+		await form.getByRole('checkbox', { name: 'Send me the show’s newsletter' }).check();
+
+		await give(
+			page,
+			linkData({
+				custom_fields: [
+					{ ...topic, label: 'Your subject' },
+					{ ...news, placeholder: 'Send me the show’s newsletter and its partners’ offers' }
+				]
+			})
+		);
+		const box = form.getByRole('checkbox', {
+			name: 'Send me the show’s newsletter and its partners’ offers'
+		});
+		await expect(box).toBeVisible();
+		await expect(box).not.toBeChecked();
+		const told = form.getByRole('status').filter({ hasText: SAID });
+		await expect(told).toHaveCount(1);
+		await expect(told).toBeVisible();
+		await expect(form.getByRole('alert')).toHaveCount(0);
+		// Words typed under a question that is worded anew are still there, under the new words.
+		await expect(form.getByRole('textbox', { name: 'Your subject' })).toHaveValue('Engines');
+		await expect(form.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+		await expect(form.getByText('9:00 AM - 9:30 AM')).toBeVisible();
+		await expectNoAxeViolations(page);
+
+		await send(form);
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].answers).toEqual({ topic: 'Engines' });
+	});
 });
 
 test.describe('sends no referrer', () => {

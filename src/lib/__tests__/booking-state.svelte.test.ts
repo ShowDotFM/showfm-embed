@@ -1487,7 +1487,7 @@ describe('fresher data for the link the visitor is on', () => {
 		}
 	);
 
-	it('says the time has gone both for a dropped time and a dropped answer', async () => {
+	it('says both sentences, each once, when a choice and the time have both gone', async () => {
 		const { booking } = await answered();
 		given = linkData({
 			...LINK,
@@ -1496,7 +1496,7 @@ describe('fresher data for the link the visitor is on', () => {
 		});
 		await settle();
 		expect(booking.fields.answers).toEqual({ topic: 'Engines', newsletter: true });
-		expect(booking.error).toBe(TAKEN);
+		expect(booking.error).toBe(`${NOT_TAKEN} ${TAKEN}`);
 	});
 
 	it('says so at the times when the time was chosen and not yet confirmed, until another is chosen', async () => {
@@ -1579,6 +1579,283 @@ describe('fresher data for the link the visitor is on', () => {
 		expect(mock.sent).toHaveLength(4);
 		expect(mock.sent[3]).toEqual(mock.sent[0]);
 		expect(booking.view).toBe('success');
+	});
+
+	it('reads nothing again for a link whose days have not started', async () => {
+		const upcoming = {
+			...LINK,
+			bookable: {
+				from: '2027-02-01',
+				until: null,
+				state: 'upcoming' as const,
+				opening_month: { year: 2027, month: 2 }
+			}
+		};
+		given = linkData(upcoming);
+		const { booking, mock } = await start(bookingMock({ data: linkData(upcoming) }), live);
+		expect(booking.month).toEqual({ year: 2027, month: 2 });
+		const month = booking.month;
+		const reads = mock.requests.length;
+
+		given = linkData(upcoming);
+		await settle();
+		expect(booking.month).toBe(month);
+		expect(mock.requests).toHaveLength(reads);
+
+		// Another first month is followed.
+		given = linkData({
+			...upcoming,
+			bookable: { ...upcoming.bookable, opening_month: { year: 2027, month: 12 } }
+		});
+		await settle();
+		expect(booking.month).toEqual({ year: 2027, month: 12 });
+	});
+
+	describe('a tick stands for the words it was given under', () => {
+		const AGREE = 'Please agree to the Terms of Service and acknowledge the Privacy Policy.';
+		const NEWER = { terms_version: '2027-02-02', privacy_version: '2027-03-03' };
+		const withLegal = (change: Partial<ReturnType<typeof linkData>['legal']>) => {
+			const data = linkData(LINK);
+			return { ...data, legal: { ...data.legal, ...change } };
+		};
+
+		it.each([
+			['version of the terms', { terms_version: '2027-02-02' }],
+			['version of the privacy policy', { privacy_version: '2027-03-03' }],
+			['address of the terms', { terms_url: `${BOOKING_ORIGIN}/terms/2027` }],
+			['address of the privacy policy', { privacy_url: `${BOOKING_ORIGIN}/privacy/2027` }]
+		])(
+			'asks for the legal tick again when the %s has changed, and says so',
+			async (_name, change) => {
+				const { booking } = await answered();
+				const focus = booking.focus;
+				const slot = booking.selectedSlot;
+
+				given = withLegal(change);
+				await settle();
+				expect(booking.fields.legal).toBe(false);
+				expect(booking.error).toBe(AGREE);
+				expect(booking.step).toBe('form');
+				expect(booking.selectedSlot).toBe(slot);
+				expect(booking.focus).toBe(focus);
+				expect(booking.fields.answers).toEqual({
+					topic: 'Engines',
+					format: 'Video',
+					newsletter: true
+				});
+				expect(booking.fields.guestsInformed).toBe(true);
+			}
+		);
+
+		it('sends nothing until the box is ticked again, and then names the texts now shown', async () => {
+			const { booking, mock } = await answered();
+			given = withLegal(NEWER);
+			await settle();
+
+			await booking.submit();
+			expect(mock.sent).toEqual([]);
+			expect(booking.error).toBe(AGREE);
+
+			booking.setLegal(true);
+			await booking.submit();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].legal_acceptance).toEqual({
+				terms_accepted: true,
+				privacy_acknowledged: true,
+				...NEWER
+			});
+			expect(booking.view).toBe('success');
+		});
+
+		it('keeps the legal tick when the texts are the same, and says nothing of a box that was not ticked', async () => {
+			const { booking } = await answered();
+			given = withLegal({});
+			await settle();
+			expect(booking.fields.legal).toBe(true);
+			expect(booking.error).toBe('');
+
+			booking.setLegal(false);
+			given = withLegal(NEWER);
+			await settle();
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.error).toBe('');
+		});
+
+		it('says so on the step the visitor has gone back to', async () => {
+			const { booking } = await answered();
+			booking.back();
+			flushSync();
+			given = withLegal(NEWER);
+			await settle();
+			expect(booking.step).toBe('times');
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.error).toBe(AGREE);
+		});
+
+		it('asks for the legal tick again when the form itself reads the link again and the texts have changed', async () => {
+			const started = await start();
+			await toDetails(started);
+			const { booking, mock } = started;
+			fill(booking);
+			const slot = booking.selectedSlot;
+
+			mock.data = { ...mock.data, legal: { ...mock.data.legal, ...NEWER } };
+			booking.retry();
+			await settle();
+			expect(booking.phase).toBe('ready');
+			expect(booking.data?.legal.terms_version).toBe('2027-02-02');
+			expect(booking.step).toBe('form');
+			expect(booking.selectedSlot).toBe(slot);
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.error).toBe(AGREE);
+
+			await booking.submit();
+			expect(mock.sent).toEqual([]);
+			booking.setLegal(true);
+			await booking.submit();
+			expect(mock.sent[0].legal_acceptance).toMatchObject(NEWER);
+		});
+
+		it('keeps the legal tick when the form reads the link again and the texts are the same', async () => {
+			const started = await start();
+			await toDetails(started);
+			fill(started.booking);
+			started.booking.retry();
+			await settle();
+			expect(started.booking.fields.legal).toBe(true);
+			expect(started.booking.error).toBe('');
+		});
+
+		it('does not touch a request already sent: it goes again with the texts it was sent under', async () => {
+			const started = await start(
+				bookingMock({ data: linkData(LINK), submit: ['drop', 'drop', 'drop', accepted()] }),
+				live
+			);
+			await toDetails(started);
+			const { booking, mock } = started;
+			fill(booking);
+			await booking.submit();
+			expect(booking.sending).toBe('unresolved');
+
+			given = withLegal(NEWER);
+			await settle();
+			expect(booking.fields.legal).toBe(true);
+			await booking.submit();
+			expect(mock.sent).toHaveLength(4);
+			expect(mock.sent[3]).toEqual(mock.sent[0]);
+			expect(mock.sent[3].legal_acceptance).toMatchObject({
+				terms_version: '2026-01-01',
+				privacy_version: '2026-01-01'
+			});
+			expect(booking.view).toBe('success');
+		});
+
+		it.each([
+			['the question', { label: 'Newsletter and offers' }],
+			['the words beside the box', { placeholder: 'Yes please, and offers from partners' }]
+		])('clears a ticked question when %s changed, and says so', async (_name, change) => {
+			const { booking, mock } = await answered();
+			given = linkData({
+				...LINK,
+				custom_fields: [QUESTIONS[0], QUESTIONS[1], { ...QUESTIONS[2], ...change }]
+			});
+			await settle();
+			expect(booking.fields.answers).toEqual({ topic: 'Engines', format: 'Video' });
+			expect(booking.error).toBe(NOT_TAKEN);
+			expect(booking.fields.legal).toBe(true);
+			expect(booking.selectedSlot).not.toBeNull();
+
+			await booking.submit();
+			expect(mock.sent[0].answers).toEqual({ topic: 'Engines', format: 'Video' });
+		});
+
+		it('keeps a tick whose question reads as it did', async () => {
+			const { booking } = await answered();
+			given = linkData({
+				...LINK,
+				custom_fields: [QUESTIONS[0], QUESTIONS[1], { ...QUESTIONS[2], required: true }]
+			});
+			await settle();
+			expect(booking.fields.answers.newsletter).toBe(true);
+			expect(booking.error).toBe('');
+		});
+
+		it('drops a box left unticked under changed words, and says nothing', async () => {
+			const { booking } = await answered();
+			booking.setAnswer('newsletter', false);
+			given = linkData({
+				...LINK,
+				custom_fields: [QUESTIONS[0], QUESTIONS[1], { ...QUESTIONS[2], label: 'Offers' }]
+			});
+			await settle();
+			expect(booking.fields.answers).toEqual({ topic: 'Engines', format: 'Video' });
+			expect(booking.error).toBe('');
+		});
+
+		it.each([
+			[
+				'words where the question is now a box to tick',
+				[{ ...QUESTIONS[0], type: 'checkbox' as const }, QUESTIONS[1], QUESTIONS[2]],
+				{ format: 'Video', newsletter: true }
+			],
+			[
+				'a tick where the question now takes words',
+				[QUESTIONS[0], QUESTIONS[1], { ...QUESTIONS[2], type: 'text' as const }],
+				{ topic: 'Engines', format: 'Video' }
+			],
+			[
+				'a choice where the question now takes words',
+				[QUESTIONS[0], { ...QUESTIONS[1], type: 'text' as const }, QUESTIONS[2]],
+				{ topic: 'Engines', newsletter: true }
+			]
+		])('drops %s, says so, and does not send it', async (_name, custom_fields, left) => {
+			const { booking, mock } = await answered();
+			given = linkData({ ...LINK, custom_fields });
+			await settle();
+			expect(booking.fields.answers).toEqual(left);
+			expect(booking.error).toBe(NOT_TAKEN);
+
+			await booking.submit();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].answers).toEqual(left);
+		});
+
+		it('keeps words and a choice under a question that is worded anew', async () => {
+			const { booking } = await answered();
+			given = linkData({
+				...LINK,
+				custom_fields: [
+					{ ...QUESTIONS[0], label: 'Your subject', placeholder: 'One line' },
+					{ ...QUESTIONS[1], label: 'How shall we record?', type: 'dropdown' as const },
+					QUESTIONS[2]
+				]
+			});
+			await settle();
+			expect(booking.fields.answers).toEqual({
+				topic: 'Engines',
+				format: 'Video',
+				newsletter: true
+			});
+			expect(booking.error).toBe('');
+		});
+
+		it('says each thing once when a tick, the time and the legal texts have all changed', async () => {
+			const { booking } = await answered();
+			const data = linkData({
+				...LINK,
+				duration_minutes: 60,
+				custom_fields: [
+					QUESTIONS[0],
+					{ ...QUESTIONS[1], options: ['Audio'] },
+					{ ...QUESTIONS[2], label: 'Offers' }
+				]
+			});
+			given = { ...data, legal: { ...data.legal, ...NEWER } };
+			await settle();
+			expect(booking.fields.answers).toEqual({ topic: 'Engines' });
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.error).toBe(`${NOT_TAKEN} ${TAKEN} ${AGREE}`);
+		});
 	});
 
 	it('starts again when the new data names another link', async () => {

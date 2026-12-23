@@ -212,12 +212,14 @@ export function createBooking(options: BookingOptions) {
 	// ── The calendar ──────────────────────────────────────────────────────
 	const today = $derived(todayIn(linkZone));
 	const ended = $derived(data?.link.bookable.state === 'ended');
-	const openingMonth = $derived.by<CalendarMonth | null>(() => {
-		const opening = data?.link.bookable.opening_month;
-		return opening && opening.month >= 1 && opening.month <= 12
-			? { year: opening.year, month: opening.month }
-			: null;
+	// Counted in months, so fresher data that names the same month changes nothing.
+	const opening = $derived.by(() => {
+		const first = data?.link.bookable.opening_month;
+		return first && first.month >= 1 && first.month <= 12 ? first.year * 12 + first.month : 0;
 	});
+	const openingMonth = $derived<CalendarMonth | null>(
+		opening ? { year: Math.floor((opening - 1) / 12), month: ((opening - 1) % 12) + 1 } : null
+	);
 	const firstMonth = $derived(monthOf(today));
 	const lastMonth = $derived.by(() => {
 		// The link's last day does not shorten this: its later days are in
@@ -316,32 +318,50 @@ export function createBooking(options: BookingOptions) {
 	let confirmed = $state.raw<BookingSent | null>(null);
 
 	// ── Fresher data for the same link ────────────────────────────────────
-	// The visitor's work stays. An answer goes when its question has gone or
-	// no longer offers it, and the time goes when the link's length or zone
-	// has changed; the step the visitor is on then says so.
+	// The visitor's work stays, but a tick or an answer stands only for what
+	// was on the screen when it was given. An answer goes when its question
+	// has gone, has changed its kind or no longer offers it; a tick goes when
+	// its words have changed, and the legal one when either text has; the
+	// time goes when the link's length or zone has changed. The step the
+	// visitor is on then says so.
 	function adopt(before: BookingLinkData, fresh: BookingLinkData) {
 		if (view !== 'flow') return;
 		const strings = options.strings();
 		const link = fresh.link;
+		let told = '';
+		const say = (sentence: string) => {
+			if (!told.includes(sentence)) told += (told && ' ') + sentence;
+		};
+		const question = (from: BookingLinkData, key: string) =>
+			from.link.custom_fields.find((field) => field.key === key);
 		for (const [key, value] of Object.entries(fields.answers)) {
-			const field = link.custom_fields.find((question) => question.key === key);
+			const field = question(fresh, key);
+			const was = question(before, key);
 			if (
 				field &&
-				(field.type !== 'dropdown' || !value || field.options?.includes(value as string))
+				field.type === was?.type &&
+				(field.type === 'checkbox'
+					? field.label === was.label && field.placeholder === was.placeholder
+					: field.type !== 'dropdown' || !value || field.options?.includes(value as string))
 			) {
 				continue;
 			}
 			delete fields.answers[key];
-			if (field) error = strings.error_custom_field_invalid_value;
+			if (field && value) say(strings.error_custom_field_invalid_value);
 		}
 		if (
 			before.link.duration_minutes !== link.duration_minutes ||
 			before.link.timezone !== link.timezone
 		) {
-			if (selectedSlot) error = strings.error_session_full;
+			if (selectedSlot) say(strings.error_session_full);
 			datesRetry += 1;
 			slotsRetry += 1;
 		}
+		if (fields.legal && JSON.stringify(before.legal) !== JSON.stringify(fresh.legal)) {
+			fields.legal = false;
+			say(strings.legalRequired);
+		}
+		if (told) error = told;
 	}
 
 	// ── Another link ──────────────────────────────────────────────────────
