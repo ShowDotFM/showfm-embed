@@ -9,7 +9,10 @@
  * - the episode's MP3 (the same tone), for the fall back;
  * - a page bundle of PlayerCore from the Svelte source, for the fluid
  *   layout, which only `@showfm/embed/svelte` offers (the elements are
- *   always fixed).
+ *   always fixed);
+ * - a page bundle of BookingForm from the Svelte source, for
+ *   tests/browser/booking.spec.ts: only the Svelte entry takes the link's
+ *   data from the page.
  *
  * Generated media only: no real episode is ever used.
  */
@@ -150,7 +153,8 @@ function makePackage(dir: string) {
 	]);
 }
 
-async function bundleHarness(dir: string) {
+/** A page bundle of one harness, as `<folder>/harness.js`. */
+async function bundleHarness(dir: string, entry: string, folder: string) {
 	const { build } = await import('vite');
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	await build({
@@ -166,11 +170,11 @@ async function bundleHarness(dir: string) {
 		],
 		resolve: { conditions: ['browser'] },
 		build: {
-			outDir: resolve(dir, 'harness'),
+			outDir: resolve(dir, folder),
 			emptyOutDir: true,
 			minify: false,
 			lib: {
-				entry: resolve(ROOT, 'tests/browser/video-harness.svelte.ts'),
+				entry: resolve(ROOT, 'tests/browser', entry),
 				formats: ['es'],
 				fileName: () => 'harness.js'
 			}
@@ -186,6 +190,7 @@ export default async function globalSetup() {
 		makePackage(VIDEO_FIXTURE);
 		writeFileSync(marker, FIXTURE_VERSION);
 	}
-	// The harness follows the source, so it is built on every run.
-	await bundleHarness(VIDEO_FIXTURE);
+	// The harnesses follow the source, so they are built on every run.
+	await bundleHarness(VIDEO_FIXTURE, 'video-harness.svelte.ts', 'harness');
+	await bundleHarness(VIDEO_FIXTURE, 'booking-form-harness.svelte.ts', 'booking-harness');
 }

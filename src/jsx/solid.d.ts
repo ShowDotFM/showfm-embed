@@ -4,6 +4,8 @@
  */
 import type { JSX } from 'solid-js';
 import type {
+	ShowfmBookingAttributes,
+	ShowfmBookingReceiptAttributes,
 	ShowfmEpisodesAttributes,
 	ShowfmPlayAttributes,
 	ShowfmPlayerAttributes,
@@ -14,6 +16,8 @@ type ShowfmPlayerProps = JSX.HTMLAttributes<HTMLElement> & ShowfmPlayerAttribute
 type ShowfmEpisodesProps = JSX.HTMLAttributes<HTMLElement> & ShowfmEpisodesAttributes;
 type ShowfmPlayProps = JSX.HTMLAttributes<HTMLElement> & ShowfmPlayAttributes;
 type ShowfmTranscriptProps = JSX.HTMLAttributes<HTMLElement> & ShowfmTranscriptAttributes;
+type ShowfmBookingProps = JSX.HTMLAttributes<HTMLElement> & ShowfmBookingAttributes;
+type ShowfmBookingReceiptProps = JSX.HTMLAttributes<HTMLElement> & ShowfmBookingReceiptAttributes;
 
 declare module 'solid-js' {
 	namespace JSX {
@@ -23,6 +27,8 @@ declare module 'solid-js' {
 			'showfm-episodes': ShowfmEpisodesProps;
 			'showfm-play': ShowfmPlayProps;
 			'showfm-transcript': ShowfmTranscriptProps;
+			'showfm-booking': ShowfmBookingProps;
+			'showfm-booking-receipt': ShowfmBookingReceiptProps;
 		}
 	}
 }

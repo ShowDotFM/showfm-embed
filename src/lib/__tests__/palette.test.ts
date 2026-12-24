@@ -106,6 +106,7 @@ describe('paletteVars', () => {
 			'--pp-play-shadow',
 			'--pp-accent-text',
 			'--pp-focus',
+			'--pp-error',
 			'--pp-wave',
 			'--pp-wave-track'
 		]) {
@@ -171,7 +172,7 @@ describe('every derivation is WCAG AA', () => {
 		const p = resolvePalette(accent, theme, hooks);
 		const surfaces = [p.bg, solid(p.tint, p.bg), solid(p.ctrlBg, p.bg)];
 		for (const on of surfaces) {
-			for (const text of [p.fgStrong, p.fg, p.muted, p.accentText]) {
+			for (const text of [p.fgStrong, p.fg, p.muted, p.accentText, p.error]) {
 				expect(contrastRatio(text, on)).toBeGreaterThanOrEqual(4.5);
 			}
 		}
@@ -225,6 +226,37 @@ describe('every derivation is WCAG AA', () => {
 		// Decorative: taken as written.
 		expect(p.waveTrack).toBe('#eeeeee');
 		expect(p.border).toBe('#cccccc');
+	});
+});
+
+describe('the error colour', () => {
+	it('is a red that reads on the card in each theme', () => {
+		const light = resolvePalette('#7E22CE', 'light');
+		const dark = resolvePalette('#7E22CE', 'dark');
+		expect(light.error.toLowerCase()).toBe('#b3261e');
+		expect(dark.error.toLowerCase()).toBe('#ff8a80');
+		expect(contrastRatio(light.error, light.bg)).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(dark.error, dark.bg)).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it('does not follow the accent', () => {
+		expect(resolvePalette('#0E7C66', 'light').error).toBe(resolvePalette('#C2410C', 'light').error);
+	});
+
+	it('takes the --showfm-error hook as written when it reads, and nudges one that is too faint', () => {
+		const kept = resolvePalette('#7E22CE', 'light', { error: '#8a1c1c' });
+		expect(kept.error).toBe('#8a1c1c');
+		const faint = resolvePalette('#7E22CE', 'light', { error: '#ffd0d0' });
+		expect(faint.error).not.toBe('#ffd0d0');
+		for (const on of [faint.bg, faint.tint, faint.ctrlBg]) {
+			expect(contrastRatio(faint.error, on)).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
+	it('follows the surface a page gives the card: a light red on a dark one', () => {
+		const p = resolvePalette('#7E22CE', 'light', { surface: '#0b1d3a' });
+		expect(contrastRatio(p.error, p.bg)).toBeGreaterThanOrEqual(4.5);
+		expect(p.error.toLowerCase()).not.toBe('#b3261e');
 	});
 });
 

@@ -6,13 +6,15 @@ Every element, attribute, event, slot, CSS custom property and part that `@showf
 
 `lang` is the global HTML attribute, so it is not listed per element: every element reads its own `lang`, else the page's `<html lang>`, for its strings.
 
-The events are how the elements work with the page's mini-player and with each other. They are not part of the v1 contract (see [CONTRIBUTING](../CONTRIBUTING.md)), so they may change in a minor release.
+The events are how the elements work with the page's mini-player and with each other. They are not part of the v1 contract (see [CONTRIBUTING](../CONTRIBUTING.md)), so they may change in a minor release. The two booking events are for the page: their names and the keys of their `detail` are kept.
 
 - [`<showfm-player>`](#showfm-player)
 - [`<podcasterplus-player>`](#podcasterplus-player)
 - [`<showfm-episodes>`](#showfm-episodes)
 - [`<showfm-play>`](#showfm-play)
 - [`<showfm-transcript>`](#showfm-transcript)
+- [`<showfm-booking>`](#showfm-booking)
+- [`<showfm-booking-receipt>`](#showfm-booking-receipt)
 
 ## `<showfm-player>`
 
@@ -73,7 +75,7 @@ The show.fm podcast player. Set `episode` to play one episode, or `podcast` to p
 | `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
 | `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
 | `--showfm-font-title` | `<family-name>#` | `var(--showfm-font)` | Episode titles only. |
-| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
 
 ### CSS parts
 
@@ -155,7 +157,7 @@ The pre-rebrand name of `showfm-player`. It stays registered so embeds already o
 | `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
 | `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
 | `--showfm-font-title` | `<family-name>#` | `var(--showfm-font)` | Episode titles only. |
-| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
 
 ### CSS parts
 
@@ -233,9 +235,9 @@ None.
 | `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
 | `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
 | `--showfm-font-title` | `<family-name>#` | `var(--showfm-font)` | Episode titles only. |
-| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type and the transcript's lines, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
-| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
-| `--showfm-space` | `<number>` | `1` | The list's spacing, 0.85 to 1.4, held there so tap targets keep their size. |
+| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-space` | `<number>` | `1` | The list's and the booking form's spacing, 0.85 to 1.4, held there so tap targets keep their size. |
 | `--showfm-bottom-offset` | `<length>` | `0px` | Lifts the mini-player this element opens above a cookie bar or chat bubble. Set it here or on the page. |
 | `--showfm-height` | `<length>` | `0` | The height to reserve before the element loads. A list keeps it as its minimum height; a transcript's fallback text scrolls inside it. |
 
@@ -302,7 +304,7 @@ None.
 | `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
 | `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
 | `--showfm-font-title` | `<family-name>#` | `var(--showfm-font)` | Episode titles only. |
-| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
 | `--showfm-bottom-offset` | `<length>` | `0px` | Lifts the mini-player this element opens above a cookie bar or chat bubble. Set it here or on the page. |
 
 ### CSS parts
@@ -357,8 +359,8 @@ None.
 | `--showfm-border` | `<color>` | - | Card borders and dividers. Decorative, so it is used as written. |
 | `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
 | `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
-| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type and the transcript's lines, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
-| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
 | `--showfm-height` | `<length>` | `0` | The height to reserve before the element loads. A list keeps it as its minimum height; a transcript's fallback text scrolls inside it. |
 
 ### CSS parts
@@ -366,6 +368,111 @@ None.
 | Part | Description |
 | --- | --- |
 | `card` | The transcript panel. |
+
+## `<showfm-booking>`
+
+A show's booking form: a calendar, the times of a day in the visitor's time zone, the link's questions, and a request sent to the host. After a request it shows a confirmation, or a notice with a link to the page the show sends its guests to. Every state it can be in links to the booking page. Its code loads the first time one is on the page. With `load="click"` it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs; it has no facade to press. The visitor's choice of the 12 or 24 hour clock is the one thing it stores, at their press.
+
+### Attributes
+
+| Attribute | Type | Default | Description |
+| --- | --- | --- | --- |
+| `link` | `string` | - | The booking link: the booking page's address (`https://book.show.fm/{show}/{link}`) or `{show}/{link}`. |
+| `accent` | `string` | - | Accent colour as a hex value. Absent follows the show's colour. |
+| `theme` | `'light' \| 'dark'` | - | Pins the theme. Absent follows the visitor's colour scheme. |
+| `host` | `string` | `'https://book.show.fm'` | Booking host override, for development and testing only. |
+
+### Properties without an attribute
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `strings` | `Partial<Record<string, string>>` | Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element. |
+
+### Events
+
+| Event | Type | Description |
+| --- | --- | --- |
+| `showfm:booking-requested` | `CustomEvent<{ receipt: string \| null, redirecting: boolean }>` | Fired once when the host has accepted a request; bubbles and is composed. `detail.receipt` is the request's reference, or `null` when the request has none, and `detail.redirecting` says whether the show sends its guests on to a page of its own. It carries nothing the guest typed. |
+
+### Slots
+
+None.
+
+### CSS custom properties
+
+| Property | Syntax | Default | Description |
+| --- | --- | --- | --- |
+| `--showfm-accent` | `<color>` | - | The accent, one colour in. The fill (3:1 on the card and the tint), text in the accent (4.5:1), the colour on the fill, the tint and the glow are derived from it for light and dark. A pinned `accent` attribute wins over it; it wins over the show's colour. |
+| `--showfm-accent-text` | `<color>` | `derived from the accent` | Text and links in the accent. Darkened or lightened until it reaches 4.5:1 on the card, the tint and the controls. |
+| `--showfm-surface` | `<color>` | `the theme's (#ffffff or #17151f)` | The card background. The text colours are derived from it: it decides between dark and light text, whatever `theme` says. A mid-tone is lightened or darkened until text can reach 7:1 on it. |
+| `--showfm-text` | `<color>` | - | Titles and body text. Adjusted until it reaches 4.5:1 on every surface it sits on. |
+| `--showfm-muted` | `<color>` | - | Secondary text: dates, times, "Powered by". Adjusted until it reaches 4.5:1 on every surface it sits on. |
+| `--showfm-border` | `<color>` | - | Card borders and dividers. Decorative, so it is used as written. |
+| `--showfm-focus` | `<color>` | `the accent text` | The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls. |
+| `--showfm-error` | `<color>` | `the theme's red (#b3261e or #ff8a80)` | Text that reports a problem with an answer or a request. Adjusted until it reaches 4.5:1 on the card, the tint and the controls. |
+| `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
+| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+| `--showfm-space` | `<number>` | `1` | The list's and the booking form's spacing, 0.85 to 1.4, held there so tap targets keep their size. |
+| `--showfm-booking-wide` | `<length>` | `960px` | The width of the booking form from which it uses its wide layout: the details, the calendar and the times side by side. Narrower, it shows one step at a time. Set it inside a media query to switch at a width of the window instead. |
+
+### CSS parts
+
+| Part | Description |
+| --- | --- |
+| `booking` | The whole form. |
+| `card` | The card: the steps, the screen after a request, or a message. |
+| `day` | A day in the calendar. |
+| `slot` | A time. |
+| `submit` | The button that sends the request. |
+
+## `<showfm-booking-receipt>`
+
+The thank-you message for the page a show sends its guests to after a booking request. It reads `showfm_receipt` from the address, takes it out of the address, and thanks the guest by first name with what was booked. Without a reference it can read, it shows a general thank-you. It shares its code with the booking form. With `load="click"` it loads no code and asks the booking host nothing until `showfm.load()` runs; it has no facade to press.
+
+### Attributes
+
+| Attribute | Type | Default | Description |
+| --- | --- | --- | --- |
+| `accent` | `string` | - | Colour of the tick as a hex value. Absent is the show.fm purple. |
+| `theme` | `'light' \| 'dark'` | - | Pins the theme. Absent follows the visitor's colour scheme. |
+| `host` | `string` | `'https://book.show.fm'` | Booking host override, for development and testing only. |
+
+### Properties without an attribute
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `strings` | `Partial<Record<string, string>>` | Overrides for visible strings, by key, usually set as a property. `window.showfmStrings` sets them for every element. |
+
+### Events
+
+| Event | Type | Description |
+| --- | --- | --- |
+| `showfm:booking-receipt` | `CustomEvent<{ state: 'shown' \| 'generic' }>` | Fired once when the message shows; bubbles and is composed. `detail.state` is `shown` when it thanks the guest by name and `generic` when it shows the general thank-you. It carries nothing about the guest. |
+
+### Slots
+
+None.
+
+### CSS custom properties
+
+| Property | Syntax | Default | Description |
+| --- | --- | --- | --- |
+| `--showfm-accent` | `<color>` | - | The accent, one colour in. The fill (3:1 on the card and the tint), text in the accent (4.5:1), the colour on the fill, the tint and the glow are derived from it for light and dark. A pinned `accent` attribute wins over it; it wins over the show's colour. |
+| `--showfm-surface` | `<color>` | `the theme's (#ffffff or #17151f)` | The card background. The text colours are derived from it: it decides between dark and light text, whatever `theme` says. A mid-tone is lightened or darkened until text can reach 7:1 on it. |
+| `--showfm-text` | `<color>` | - | Titles and body text. Adjusted until it reaches 4.5:1 on every surface it sits on. |
+| `--showfm-muted` | `<color>` | - | Secondary text: dates, times, "Powered by". Adjusted until it reaches 4.5:1 on every surface it sits on. |
+| `--showfm-border` | `<color>` | - | Card borders and dividers. Decorative, so it is used as written. |
+| `--showfm-font` | `<family-name>#` | `inherit` | The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font. |
+| `--showfm-font-scale` | `<number>` | `1` | Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need. |
+| `--showfm-radius` | `<length>` | `14px` | Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet. |
+
+### CSS parts
+
+| Part | Description |
+| --- | --- |
+| `card` | The message. |
+| `receipt` | The whole element, a live region that is empty until the message shows. |
 
 ## Page events
 

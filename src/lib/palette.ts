@@ -44,7 +44,8 @@ export const COLOUR_HOOKS = [
 	'border',
 	'wave',
 	'wave-played',
-	'focus'
+	'focus',
+	'error'
 ] as const;
 export type ColourHook = (typeof COLOUR_HOOKS)[number];
 /** Colour hook values as opaque `#rrggbb` (hooks.ts normalises them). */
@@ -66,6 +67,8 @@ export interface PlayerPalette {
 	accentText: string;
 	/** The keyboard focus ring: 3:1 on the card, the tint and a control. */
 	focus: string;
+	/** Text that reports an error: 4.5:1 on the card, the tint and a control. */
+	error: string;
 	/**
 	 * The "Plus" in the powered-by wordmark: brand purple in light, white in
 	 * dark. NEVER the host accent — the show.fm logo does not recolor.
@@ -150,6 +153,7 @@ export function resolvePalette(
 		accentFg: onAccentColor(fill),
 		accentText,
 		focus: legible(hooks.focus ?? accentText, 3),
+		error: legible(hooks.error ?? (dark ? '#FF8A80' : '#B3261E')),
 		logo: dark ? fgStrong : accessibleAccent(DEFAULT_ACCENT, bg, 4.5),
 		tint,
 		ctrlBg,

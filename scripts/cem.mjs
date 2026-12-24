@@ -301,17 +301,81 @@ const TRANSCRIPT_PART_DESCRIPTIONS = {
 };
 
 /**
+ * <showfm-booking>. `lang` (a global attribute) is read too but not listed.
+ * @type {Record<string, { type: string, default?: string, description: string }>}
+ */
+const BOOKING_ATTRIBUTES = {
+	link: {
+		type: 'string',
+		description:
+			"The booking link: the booking page's address (`https://book.show.fm/{show}/{link}`) or `{show}/{link}`."
+	},
+	accent: {
+		type: 'string',
+		description: "Accent colour as a hex value. Absent follows the show's colour."
+	},
+	theme: {
+		type: "'light' | 'dark'",
+		description: "Pins the theme. Absent follows the visitor's colour scheme."
+	},
+	host: {
+		type: 'string',
+		default: "'https://book.show.fm'",
+		description: 'Booking host override, for development and testing only.'
+	}
+};
+
+/** @type {Record<string, string>} */
+const BOOKING_PART_DESCRIPTIONS = {
+	booking: 'The whole form.',
+	card: 'The card: the steps, the screen after a request, or a message.',
+	day: 'A day in the calendar.',
+	slot: 'A time.',
+	submit: 'The button that sends the request.'
+};
+
+/**
+ * <showfm-booking-receipt>. `lang` is read too but not listed.
+ * @type {Record<string, { type: string, default?: string, description: string }>}
+ */
+const BOOKING_RECEIPT_ATTRIBUTES = {
+	accent: {
+		type: 'string',
+		description: 'Colour of the tick as a hex value. Absent is the show.fm purple.'
+	},
+	theme: BOOKING_ATTRIBUTES.theme,
+	host: BOOKING_ATTRIBUTES.host
+};
+
+/** @type {Record<string, string>} */
+const BOOKING_RECEIPT_PART_DESCRIPTIONS = {
+	card: 'The message.',
+	receipt: 'The whole element, a live region that is empty until the message shows.'
+};
+
+/** The components whose markup makes up the booking form. */
+const BOOKING_SOURCES = [
+	'BookingForm',
+	'Calendar',
+	'TimeSlots',
+	'TimeFormat',
+	'TimezonePicker',
+	'Fields',
+	'After'
+];
+
+/**
  * The `--showfm-*` styling hooks (README "Styling hooks"; the names are
  * STYLE_HOOKS in src/lib/style-hooks.ts, which a test holds this to). `on`
  * says which elements read each; the mini-player takes those of the element
  * that opens it.
- * @type {{ name: string, syntax: string, default?: string, on: ('player' | 'episodes' | 'play' | 'transcript')[], description: string }[]}
+ * @type {{ name: string, syntax: string, default?: string, on: ('player' | 'episodes' | 'play' | 'transcript' | 'booking' | 'receipt')[], description: string }[]}
  */
 export const STYLE_HOOK_DESCRIPTIONS = [
 	{
 		name: '--showfm-accent',
 		syntax: '<color>',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
 			"The accent, one colour in. The fill (3:1 on the card and the tint), text in the accent (4.5:1), the colour on the fill, the tint and the glow are derived from it for light and dark. A pinned `accent` attribute wins over it; it wins over the show's colour."
 	},
@@ -319,7 +383,7 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 		name: '--showfm-accent-text',
 		syntax: '<color>',
 		default: 'derived from the accent',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking'],
 		description:
 			'Text and links in the accent. Darkened or lightened until it reaches 4.5:1 on the card, the tint and the controls.'
 	},
@@ -327,7 +391,7 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 		name: '--showfm-surface',
 		syntax: '<color>',
 		default: "the theme's (#ffffff or #17151f)",
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
 			'The card background. The text colours are derived from it: it decides between dark and light text, whatever `theme` says. A mid-tone is lightened or darkened until text can reach 7:1 on it.'
 	},
@@ -342,21 +406,21 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 	{
 		name: '--showfm-text',
 		syntax: '<color>',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
 			'Titles and body text. Adjusted until it reaches 4.5:1 on every surface it sits on.'
 	},
 	{
 		name: '--showfm-muted',
 		syntax: '<color>',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
 			'Secondary text: dates, times, "Powered by". Adjusted until it reaches 4.5:1 on every surface it sits on.'
 	},
 	{
 		name: '--showfm-border',
 		syntax: '<color>',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description: 'Card borders and dividers. Decorative, so it is used as written.'
 	},
 	{
@@ -377,15 +441,23 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 		name: '--showfm-focus',
 		syntax: '<color>',
 		default: 'the accent text',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking'],
 		description:
 			'The keyboard focus ring. Adjusted until it reaches 3:1 on the card, the tint and the controls.'
+	},
+	{
+		name: '--showfm-error',
+		syntax: '<color>',
+		default: "the theme's red (#b3261e or #ff8a80)",
+		on: ['booking'],
+		description:
+			'Text that reports a problem with an answer or a request. Adjusted until it reaches 4.5:1 on the card, the tint and the controls.'
 	},
 	{
 		name: '--showfm-font',
 		syntax: '<family-name>#',
 		default: 'inherit',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
 			"The font. Unset, every element uses the page's font. No font is ever downloaded; the player's heights hold in any font."
 	},
@@ -400,24 +472,25 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 		name: '--showfm-font-scale',
 		syntax: '<number>',
 		default: '1',
-		on: ['episodes', 'transcript'],
+		on: ['episodes', 'transcript', 'booking', 'receipt'],
 		description:
-			"Scales the list's type and the transcript's lines, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
+			"Scales the list's type, the transcript's lines and the booking form's and its thank-you message's type, 0.85 to 1.3. The player, the play button and the mini-player keep their sizes, which their fixed heights need."
 	},
 	{
 		name: '--showfm-radius',
 		syntax: '<length>',
 		default: '14px',
-		on: ['player', 'episodes', 'play', 'transcript'],
+		on: ['player', 'episodes', 'play', 'transcript', 'booking', 'receipt'],
 		description:
-			"Corners of the cards, held to 0 to 28px. Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
+			"Corners of the cards, held to 0 to 28px (16px by default on the booking form and its thank-you message). Artwork follows at 70%. Play buttons and pills stay round; on a play button it rounds the phone mini-player's bar and sheet."
 	},
 	{
 		name: '--showfm-space',
 		syntax: '<number>',
 		default: '1',
-		on: ['episodes'],
-		description: "The list's spacing, 0.85 to 1.4, held there so tap targets keep their size."
+		on: ['episodes', 'booking'],
+		description:
+			"The list's and the booking form's spacing, 0.85 to 1.4, held there so tap targets keep their size."
 	},
 	{
 		name: '--showfm-bottom-offset',
@@ -434,12 +507,20 @@ export const STYLE_HOOK_DESCRIPTIONS = [
 		on: ['episodes', 'transcript'],
 		description:
 			"The height to reserve before the element loads. A list keeps it as its minimum height; a transcript's fallback text scrolls inside it."
+	},
+	{
+		name: '--showfm-booking-wide',
+		syntax: '<length>',
+		default: '960px',
+		on: ['booking'],
+		description:
+			'The width of the booking form from which it uses its wide layout: the details, the calendar and the times side by side. Narrower, it shows one step at a time. Set it inside a media query to switch at a width of the window instead.'
 	}
 ];
 
 /**
  * The hooks one element reads, for its manifest entry.
- * @param {'player' | 'episodes' | 'play' | 'transcript'} element
+ * @param {'player' | 'episodes' | 'play' | 'transcript' | 'booking' | 'receipt'} element
  */
 function cssPropertiesOf(element) {
 	return STYLE_HOOK_DESCRIPTIONS.filter((hook) => hook.on.includes(element)).map((hook) => ({
@@ -544,6 +625,23 @@ export function buildManifest() {
 		transcriptParts,
 		TRANSCRIPT_ATTRIBUTES,
 		TRANSCRIPT_PART_DESCRIPTIONS
+	);
+
+	const bookingMount = readFileSync('src/lib/booking.svelte.ts', 'utf-8');
+	const bookingNames = readListAttributes(bookingMount, 'BOOKING_ATTRIBUTES');
+	const bookingParts = readParts(
+		BOOKING_SOURCES.map((name) => readFileSync(`src/lib/booking/${name}.svelte`, 'utf-8')).join(
+			'\n'
+		)
+	);
+	checkDescribed(bookingNames, bookingParts, BOOKING_ATTRIBUTES, BOOKING_PART_DESCRIPTIONS);
+	const receiptNames = readListAttributes(bookingMount, 'BOOKING_RECEIPT_ATTRIBUTES');
+	const receiptParts = readParts(readFileSync('src/lib/booking/Receipt.svelte', 'utf-8'));
+	checkDescribed(
+		receiptNames,
+		receiptParts,
+		BOOKING_RECEIPT_ATTRIBUTES,
+		BOOKING_RECEIPT_PART_DESCRIPTIONS
 	);
 
 	const hostSources = PLAYER_HOST_SOURCES.map((path) => readFileSync(path, 'utf-8')).join('\n');
@@ -683,6 +781,50 @@ export function buildManifest() {
 							name,
 							description: TRANSCRIPT_PART_DESCRIPTIONS[name]
 						}))
+					},
+					{
+						kind: 'class',
+						name: 'ShowfmBooking',
+						tagName: 'showfm-booking',
+						customElement: true,
+						description:
+							"A show's booking form: a calendar, the times of a day in the visitor's time zone, the link's questions, and a request sent to the host. After a request it shows a confirmation, or a notice with a link to the page the show sends its guests to. Every state it can be in links to the booking page. Its code loads the first time one is on the page. With `load=\"click\"` it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs; it has no facade to press. The visitor's choice of the 12 or 24 hour clock is the one thing it stores, at their press.",
+						attributes: attributesOf(bookingNames, BOOKING_ATTRIBUTES),
+						members: [
+							{
+								kind: 'field',
+								name: 'strings',
+								type: { text: ATTRIBUTES.strings.type },
+								description: ATTRIBUTES.strings.description
+							}
+						],
+						cssProperties: cssPropertiesOf('booking'),
+						cssParts: bookingParts.map((name) => ({
+							name,
+							description: BOOKING_PART_DESCRIPTIONS[name]
+						}))
+					},
+					{
+						kind: 'class',
+						name: 'ShowfmBookingReceipt',
+						tagName: 'showfm-booking-receipt',
+						customElement: true,
+						description:
+							'The thank-you message for the page a show sends its guests to after a booking request. It reads `showfm_receipt` from the address, takes it out of the address, and thanks the guest by first name with what was booked. Without a reference it can read, it shows a general thank-you. It shares its code with the booking form. With `load="click"` it loads no code and asks the booking host nothing until `showfm.load()` runs; it has no facade to press.',
+						attributes: attributesOf(receiptNames, BOOKING_RECEIPT_ATTRIBUTES),
+						members: [
+							{
+								kind: 'field',
+								name: 'strings',
+								type: { text: ATTRIBUTES.strings.type },
+								description: ATTRIBUTES.strings.description
+							}
+						],
+						cssProperties: cssPropertiesOf('receipt'),
+						cssParts: receiptParts.map((name) => ({
+							name,
+							description: BOOKING_RECEIPT_PART_DESCRIPTIONS[name]
+						}))
 					}
 				],
 				exports: [
@@ -710,6 +852,16 @@ export function buildManifest() {
 						kind: 'custom-element-definition',
 						name: 'showfm-transcript',
 						declaration: { name: 'ShowfmTranscript', module: MODULE_PATH }
+					},
+					{
+						kind: 'custom-element-definition',
+						name: 'showfm-booking',
+						declaration: { name: 'ShowfmBooking', module: MODULE_PATH }
+					},
+					{
+						kind: 'custom-element-definition',
+						name: 'showfm-booking-receipt',
+						declaration: { name: 'ShowfmBookingReceipt', module: MODULE_PATH }
 					}
 				]
 			}
