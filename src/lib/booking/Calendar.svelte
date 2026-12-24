@@ -12,6 +12,7 @@
 	import { untrack } from 'svelte';
 	import type { Language } from '../strings.js';
 	import Icon from './Icon.svelte';
+	import { mayTakeFocus } from './focus.js';
 	import type { BookingStrings } from './strings.js';
 	import type { LoadStatus } from './state.svelte.js';
 	import {
@@ -94,6 +95,9 @@
 		const count = turned;
 		turned = 0;
 		untrack(() => {
+			// The days come some time after the key: the focus follows only
+			// from the form or from nothing.
+			if (!grid || !mayTakeFocus(grid)) return;
 			if (entry) return focusDay(entry);
 			// No day to land on: the focus goes to the button that turns the
 			// month the same way, or to the other one at the end of the range.

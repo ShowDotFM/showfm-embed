@@ -29,6 +29,7 @@
 	import TimeSlots from './TimeSlots.svelte';
 	import TimezonePicker from './TimezonePicker.svelte';
 	import { bookingAccentVars } from './colours.js';
+	import { mayTakeFocus } from './focus.js';
 	import { webAddress } from './redirect.js';
 	import { createBooking, type BookingPhase } from './state.svelte.js';
 	import { resolveBookingStrings, type BookingStringKey } from './strings.js';
@@ -155,22 +156,26 @@
 	// Where the keyboard focus goes. The form's state says when
 	// (`booking.focus`) and this is the one place that sends it; nothing
 	// else in the form moves the focus, but the details, which open their
-	// sections first for a field the host names ('invalid').
+	// sections first for a field the host names ('invalid'), and the
+	// calendar, which follows its own keys.
 	//
+	// After the visitor's own press, at once:
 	//   a step opens                        its heading, or the day the visitor came from
 	//   a guest is added or taken away      that guest's row, or the button that adds one
-	//   the check needs the visitor         the check's frame, once, when it is first shown,
-	//                                       if the focus is in the form or on nothing
+	//   "Try again" after a failed check    the details' heading
+	//   the visitor stays on the page       the confirmation's heading
+	//
+	// After an answer, which comes some time after the press (LATE): only
+	// when the focus is in the form or on nothing. A visitor who has gone on
+	// to something else on the page is left there, and the form's status
+	// line still says what it has to say.
+	//   the check needs the visitor         the check's frame, once, when it is first shown
 	//   the request is sent                 the confirmation's heading
 	//   the request is still unanswered     the submit button
-	//   the host refuses the request        the first field it names; else the submit button,
-	//                                       if the focus is on nothing
 	//   a state takes the form's place      the state's heading
-	//   "Try again" after a failed check    the details' heading
-	//
-	// The two moves with an "if" come some time after the visitor's press:
-	// one who has gone on to something else on the page is left there, and
-	// the form's status line still says what it has to say.
+	//   the host refuses the request        the first field it names (in the details); else
+	//                                       the submit button, and that only from nothing
+	//   the keyboard turned the month       a day of the new month (in the calendar)
 	//
 	// A target may be in the page twice, once per layout: the one that shows
 	// takes it.
@@ -187,18 +192,12 @@
 		refused: '.fd-submit',
 		invalid: ''
 	} as const;
+	const LATE = ['check', 'done', 'submit', 'state', 'refused'];
 	$effect(() => {
 		const to = booking.focus?.target;
 		const selector = to && FOCUS[to];
 		if (!selector || !root) return;
-		if (to === 'check' || to === 'refused') {
-			const held = document.activeElement;
-			const nothing = !held || held === document.body || held === document.documentElement;
-			const inForm =
-				to === 'check' &&
-				root.contains((root.getRootNode() as Document | ShadowRoot).activeElement);
-			if (!nothing && !inForm) return;
-		}
+		if (LATE.includes(to) && !mayTakeFocus(root, to !== 'refused')) return;
 		const targets = [...root.querySelectorAll<HTMLElement>(selector)];
 		const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
 		// A state's heading is made to take the focus only when it is sent there.

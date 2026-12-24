@@ -780,6 +780,16 @@ interface State {
 }
 
 /** A link that asks for the check before a request, or requires it. */
+/** A field of the page the form is on, outside the form. */
+async function fieldOfThePage(page: Page) {
+	await page.evaluate(() => {
+		const field = document.createElement('input');
+		field.setAttribute('aria-label', 'Search the site');
+		document.body.prepend(field);
+	});
+	return page.getByRole('textbox', { name: 'Search the site' });
+}
+
 function checking(required: boolean, overrides: Partial<BookingMock> = {}) {
 	const mock = bookingMock(overrides);
 	mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required } };
@@ -1370,6 +1380,56 @@ test.describe('a request the host has not answered', () => {
 		expect(mock.sent).toHaveLength(5);
 		expect(keys(mock).size).toBe(1);
 		expect(mock.sent[4]).toEqual(mock.sent[0]);
+	});
+
+	test('leaves the focus in another field of the page when "Check again" appears, and what is typed lands there', async ({
+		page
+	}) => {
+		const mock = bookingMock({ submit: ['drop', 'drop', 'drop', 'drop', accepted()] });
+		const form = await open(page, { mock });
+		await toDetails(form);
+		await fill(form);
+		await form.getByRole('button', { name: 'Schedule Interview' }).focus();
+		await page.keyboard.press('Enter');
+		await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+		// The visitor goes on to something else on the page while the form asks again.
+		const field = await fieldOfThePage(page);
+		await field.click();
+		await page.keyboard.type('pod');
+		const again = form.getByRole('button', { name: 'Check again' });
+		await expect(async () => {
+			await page.clock.fastForward(6_000);
+			await expect(again).toBeEnabled({ timeout: 500 });
+		}).toPass({ timeout: 15_000 });
+		await expect(form.getByRole('status').filter({ hasText: SENTENCE })).toHaveCount(1);
+		await expect(field).toBeFocused();
+		await page.keyboard.type('cast');
+		await expect(field).toHaveValue('podcast');
+		await expect(again).not.toBeFocused();
+		// The button is still there for them, and sends the same request.
+		await again.click();
+		await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+		expect(mock.sent).toHaveLength(5);
+		expect(keys(mock).size).toBe(1);
+	});
+
+	test('gives "Check again" the focus from elsewhere in the form', async ({ page }) => {
+		const mock = bookingMock({ submit: ['drop', 'drop', 'drop', 'drop', accepted()] });
+		const form = await open(page, { mock });
+		await toDetails(form);
+		await fill(form);
+		await form.getByRole('button', { name: 'Schedule Interview' }).focus();
+		await page.keyboard.press('Enter');
+		await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+		const link = form.getByRole('link', { name: 'Open the booking page' });
+		await link.focus();
+		await expect(link).toBeFocused();
+		const again = form.getByRole('button', { name: 'Check again' });
+		await expect(async () => {
+			await page.clock.fastForward(6_000);
+			await expect(again).toBeEnabled({ timeout: 500 });
+		}).toPass({ timeout: 15_000 });
+		await expect(again).toBeFocused();
 	});
 
 	test('sends it again as it was sent when the page changes language meanwhile', async ({
@@ -2467,16 +2527,6 @@ test.describe('the check before a request is sent', () => {
 			});
 		}
 
-		/** A field of the page the form is on, outside the form. */
-		async function fieldOfThePage(page: Page) {
-			await page.evaluate(() => {
-				const field = document.createElement('input');
-				field.setAttribute('aria-label', 'Search the site');
-				document.body.prepend(field);
-			});
-			return page.getByRole('textbox', { name: 'Search the site' });
-		}
-
 		test('stays in another field of the page when the check is shown, and what is typed lands there', async ({
 			page
 		}) => {
@@ -2531,6 +2581,68 @@ test.describe('the check before a request is sent', () => {
 			await expect(checkFrame(form)).toBeFocused();
 			await page.keyboard.press(tab);
 			await expect(human).toBeFocused();
+		});
+
+		/** A press, then the visitor goes on to a field of the page while the check runs out of sight. */
+		async function movedOn(page: Page, mock: BookingMock) {
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			const field = await fieldOfThePage(page);
+			await field.click();
+			await page.keyboard.type('pod');
+			return { form, field };
+		}
+		/** The focus is still in the page's field, and what is typed lands there. */
+		async function stillThere(page: Page, field: Locator) {
+			await expect(field).toBeFocused();
+			await page.keyboard.type('cast');
+			await expect(field).toHaveValue('podcast');
+		}
+
+		test('stays in another field of the page when the request is accepted, and what is typed lands there', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const { form, field } = await movedOn(page, mock);
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeVisible();
+			await stillThere(page, field);
+			await expect(sentHeading(form)).not.toBeFocused();
+		});
+
+		test('stays in another field of the page when a state takes the form’s place, and what is typed lands there', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'error' }]
+			});
+			const { form, field } = await movedOn(page, mock);
+			await goOn(form, 'Go on');
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			await stillThere(page, field);
+			await expect(form.getByRole('button', { name: 'Try again' })).toBeVisible();
+			expect(mock.sent).toHaveLength(0);
+		});
+
+		test('stays in another field of the page when a refusal names a field, and what is typed lands there', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }],
+				submit: [
+					refusal(400, 'validation_failed', '', {
+						fields: [{ key: 'guest.email', code: 'invalid' }]
+					})
+				]
+			});
+			const { form, field } = await movedOn(page, mock);
+			await goOn(form, 'Go on');
+			const email = form.getByRole('textbox', { name: 'Email' });
+			await expect(email).toHaveAttribute('aria-invalid', 'true');
+			await stillThere(page, field);
+			await expect(email).not.toBeFocused();
 		});
 
 		test('does not go to the check while it is out of sight', async ({ page }) => {

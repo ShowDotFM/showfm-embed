@@ -2070,6 +2070,114 @@ describe('the check before a request is sent', () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(held).toHaveFocus();
 		});
+
+		it('leaves the focus in another field of the page when "Check again" appears, and still says why', async () => {
+			vi.useRealTimers();
+			vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+			await toDetails(bookingMock({ submit: ['drop', 'drop', 'drop', 'drop'] }));
+			await fill();
+			await send();
+			outside = fieldOfThePage();
+			outside.focus();
+			await vi.advanceTimersByTimeAsync(11_000);
+			const again = await screen.findByRole('button', { name: 'Check again' });
+			await formSays(
+				'We could not confirm that your request arrived. Check your connection and try again. Your request will not be sent twice.'
+			);
+			await vi.advanceTimersByTimeAsync(50);
+			expect(outside).toHaveFocus();
+			expect(again).not.toHaveFocus();
+		});
+
+		it('gives "Check again" the focus from the link under the form', async () => {
+			vi.useRealTimers();
+			vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
+			await toDetails(bookingMock({ submit: ['drop', 'drop', 'drop', 'drop'] }));
+			await fill();
+			await send();
+			fallbackLink().focus();
+			await vi.advanceTimersByTimeAsync(11_000);
+			const again = await screen.findByRole('button', { name: 'Check again' });
+			await waitFor(() => expect(again).toHaveFocus());
+		});
+
+		it('leaves the focus in another field of the page when the request is accepted', async () => {
+			await toDetails(bookingMock());
+			await fill();
+			outside = fieldOfThePage();
+			outside.focus();
+			await send();
+			const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(outside).toHaveFocus();
+			expect(heading).not.toHaveFocus();
+		});
+
+		it('leaves the focus in another field of the page when a state takes the form’s place', async () => {
+			await toDetails(checking(true));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			outside = fieldOfThePage();
+			outside.focus();
+			checkSays(frame, 'error');
+			await alertSays(
+				'The security check could not load. Please try again, or use the booking page instead.'
+			);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(outside).toHaveFocus();
+		});
+
+		it('leaves the focus in another field of the page when a refusal names a field', async () => {
+			await toDetails(
+				bookingMock({
+					submit: [
+						refusal(400, 'validation_failed', '', {
+							fields: [{ key: 'guest.email', code: 'invalid' }]
+						})
+					]
+				})
+			);
+			await fill();
+			outside = fieldOfThePage();
+			outside.focus();
+			await send();
+			const email = screen.getByRole('textbox', { name: 'Email' });
+			await waitFor(() => expect(email).toHaveAttribute('aria-invalid', 'true'));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(outside).toHaveFocus();
+			expect(email).not.toHaveFocus();
+		});
+
+		it('sends the focus to the field a refusal names from the link under the form', async () => {
+			await toDetails(
+				bookingMock({
+					submit: [
+						refusal(400, 'validation_failed', '', {
+							fields: [{ key: 'guest.email', code: 'invalid' }]
+						})
+					]
+				})
+			);
+			await fill();
+			fallbackLink().focus();
+			await send();
+			await waitFor(() => expect(screen.getByRole('textbox', { name: 'Email' })).toHaveFocus());
+		});
+
+		it('leaves the focus in another field of the page when the days of a month the keyboard turned to arrive', async () => {
+			const { root } = await open();
+			dayButton(root, '2026-12-22').focus();
+			// The key, and at once the visitor is elsewhere: the days are still on their way.
+			const turned = fireEvent.keyDown(document.activeElement!, { key: 'PageDown', bubbles: true });
+			outside = fieldOfThePage();
+			outside.focus();
+			await turned;
+			await screen.findByRole('heading', { name: 'January 2027' });
+			await waitFor(() => expect(dayButton(root, '2027-01-01')).toBeEnabled());
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(outside).toHaveFocus();
+		});
 	});
 
 	describe('"Try again" after a check that gave no token', () => {
