@@ -16,7 +16,7 @@
  */
 import { untrack } from 'svelte';
 import { formatString, type Language } from '../strings.js';
-import { checkAddress, watchCheck } from './check.js';
+import { CHECK_SHOWN_MS, checkAddress, watchCheck } from './check.js';
 import {
 	bookingOrigin,
 	bookingPageUrl,
@@ -75,7 +75,16 @@ export type BookingView = 'flow' | 'redirect' | 'success';
 
 /** Where the keyboard focus goes after a move between steps. */
 export type BookingFocus =
-	'times' | 'details' | 'day' | 'done' | 'invalid' | 'guest' | 'add-guest' | 'submit';
+	| 'times'
+	| 'details'
+	| 'day'
+	| 'done'
+	| 'invalid'
+	| 'guest'
+	| 'add-guest'
+	| 'submit'
+	| 'state'
+	| 'check';
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
 
@@ -444,6 +453,7 @@ export function createBooking(options: BookingOptions) {
 			selectedSlot = null;
 			slots = [];
 			hasOpenedTimes = false;
+			hostAsks = false;
 			error = '';
 			fieldErrors = {};
 			Object.assign(fields, {
@@ -463,13 +473,21 @@ export function createBooking(options: BookingOptions) {
 	// the booking host's in a frame the form draws while `check` is set; it
 	// stays out of sight unless it needs the visitor. A link that requires
 	// the check sends nothing without its token; one that only asks for it
-	// sends the request all the same.
+	// sends the request all the same. The host's word counts over the
+	// link's: once it has refused a request for want of the check, the
+	// check is required.
 	let check = $state<{ src: string; shown: boolean } | null>(null);
 	let checkFrame: HTMLIFrameElement | null = null;
 	let stopCheck = () => {};
+	let hostAsks = false;
+	/** The last send went without a token. */
+	let bare = true;
+	/** The check has had the keyboard focus since the press of submit. */
+	let inCheck = false;
 	async function checkToken(): Promise<string | null> {
 		const { check: about, show, link } = sent!.data;
-		if (!about.request && !about.required) return null;
+		const required = about.required || hostAsks;
+		if (!about.request && !required) return null;
 		const origin = bookingOrigin(hostOf());
 		const src = checkAddress(about.url, origin, `${show.slug}/${link.slug}`, window.origin);
 		let token: string | null = null;
@@ -478,22 +496,33 @@ export function createBooking(options: BookingOptions) {
 				origin,
 				frame: () => checkFrame?.contentWindow,
 				onInteractive: () => {
-					if (check) check.shown = true;
+					// The keyboard goes to the check when it is first shown.
+					if (!check || check.shown) return;
+					check.shown = true;
+					inCheck = true;
+					moveFocus('check');
 				},
-				wait: options.checkWait
+				wait: options.checkWait,
+				shown: required ? undefined : CHECK_SHOWN_MS
 			});
 			stopCheck = run.stop;
 			check = { src, shown: false };
 			token = await run.token;
 			check = null;
 		}
-		if (!token && about.required) throw new Error('check');
+		if (!token && required) throw new Error('check');
+		return token;
+	}
+	async function tokenFor(): Promise<string | null> {
+		bare = true;
+		const token = await (options.token ?? checkToken)();
+		bare = !token;
 		return token;
 	}
 
 	const submitter = createSubmitter({
 		send: (body) => client.submit(body),
-		token: options.token ?? checkToken,
+		token: tokenFor,
 		delays: options.resendDelays,
 		onResend: () => {
 			sending = 'resolving';
@@ -572,16 +601,18 @@ export function createBooking(options: BookingOptions) {
 		const attempt = sent;
 		error = '';
 		fieldErrors = {};
+		inCheck = false;
 		sending = 'sending';
 		announcement = strings.submitting;
 		const result = await submitter.submit(attempt.request).catch(() => null);
 		announcement = '';
 		if (!result) {
-			// The check this link requires gave no token: nothing was sent, and
-			// the guest is sent to the booking page.
+			// The check this link requires gave no token: nothing was sent. The
+			// form keeps what was typed for "Try again".
 			sent = null;
 			sending = 'idle';
 			failure = 'check';
+			moveFocus('state');
 			return;
 		}
 		if (!result.ok && result.error.uncertain) {
@@ -615,19 +646,23 @@ export function createBooking(options: BookingOptions) {
 		sending = 'idle';
 		if (result.error.code === 'upgrade_required') {
 			failure = 'upgrade';
+			moveFocus('state');
 			return;
 		}
-		if (
-			result.error.code === 'check_required' &&
-			!attempt.data.check.request &&
-			!attempt.data.check.required
-		) {
-			failure = 'check';
-			return;
+		if (result.error.code === 'check_required') {
+			hostAsks = true;
+			if (bare) {
+				failure = 'check';
+				moveFocus('state');
+				return;
+			}
 		}
 		error = bookingErrorMessage(options.strings(), options.language(), result.error);
 		fieldErrors = Object.fromEntries(result.error.fields.map((field) => [field.key, field.code]));
+		// The check has gone, and the focus with it: it goes to the field the
+		// host names, or back to the button under the sentence.
 		if (result.error.fields.length) moveFocus('invalid');
+		else if (inCheck) moveFocus('submit');
 	}
 
 	return {
@@ -750,10 +785,19 @@ export function createBooking(options: BookingOptions) {
 			return null;
 		},
 
-		/** Reads the link again after a state that offers "Try again". */
+		/**
+		 * "Try again" in a state. After a check that gave no token the same
+		 * request goes again, with everything the visitor gave; after any
+		 * other state the link is read again.
+		 */
 		retry() {
+			const again = failure === 'check';
 			failure = null;
-			reload += 1;
+			if (!again) reload += 1;
+			else if (step === 'form') {
+				moveFocus('details');
+				void submit();
+			}
 		},
 		retryDates() {
 			datesStatus = 'loading';

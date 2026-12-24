@@ -1886,6 +1886,8 @@ describe('the check before a request is sent', () => {
 		checkSays(frame, 'interactive');
 		await formSays('Please complete the security check to send your request.');
 		expect(frame.inert).toBe(false);
+		// The keyboard is in the check: the next key goes to it.
+		await waitFor(() => expect(frame).toHaveFocus());
 		expect(frame.parentElement).toHaveAttribute('data-shown');
 		expect(requestLine()).toHaveAttribute('data-wait');
 		// It is the same frame: the check page is not loaded again.
@@ -1961,5 +1963,139 @@ describe('the check before a request is sent', () => {
 		// A link that only asks for the check: the request goes without a token.
 		await waitFor(() => expect(mock.sent).toHaveLength(1));
 		expect('check_token' in mock.sent[0]).toBe(false);
+	});
+
+	it('does not send the focus to the check while it is out of sight', async () => {
+		await toDetails(checking(true));
+		await fill();
+		await send();
+		const frame = await checkFrame();
+		checkSays(frame, 'ready');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(frame).not.toHaveFocus();
+		checkSays(frame, 'token', { token: 'tok-1' });
+		expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+	});
+
+	it('sends the focus to the submit button when the request is refused after the check had it', async () => {
+		const mock = checking(true, [refusal(409, 'session_full')]);
+		await toDetails(mock);
+		await fill();
+		await send();
+		const frame = await checkFrame();
+		checkSays(frame, 'interactive');
+		await waitFor(() => expect(frame).toHaveFocus());
+		checkSays(frame, 'token', { token: 'solved' });
+		await formSays('Sorry, that time has just been taken. Please choose another slot.');
+		const button = screen.getByRole('button', { name: 'Schedule Interview' });
+		await waitFor(() => expect(button).toHaveFocus());
+		expect(document.querySelector('iframe')).toBeNull();
+	});
+
+	describe('"Try again" after a check that gave no token', () => {
+		const COULD_NOT = 'The security check could not load. Please use the booking page instead.';
+		/** A link that requires the check and asks for a phone number. */
+		function requiring() {
+			const mock = checking(true);
+			mock.data = { ...mock.data, link: { ...mock.data.link, collect_phone: true } };
+			return mock;
+		}
+		/** A form whose required check has failed. */
+		async function failed(mock = requiring()) {
+			const rendered = await toDetails(mock);
+			await type(screen.getByRole('textbox', { name: 'Phone' }), '+44 20 7946 0000');
+			await fill();
+			await send();
+			checkSays(await checkFrame(), 'error');
+			await alertSays(COULD_NOT);
+			return { ...rendered, mock };
+		}
+		const stateHeading = () => screen.getByRole('heading', { name: 'Booking Unavailable' });
+
+		it('is a button after the message and before the address and the link, and the state’s heading takes the focus', async () => {
+			const { container } = await failed();
+			await waitFor(() => expect(stateHeading()).toHaveFocus());
+			const again = screen.getByRole('button', { name: 'Try again' });
+			expect(again).toHaveAttribute('type', 'button');
+			expect(
+				[...stateHeading().parentElement!.children].map((part) => part.className.split(' ')[0])
+			).toEqual([
+				'bk-state-mark',
+				'bk-state-title',
+				'bk-state-text',
+				'bk-retry',
+				'bk-state-address'
+			]);
+			expect(
+				again.compareDocumentPosition(fallbackLink()) & Node.DOCUMENT_POSITION_FOLLOWING
+			).toBeTruthy();
+			expect(screen.queryByRole('textbox')).toBeNull();
+			expect(await axe(container)).toHaveNoViolations();
+		});
+
+		it('brings the form back as it was, runs the check again and sends the request', async () => {
+			const { container, mock } = await failed();
+			await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+			const heading = await screen.findByRole('heading', { name: 'Enter your details' });
+			await waitFor(() => expect(heading).toHaveFocus());
+			expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ada Lovelace');
+			expect(screen.getByRole('textbox', { name: 'Email' })).toHaveValue('ada@example.test');
+			expect(screen.getByRole('textbox', { name: 'Phone' })).toHaveValue('+44 20 7946 0000');
+			expect(screen.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+			expect(screen.getByRole('button', { name: BOOKING_EN.submitting })).toBeDisabled();
+			expect(screen.queryByRole('alert')).toBeNull();
+			expect(mock.sent).toEqual([]);
+			const frame = await checkFrame();
+			expect(frame.inert).toBe(true);
+			expect(await axe(container, FRAMES_APART)).toHaveNoViolations();
+
+			checkSays(frame, 'ready');
+			checkSays(frame, 'token', { token: 'tok-2' });
+			expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe('tok-2');
+			expect(mock.sent[0].guest).toMatchObject({
+				name: 'Ada Lovelace',
+				email: 'ada@example.test',
+				phone: '+44 20 7946 0000'
+			});
+		});
+
+		it('shows the state again, with the focus on its heading, when the check fails again', async () => {
+			const { mock } = await failed();
+			await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+			checkSays(await checkFrame(), 'error');
+			await alertSays(COULD_NOT);
+			await waitFor(() => expect(stateHeading()).toHaveFocus());
+			expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+			expect(mock.sent).toEqual([]);
+		});
+
+		it.each([
+			['de', BOOKING_DE],
+			['fr', BOOKING_FR]
+		] as const)('is in the form’s language: %s', async (lang, strings) => {
+			const { rerender } = await failed();
+			await rerender({ lang });
+			expect(screen.getByRole('button', { name: strings.retry })).toBeInTheDocument();
+			expect(strings.retry).not.toBe(BOOKING_EN.retry);
+		});
+
+		it('shows the same state when the booking host refuses a request that went without a token', async () => {
+			const mock = bookingMock({ submit: [refusal(403, 'check_required'), accepted()] });
+			await toDetails(mock);
+			await fill();
+			await send();
+			await alertSays(COULD_NOT);
+			await waitFor(() => expect(stateHeading()).toHaveFocus());
+			await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+			const frame = await checkFrame();
+			checkSays(frame, 'token', { token: 'tok-2' });
+			expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+			expect(mock.sent).toHaveLength(2);
+			expect(mock.sent[1].check_token).toBe('tok-2');
+			expect(mock.sent[1].idempotency_key).toBe(mock.sent[0].idempotency_key);
+		});
 	});
 });

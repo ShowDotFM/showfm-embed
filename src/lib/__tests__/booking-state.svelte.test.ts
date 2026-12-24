@@ -1037,7 +1037,8 @@ describe('a request with no answer', () => {
 
 describe('the check before a request is sent', () => {
 	const PROMPT_FREE = '';
-	/** A link that asks for the check (`observe`) or requires it (`enforce`). */
+	const TAKEN_SENTENCE = 'Sorry, that time has just been taken. Please choose another slot.';
+	/** A link that asks for the check, or requires it. */
 	const asking = (required: boolean, submit: BookingMock['submit'] = [accepted()]) => {
 		const mock = bookingMock({ submit });
 		mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required } };
@@ -1070,9 +1071,15 @@ describe('the check before a request is sent', () => {
 			})
 		);
 	}
-	/** A form at the details, filled in, whose submit has been pressed. */
+	/** A wait for the check page short enough for a test to sit out. */
+	const SOON = { checkWait: 40 };
+	/**
+	 * A form at the details, filled in, whose submit has been pressed. The
+	 * check page has a minute to start, so no test is a race with it: one
+	 * that means the time to run out gives `SOON`.
+	 */
 	async function pressed(mock: BookingMock, options: Partial<BookingOptions> = {}) {
-		const started = await start(mock, { checkWait: 40, ...options });
+		const started = await start(mock, { checkWait: 60_000, ...options });
 		await toDetails(started);
 		fill(started.booking);
 		const done = started.booking.submit();
@@ -1130,8 +1137,10 @@ describe('the check before a request is sent', () => {
 		const { frame } = draw(booking);
 		says(frame, 'ready');
 		expect(booking.check?.shown).toBe(false);
+		expect(booking.focus?.target).toBe('details');
 		says(frame, 'interactive');
 		expect(booking.check?.shown).toBe(true);
+		expect(booking.focus?.target).toBe('check');
 		// The visitor can take as long as they need.
 		await wait(120);
 		expect(booking.sending).toBe('sending');
@@ -1141,11 +1150,98 @@ describe('the check before a request is sent', () => {
 		expect(mock.sent[0].check_token).toBe('solved');
 		expect(booking.check).toBeNull();
 		expect(booking.view).toBe('success');
+		expect(booking.focus?.target).toBe('done');
+	});
+
+	describe('where the focus goes around a check that needs the visitor', () => {
+		it('sends it to the check once, when the frame is first shown', async () => {
+			const { booking, done } = await pressed(asking(true));
+			const { frame } = draw(booking);
+			says(frame, 'interactive');
+			const sent = booking.focus;
+			expect(sent?.target).toBe('check');
+			// The check asks again: the visitor is in it already.
+			says(frame, 'expired');
+			says(frame, 'interactive');
+			expect(booking.focus).toBe(sent);
+			says(frame, 'token', { token: 'solved' });
+			await done;
+		});
+
+		it('leaves it where it was while the check stays out of sight', async () => {
+			const { booking, done } = await pressed(asking(true));
+			const before = booking.focus;
+			const { frame } = draw(booking);
+			says(frame, 'ready');
+			says(frame, 'token', { token: 'tok-1' });
+			await done;
+			expect(before?.target).toBe('details');
+			expect(booking.focus?.target).toBe('done');
+		});
+
+		it('sends it to the submit button when the booking host then refuses the request with a sentence', async () => {
+			const { booking, done } = await pressed(asking(true, [refusal(409, 'session_full')]), {
+				checkWait: 60_000
+			});
+			const { frame } = draw(booking);
+			says(frame, 'interactive');
+			says(frame, 'token', { token: 'solved' });
+			await done;
+			expect(booking.error).toBe(TAKEN_SENTENCE);
+			expect(booking.sending).toBe('idle');
+			expect(booking.focus?.target).toBe('submit');
+		});
+
+		it('leaves it alone on a refusal when the check never had it', async () => {
+			const { booking, done } = await pressed(asking(true, [refusal(409, 'session_full')]), {
+				checkWait: 60_000
+			});
+			const before = booking.focus;
+			const { frame } = draw(booking);
+			says(frame, 'token', { token: 'tok-1' });
+			await done;
+			expect(booking.error).toBe(TAKEN_SENTENCE);
+			expect(booking.focus).toBe(before);
+		});
+
+		it('sends it to the field the booking host names, as after any refusal', async () => {
+			const { booking, done } = await pressed(
+				asking(true, [
+					refusal(400, 'validation_failed', '', {
+						fields: [{ key: 'guest.email', code: 'invalid' }]
+					})
+				])
+			);
+			const { frame } = draw(booking);
+			says(frame, 'interactive');
+			says(frame, 'token', { token: 'solved' });
+			await done;
+			expect(booking.focus?.target).toBe('invalid');
+		});
+
+		it('sends it to the submit button on the next press too only if the check has it again', async () => {
+			const { booking, done } = await pressed(
+				asking(true, [refusal(409, 'session_full'), refusal(409, 'session_full')])
+			);
+			const first = draw(booking);
+			says(first.frame, 'interactive');
+			says(first.frame, 'token', { token: 'solved' });
+			await done;
+			expect(booking.focus?.target).toBe('submit');
+			const after = booking.focus;
+			first.gone();
+
+			const again = booking.submit();
+			await settle();
+			says(draw(booking).frame, 'token', { token: 'tok-2' });
+			await again;
+			expect(booking.focus).toBe(after);
+		});
 	});
 
 	describe('a link that only asks for the check', () => {
 		it('sends the request without a token when the check page is not ready in time', async () => {
-			const { booking, mock, done } = await pressed(asking(false));
+			const { booking, mock, done } = await pressed(asking(false), SOON);
 			draw(booking);
 			await done;
 			expect(mock.sent).toHaveLength(1);
@@ -1160,7 +1256,7 @@ describe('the check before a request is sent', () => {
 		])(
 			'sends the request without a token when the check page reports an error %s',
 			async (_name, ready) => {
-				const { booking, mock, done } = await pressed(asking(false), { checkWait: 60_000 });
+				const { booking, mock, done } = await pressed(asking(false));
 				const { frame } = draw(booking);
 				if (ready) says(frame, 'ready');
 				says(frame, 'error');
@@ -1172,7 +1268,7 @@ describe('the check before a request is sent', () => {
 		);
 
 		it('sends the request without a token when the form has no frame to put the check in', async () => {
-			const { booking, mock, done } = await pressed(asking(false));
+			const { booking, mock, done } = await pressed(asking(false), SOON);
 			await done;
 			expect(mock.sent).toHaveLength(1);
 			expect(booking.view).toBe('success');
@@ -1184,7 +1280,7 @@ describe('the check before a request is sent', () => {
 				...mock.data,
 				check: { ...mock.data.check, url: 'https://check.example.test/embed/check' }
 			};
-			const { booking, done } = await pressed(mock, { checkWait: 60_000 });
+			const { booking, done } = await pressed(mock);
 			expect(booking.check).toBeNull();
 			await done;
 			expect(mock.sent).toHaveLength(1);
@@ -1206,7 +1302,7 @@ describe('the check before a request is sent', () => {
 		}
 
 		it('sends nothing and points to the booking page when the check page is not ready in time', async () => {
-			const started = await pressed(asking(true));
+			const started = await pressed(asking(true), SOON);
 			draw(started.booking);
 			await refusedByTheCheck(started);
 		});
@@ -1217,7 +1313,7 @@ describe('the check before a request is sent', () => {
 		])(
 			'sends nothing and points to the booking page when the check page reports an error %s',
 			async (_name, ready) => {
-				const started = await pressed(asking(true), { checkWait: 60_000 });
+				const started = await pressed(asking(true));
 				const { frame } = draw(started.booking);
 				if (ready) says(frame, 'ready');
 				says(frame, 'error');
@@ -1226,7 +1322,7 @@ describe('the check before a request is sent', () => {
 		);
 
 		it('sends nothing and points to the booking page when the form has no frame to put the check in', async () => {
-			await refusedByTheCheck(await pressed(asking(true)));
+			await refusedByTheCheck(await pressed(asking(true), SOON));
 		});
 
 		it('sends nothing and points to the booking page when the check page is not the booking host’s', async () => {
@@ -1235,13 +1331,13 @@ describe('the check before a request is sent', () => {
 				...mock.data,
 				check: { ...mock.data.check, url: 'https://check.example.test/embed/check' }
 			};
-			const started = await pressed(mock, { checkWait: 60_000 });
+			const started = await pressed(mock);
 			expect(started.booking.check).toBeNull();
 			await refusedByTheCheck(started);
 		});
 
 		it('sends nothing and points to the booking page when the frame goes while the check is running', async () => {
-			const started = await pressed(asking(true), { checkWait: 60_000 });
+			const started = await pressed(asking(true));
 			const { frame, gone } = draw(started.booking);
 			says(frame, 'ready');
 			gone();
@@ -1251,7 +1347,7 @@ describe('the check before a request is sent', () => {
 		it('requires it even when the link’s data says the check is not asked for', async () => {
 			const mock = asking(true);
 			mock.data = { ...mock.data, check: { ...mock.data.check, request: false } };
-			const started = await pressed(mock);
+			const started = await pressed(mock, SOON);
 			expect(started.booking.check).not.toBeNull();
 			draw(started.booking);
 			await refusedByTheCheck(started);
@@ -1259,7 +1355,7 @@ describe('the check before a request is sent', () => {
 	});
 
 	it('takes no token from a message that is not the check page’s', async () => {
-		const { booking, mock, done } = await pressed(asking(true), { checkWait: 60_000 });
+		const { booking, mock, done } = await pressed(asking(true));
 		const { frame } = draw(booking);
 		const other = document.body.appendChild(document.createElement('iframe'));
 		frames.push(other);
@@ -1411,6 +1507,399 @@ describe('the check before a request is sent', () => {
 		fill(started.booking);
 		await started.booking.submit();
 		expect(started.booking.phase).toBe('check');
+		expect(started.booking.focus?.target).toBe('state');
+	});
+
+	describe('the time a check has', () => {
+		/** Lets `milliseconds` pass, and what they set off happen. */
+		async function pass(milliseconds: number) {
+			await vi.advanceTimersByTimeAsync(milliseconds);
+			flushSync();
+		}
+		/** A form whose submit is pressed and whose check page is in its frame. Every timer is counted from the press. */
+		async function timed(mock: BookingMock) {
+			const started = await start(mock);
+			await toDetails(started);
+			fill(started.booking);
+			vi.useFakeTimers({ now: NOW });
+			let settled = false;
+			void started.booking.submit().then(() => (settled = true));
+			await pass(0);
+			return { ...started, ...draw(started.booking), settled: () => settled };
+		}
+		const waiting = (booking: Booking) =>
+			booking.phase === 'ready' && booking.sending === 'sending' && booking.check !== null;
+
+		describe('for a link that requires the check', () => {
+			it('gives a check that has started 20 seconds to answer, and then sends nothing', async () => {
+				const { booking, mock, frame } = await timed(asking(true));
+				await pass(6_000);
+				says(frame, 'ready');
+				await pass(19_999);
+				expect(waiting(booking)).toBe(true);
+				expect(booking.locked).toBe(true);
+				await pass(1);
+				expect(mock.sent).toEqual([]);
+				expect(booking.phase).toBe('check');
+				expect(booking.locked).toBe(false);
+				expect(booking.check).toBeNull();
+				expect(booking.focus?.target).toBe('state');
+			});
+
+			it('gives the visitor as long as it takes once the frame is shown', async () => {
+				const { booking, mock, frame, settled } = await timed(asking(true));
+				says(frame, 'ready');
+				await pass(3_000);
+				says(frame, 'interactive');
+				await pass(600_000);
+				says(frame, 'expired');
+				await pass(600_000);
+				expect(waiting(booking)).toBe(true);
+				expect(booking.check?.shown).toBe(true);
+				expect(mock.sent).toEqual([]);
+				says(frame, 'token', { token: 'solved' });
+				await pass(0);
+				expect(settled()).toBe(true);
+				expect(mock.sent).toHaveLength(1);
+				expect(mock.sent[0].check_token).toBe('solved');
+				expect(booking.view).toBe('success');
+			});
+
+			it('counts a check that asks for the visitor as started, though it never said it was ready', async () => {
+				const { booking, mock, frame } = await timed(asking(true));
+				await pass(9_000);
+				says(frame, 'interactive');
+				await pass(600_000);
+				expect(waiting(booking)).toBe(true);
+				expect(booking.check?.shown).toBe(true);
+				expect(mock.sent).toEqual([]);
+			});
+
+			it('takes nothing from the check page after the 20 seconds', async () => {
+				const { booking, mock, frame } = await timed(asking(true));
+				says(frame, 'ready');
+				await pass(20_000);
+				expect(booking.phase).toBe('check');
+				says(frame, 'interactive');
+				says(frame, 'token', { token: 'too late' });
+				await pass(60_000);
+				expect(mock.sent).toEqual([]);
+				expect(booking.phase).toBe('check');
+				expect(booking.check).toBeNull();
+				expect(booking.sending).toBe('idle');
+			});
+		});
+
+		describe('for a link that only asks for the check', () => {
+			it('gives a check that has started 20 seconds to answer, and then sends without a token', async () => {
+				const { booking, mock, frame, settled } = await timed(asking(false));
+				await pass(6_000);
+				says(frame, 'ready');
+				await pass(19_999);
+				expect(waiting(booking)).toBe(true);
+				expect(mock.sent).toEqual([]);
+				await pass(1);
+				expect(settled()).toBe(true);
+				expect(mock.sent).toHaveLength(1);
+				expect('check_token' in mock.sent[0]).toBe(false);
+				expect(booking.check).toBeNull();
+				expect(booking.view).toBe('success');
+			});
+
+			it('gives the visitor 30 seconds once the frame is shown, then puts it away and sends without a token', async () => {
+				const { booking, mock, frame, settled } = await timed(asking(false));
+				says(frame, 'ready');
+				await pass(19_000);
+				says(frame, 'interactive');
+				await pass(29_999);
+				expect(waiting(booking)).toBe(true);
+				expect(booking.check?.shown).toBe(true);
+				expect(mock.sent).toEqual([]);
+				await pass(1);
+				expect(settled()).toBe(true);
+				expect(booking.check).toBeNull();
+				expect(mock.sent).toHaveLength(1);
+				expect('check_token' in mock.sent[0]).toBe(false);
+				expect(booking.view).toBe('success');
+			});
+
+			it('sends the token of a visitor who passes the check inside the 30 seconds', async () => {
+				const { booking, mock, frame } = await timed(asking(false));
+				says(frame, 'ready');
+				says(frame, 'interactive');
+				await pass(29_999);
+				says(frame, 'token', { token: 'in time' });
+				await pass(60_000);
+				expect(mock.sent).toHaveLength(1);
+				expect(mock.sent[0].check_token).toBe('in time');
+				expect(booking.view).toBe('success');
+			});
+
+			it.each([
+				['20 seconds after it started', false],
+				['30 seconds after the frame was shown', true]
+			])('takes nothing from the check page %s', async (_name, shown) => {
+				const { booking, mock, frame } = await timed(asking(false));
+				says(frame, 'ready');
+				if (shown) says(frame, 'interactive');
+				await pass(shown ? 30_000 : 20_000);
+				expect(mock.sent).toHaveLength(1);
+				says(frame, 'interactive');
+				says(frame, 'token', { token: 'too late' });
+				await pass(60_000);
+				expect(mock.sent).toHaveLength(1);
+				expect('check_token' in mock.sent[0]).toBe(false);
+				expect(booking.check).toBeNull();
+				expect(booking.view).toBe('success');
+			});
+		});
+	});
+
+	describe('"Try again" after a check that gave no token', () => {
+		/** A form whose required check has failed: nothing is sent and the check state shows. */
+		async function failed(submit: BookingMock['submit'] = [accepted()]) {
+			const started = await pressed(asking(true, submit));
+			says(draw(started.booking).frame, 'error');
+			await started.done;
+			expect(started.booking.phase).toBe('check');
+			expect(started.mock.sent).toEqual([]);
+			return started;
+		}
+
+		it('sends the focus to the state, and keeps everything the visitor gave', async () => {
+			const { booking } = await failed();
+			expect(booking.focus?.target).toBe('state');
+			expect(booking.fields.name).toBe('Ada Lovelace');
+			expect(booking.fields.legal).toBe(true);
+			expect(booking.selectedSlot).not.toBeNull();
+			expect(booking.step).toBe('form');
+		});
+
+		it('shows the form again, runs the check again, and sends the request as it was', async () => {
+			const { booking, mock } = await failed();
+			const slot = booking.selectedSlot;
+			booking.retry();
+			await settle();
+			expect(booking.phase).toBe('ready');
+			expect(booking.step).toBe('form');
+			expect(booking.focus?.target).toBe('details');
+			expect(booking.sending).toBe('sending');
+			expect(booking.locked).toBe(true);
+			expect(booking.announcement).toBe(BOOKING_EN.submitting);
+			expect(booking.check).toEqual({
+				src: expect.stringContaining(`${BOOKING_ORIGIN}/embed/check?link=`),
+				shown: false
+			});
+			expect(mock.sent).toEqual([]);
+			says(draw(booking).frame, 'token', { token: 'tok-2' });
+			await settle();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe('tok-2');
+			expect(mock.sent[0].start_time).toBe(slot!.start);
+			expect(mock.sent[0].guest).toMatchObject({ name: 'Ada Lovelace' });
+			expect(booking.view).toBe('success');
+		});
+
+		it('reads the link and the day’s times no more; only the month’s open days, as after any state', async () => {
+			const { booking, mock } = await failed();
+			const reads = [...mock.requests];
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'token', { token: 'tok-2' });
+			await settle();
+			const month = reads.find((request) => request.includes('/availability/month'));
+			expect(mock.requests).toEqual([...reads, month, 'POST /api/embed/v1/requests']);
+		});
+
+		it('shows the state again, and still sends nothing, when the check fails again', async () => {
+			const { booking, mock } = await failed();
+			for (let turn = 0; turn < 2; turn++) {
+				booking.retry();
+				await settle();
+				expect(booking.phase).toBe('ready');
+				says(draw(booking).frame, 'error');
+				await settle();
+				expect(booking.phase).toBe('check');
+				expect(booking.focus?.target).toBe('state');
+				expect(booking.sending).toBe('idle');
+				expect(mock.sent).toEqual([]);
+			}
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'token', { token: 'tok-4' });
+			await settle();
+			expect(mock.sent).toHaveLength(1);
+			expect(booking.view).toBe('success');
+		});
+
+		it('does nothing while its request is on the way', async () => {
+			const { booking, mock } = await failed();
+			booking.retry();
+			booking.retry();
+			await settle();
+			const { frame } = draw(booking);
+			booking.retry();
+			await settle();
+			says(frame, 'token', { token: 'tok-2' });
+			await settle();
+			expect(mock.sent).toHaveLength(1);
+			expect(booking.view).toBe('success');
+		});
+
+		it('only shows the form when the page has named another link meanwhile', async () => {
+			let given = $state.raw(asking(true).data);
+			const mock = asking(true);
+			const started = await start(mock, { checkWait: 60_000, initial: () => given });
+			await toDetails(started);
+			fill(started.booking);
+			const done = started.booking.submit();
+			await settle();
+			says(draw(started.booking).frame, 'error');
+			await done;
+			expect(started.booking.phase).toBe('check');
+
+			given = { ...given, link: { ...given.link, slug: 'another-link' } };
+			await settle();
+			started.booking.retry();
+			await settle();
+			expect(started.booking.phase).toBe('ready');
+			expect(started.booking.step).toBe('calendar');
+			expect(started.booking.sending).toBe('idle');
+			expect(started.booking.check).toBeNull();
+			expect(started.booking.error).toBe('');
+			expect(started.booking.focus?.target).toBe('state');
+			expect(mock.sent).toEqual([]);
+		});
+	});
+
+	describe('a request the booking host refuses for want of the check', () => {
+		/** A request that went unanswered with its token, and again without one, to the host's refusal. */
+		async function refusedBare(more: BookingMock['submit'] = [accepted()]) {
+			const started = await pressed(
+				asking(true, ['drop', refusal(403, 'check_required'), ...more])
+			);
+			const first = draw(started.booking);
+			says(first.frame, 'token', { token: 'tok-1' });
+			await settle();
+			first.gone();
+			says(draw(started.booking).frame, 'error');
+			await started.done;
+			return started;
+		}
+
+		it('shows the check state, not a sentence in the form, when the request went without a token', async () => {
+			const { booking, mock } = await refusedBare();
+			expect(mock.sent).toHaveLength(2);
+			expect('check_token' in mock.sent[1]).toBe(false);
+			expect(booking.phase).toBe('check');
+			expect(booking.error).toBe('');
+			expect(booking.sending).toBe('idle');
+			expect(booking.focus?.target).toBe('state');
+			expect(booking.fields.name).toBe('Ada Lovelace');
+		});
+
+		it('sends it again from "Try again" under the same key, once the check has passed', async () => {
+			const { booking, mock } = await refusedBare();
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'token', { token: 'tok-3' });
+			await settle();
+			expect(mock.sent).toHaveLength(3);
+			expect(mock.sent[2].check_token).toBe('tok-3');
+			expect(new Set(mock.sent.map((body) => body.idempotency_key)).size).toBe(1);
+			expect({ ...mock.sent[2], check_token: 'tok-1' }).toEqual(mock.sent[0]);
+			expect(booking.view).toBe('success');
+		});
+
+		it('sends nothing more from "Try again" while the check fails', async () => {
+			const { booking, mock } = await refusedBare();
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'error');
+			await settle();
+			expect(mock.sent).toHaveLength(2);
+			expect(booking.phase).toBe('check');
+		});
+
+		it('runs the check from "Try again" when the link’s data did not name one, and requires it', async () => {
+			const started = await start(
+				bookingMock({ submit: [refusal(403, 'check_required'), accepted()] })
+			);
+			await toDetails(started);
+			fill(started.booking);
+			const { booking, mock } = started;
+			await booking.submit();
+			expect(booking.phase).toBe('check');
+			expect(mock.sent).toHaveLength(1);
+
+			booking.retry();
+			await settle();
+			expect(booking.check).not.toBeNull();
+			says(draw(booking).frame, 'error');
+			await settle();
+			expect(booking.phase).toBe('check');
+			expect(mock.sent).toHaveLength(1);
+
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'token', { token: 'tok-3' });
+			await settle();
+			expect(mock.sent).toHaveLength(2);
+			expect(mock.sent[1].check_token).toBe('tok-3');
+			expect(mock.sent[1].idempotency_key).toBe(mock.sent[0].idempotency_key);
+			expect(booking.view).toBe('success');
+		});
+
+		it('requires the check from then on for a link that only asked for it', async () => {
+			const started = await pressed(asking(false, [refusal(403, 'check_required'), accepted()]), {
+				checkWait: 60_000
+			});
+			const { booking, mock } = started;
+			says(draw(booking).frame, 'error');
+			await started.done;
+			expect(mock.sent).toHaveLength(1);
+			expect(booking.phase).toBe('check');
+
+			booking.retry();
+			await settle();
+			says(draw(booking).frame, 'error');
+			await settle();
+			expect(mock.sent).toHaveLength(1);
+			expect(booking.phase).toBe('check');
+		});
+
+		it('asks nothing of another link because this one’s host asked', async () => {
+			let named = $state('test-signal/guest-interview');
+			const started = await start(
+				bookingMock({ submit: [refusal(403, 'check_required'), accepted()] }),
+				{ checkWait: 60_000, link: () => named }
+			);
+			await toDetails(started);
+			fill(started.booking);
+			const { booking, mock } = started;
+			await booking.submit();
+			expect(booking.phase).toBe('check');
+
+			named = 'test-signal/another-link';
+			await settle();
+			expect(booking.phase).toBe('ready');
+			await toDetails(started);
+			fill(booking);
+			await booking.submit();
+			expect(booking.check).toBeNull();
+			expect(mock.sent).toHaveLength(2);
+			expect('check_token' in mock.sent[1]).toBe(false);
+			expect(booking.view).toBe('success');
+		});
+	});
+
+	it('sends the focus to the state when the booking host asks for a newer form', async () => {
+		const started = await start(bookingMock({ submit: [refusal(426, 'upgrade_required')] }));
+		await toDetails(started);
+		fill(started.booking);
+		await started.booking.submit();
+		expect(started.booking.phase).toBe('upgrade');
+		expect(started.booking.focus?.target).toBe('state');
 	});
 });
 

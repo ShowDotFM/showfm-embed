@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHECK_READY_MS, checkAddress, watchCheck } from '../booking/check';
+import {
+	CHECK_ANSWER_MS,
+	CHECK_READY_MS,
+	CHECK_SHOWN_MS,
+	checkAddress,
+	watchCheck
+} from '../booking/check';
 
 const HOST = 'https://book.show.fm';
 const PAGE = 'https://www.example.test';
@@ -30,9 +36,34 @@ describe('the address of the check page', () => {
 		['another scheme', 'http://book.show.fm/embed/check'],
 		['a path alone', '/embed/check'],
 		['nothing', ''],
-		['a script address', 'javascript:alert(1)']
+		['a script address', 'javascript:alert(1)'],
+		[
+			'a blob of the booking host’s',
+			'blob:https://book.show.fm/0d9f1c62-5a6b-4c3e-9f6a-2b7e8d1c4a55'
+		]
 	])('is none when the check page is %s', (_name, url) => {
 		expect(checkAddress(url, HOST, 'a/b', PAGE)).toBeNull();
+	});
+
+	it('is a web address: a blob made on the booking host’s own origin has that origin and is still none', () => {
+		const blob = 'blob:https://book.show.fm/0d9f1c62-5a6b-4c3e-9f6a-2b7e8d1c4a55';
+		expect(new URL(blob).origin).toBe(HOST);
+		expect(checkAddress(blob, HOST, 'a/b', PAGE)).toBeNull();
+	});
+
+	it('carries no user or password into the frame’s address', () => {
+		const address = checkAddress(
+			'https://someone:secret@book.show.fm/embed/check',
+			HOST,
+			'a/b',
+			PAGE
+		);
+		const url = new URL(address!);
+		expect(url.username).toBe('');
+		expect(url.password).toBe('');
+		expect(address).not.toMatch(/someone|secret|@/);
+		expect(url.origin + url.pathname).toBe(`${HOST}/embed/check`);
+		expect([...url.searchParams.keys()]).toEqual(['link', 'origin', 'contract']);
 	});
 
 	it('goes by the booking host the form was given', () => {
@@ -78,12 +109,13 @@ describe('the messages of the check page', () => {
 		...more
 	});
 
-	function watch(wait?: number) {
+	function watch(wait?: number, shown?: number) {
 		const run = watchCheck({
 			origin: HOST,
 			frame: () => frame.contentWindow,
 			onInteractive: interactive,
-			wait
+			wait,
+			shown
 		});
 		let result: string | null | undefined;
 		void run.token.then((token) => (result = token));
@@ -123,14 +155,146 @@ describe('the messages of the check page', () => {
 		expect(await check.result()).toBeNull();
 	});
 
-	it('waits past 10 seconds once the check page is ready', async () => {
+	it('waits past 10 seconds once the check page is ready, and takes a token then', async () => {
 		const check = watch();
 		await vi.advanceTimersByTimeAsync(9_000);
 		post(message('ready'));
-		await vi.advanceTimersByTimeAsync(60_000);
+		await vi.advanceTimersByTimeAsync(19_000);
 		expect(await check.result()).toBeUndefined();
 		post(message('token', { token: 'late' }));
 		expect(await check.result()).toBe('late');
+	});
+
+	describe('once the check page is ready', () => {
+		it('fails when 20 seconds pass with no answer', async () => {
+			const check = watch();
+			expect(CHECK_ANSWER_MS).toBe(20_000);
+			await vi.advanceTimersByTimeAsync(4_000);
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(19_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('counts the 20 seconds from the first "ready", whatever is said after', async () => {
+			const check = watch();
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(15_000);
+			post(message('ready'));
+			post(message('expired'));
+			post(message('something else'));
+			await vi.advanceTimersByTimeAsync(4_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('does not use the wait it was given for "ready" as the time to answer', async () => {
+			const check = watch(50);
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(19_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('hears nothing more once the 20 seconds have passed', async () => {
+			const check = watch();
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(await check.result()).toBeNull();
+			post(message('interactive'));
+			post(message('token', { token: 'too late' }));
+			expect(await check.result()).toBeNull();
+			expect(interactive).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('once the check needs the visitor', () => {
+		it('has started, though it never said it was ready: the 10 seconds end', async () => {
+			const check = watch();
+			await vi.advanceTimersByTimeAsync(9_000);
+			post(message('interactive'));
+			expect(interactive).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(await check.result()).toBeUndefined();
+			post(message('token', { token: 'solved' }));
+			expect(await check.result()).toBe('solved');
+		});
+
+		it('waits as long as it takes when it is given no time', async () => {
+			const check = watch();
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(5_000);
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(600_000);
+			post(message('expired'));
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(await check.result()).toBeUndefined();
+			post(message('token', { token: 'solved' }));
+			expect(await check.result()).toBe('solved');
+		});
+
+		it('fails after the time it is given, counted from when the frame is shown', async () => {
+			const check = watch(undefined, CHECK_SHOWN_MS);
+			expect(CHECK_SHOWN_MS).toBe(30_000);
+			post(message('ready'));
+			await vi.advanceTimersByTimeAsync(19_000);
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(29_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('takes a token that comes inside the time it is given', async () => {
+			const check = watch(undefined, CHECK_SHOWN_MS);
+			post(message('ready'));
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(29_999);
+			post(message('token', { token: 'in time' }));
+			expect(await check.result()).toBe('in time');
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await check.result()).toBe('in time');
+		});
+
+		it('does not start the time again when the check asks for the visitor again', async () => {
+			const check = watch(undefined, CHECK_SHOWN_MS);
+			post(message('ready'));
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(25_000);
+			post(message('expired'));
+			post(message('ready'));
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(4_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('gives the visitor the time when the check asks before it says it is ready', async () => {
+			const check = watch(undefined, CHECK_SHOWN_MS);
+			await vi.advanceTimersByTimeAsync(9_000);
+			post(message('interactive'));
+			expect(interactive).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(29_999);
+			expect(await check.result()).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await check.result()).toBeNull();
+		});
+
+		it('hears nothing more once the time has passed', async () => {
+			const check = watch(undefined, CHECK_SHOWN_MS);
+			post(message('ready'));
+			post(message('interactive'));
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(await check.result()).toBeNull();
+			post(message('token', { token: 'too late' }));
+			post(message('interactive'));
+			expect(await check.result()).toBeNull();
+			expect(interactive).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it('says when the check needs the visitor, and then takes the token', async () => {

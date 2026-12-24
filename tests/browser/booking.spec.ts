@@ -779,7 +779,7 @@ interface State {
 	link?: string;
 }
 
-/** A link that asks for the check before a request (`observe`), or requires it (`enforce`). */
+/** A link that asks for the check before a request, or requires it. */
 function checking(required: boolean, overrides: Partial<BookingMock> = {}) {
 	const mock = bookingMock(overrides);
 	mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required } };
@@ -979,6 +979,7 @@ const STATES: Record<string, State> = {
 		reach: async (form) => {
 			await refusedWith([])(form);
 			await expect(form.getByRole('alert')).toContainText('The security check could not load.');
+			await expect(form.getByRole('button', { name: 'Try again' })).toBeVisible();
 			await expect(form.getByText(PAGE_URL, { exact: true })).toBeVisible();
 		}
 	},
@@ -1990,6 +1991,62 @@ test.describe('the check before a request is sent', () => {
 			expect(mock.sent).toHaveLength(1);
 			expect('check_token' in mock.sent[0]).toBe(false);
 		});
+
+		test('sends the request without a token when a check that has started does not answer in 20 seconds, and not before', async ({
+			page
+		}) => {
+			const mock = checking(false, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			await page.clock.fastForward(19_000);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			expect(mock.sent).toEqual([]);
+			await page.clock.fastForward(1_100);
+			await expect(sentHeading(form)).toBeVisible();
+			await expect(checkFrame(form)).toHaveCount(0);
+			expect(mock.sent).toHaveLength(1);
+			expect('check_token' in mock.sent[0]).toBe(false);
+		});
+
+		test('gives the visitor 30 seconds with the check, then puts it away and sends the request without a token', async ({
+			page
+		}) => {
+			const mock = checking(false, {
+				check: [{ say: 'ready' }, { say: 'interactive' }, { press: 'I am human' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock);
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(human).toBeVisible();
+			await expect(form.getByRole('status').filter({ hasText: PROMPT })).toBeVisible();
+			await page.clock.fastForward(29_000);
+			await expect(human).toBeVisible();
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			expect(mock.sent).toEqual([]);
+			await page.clock.fastForward(1_100);
+			await expect(sentHeading(form)).toBeVisible();
+			await expect(checkFrame(form)).toHaveCount(0);
+			expect(mock.sent).toHaveLength(1);
+			expect('check_token' in mock.sent[0]).toBe(false);
+		});
+
+		test('sends the token of a visitor who passes the check inside the 30 seconds', async ({
+			page
+		}) => {
+			const mock = checking(false, {
+				check: [{ say: 'ready' }, { say: 'interactive' }, { press: 'I am human' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock);
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(human).toBeVisible();
+			await page.clock.fastForward(29_000);
+			await human.click();
+			await expect(sentHeading(form)).toBeVisible();
+			await page.clock.fastForward(60_000);
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
 	});
 
 	test.describe('a link that requires the check', () => {
@@ -2032,12 +2089,147 @@ test.describe('the check before a request is sent', () => {
 			});
 			const form = await pressed(page, mock);
 			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
-			await page.clock.fastForward(60_000);
+			await page.clock.fastForward(19_000);
 			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
 			await expect(form.getByRole('alert')).toHaveCount(0);
 			await goOn(form, 'Go on');
 			await expect(sentHeading(form)).toBeVisible();
 			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+
+		test('sends nothing and shows the message and the link when a check that has started does not answer in 20 seconds', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			await page.clock.fastForward(19_000);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await page.clock.fastForward(1_100);
+			await couldNotLoad(form, mock);
+			await expect(form.getByRole('button', { name: 'Try again' })).toBeVisible();
+		});
+
+		test('gives the visitor as long as it takes once the check is shown', async ({ page }) => {
+			const mock = checking(true, {
+				check: [
+					{ say: 'ready' },
+					{ say: 'interactive' },
+					{ press: 'I am human' },
+					{ say: 'expired' },
+					{ press: 'I am human' },
+					{ say: 'token' }
+				]
+			});
+			const form = await pressed(page, mock);
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(human).toBeVisible();
+			await page.clock.fastForward(600_000);
+			await human.click();
+			await page.clock.fastForward(600_000);
+			await expect(human).toBeVisible();
+			await expect(form.getByRole('status').filter({ hasText: PROMPT })).toBeVisible();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			expect(mock.sent).toEqual([]);
+			await human.click();
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+	});
+
+	test.describe('"Try again" after a check that gave no token', () => {
+		const stateHeading = (form: Scope) =>
+			form.getByRole('heading', { name: 'Booking Unavailable' });
+		const again = (form: Scope) => form.getByRole('button', { name: 'Try again' });
+
+		test('a visitor with a keyboard alone tries again, twice, and the request goes as it was typed', async ({
+			page,
+			browserName
+		}) => {
+			const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+			const mock = checking(true, { check: [{ say: 'ready' }, { say: 'error' }] });
+			const form = await open(page, { mock });
+			await toDetails(form);
+			await fill(form);
+			await form.getByRole('textbox', { name: 'Email' }).first().press('Enter');
+
+			// The state takes the focus; the button is the next stop, before the link.
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			await expect(stateHeading(form)).toBeFocused();
+			await page.keyboard.press(tab);
+			await expect(again(form)).toBeFocused();
+			await page.keyboard.press(tab);
+			await expect(form.getByRole('link', { name: 'Open the booking page' })).toBeFocused();
+			await expectNoAxeViolations(page);
+			await expectNoSidewaysScroll(page);
+
+			// The check fails again: the same state, and still nothing sent.
+			await page.keyboard.press('Shift+' + tab);
+			await expect(again(form)).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect.poll(() => mock.checks.length).toBe(2);
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			await expect(stateHeading(form)).toBeFocused();
+			expect(mock.sent).toEqual([]);
+
+			// The check passes: the form comes back as it was, and the request goes.
+			mock.check = [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }];
+			await page.keyboard.press(tab);
+			await expect(again(form)).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeFocused();
+			await expect(form.getByRole('textbox', { name: 'Name' }).first()).toHaveValue('Ada Lovelace');
+			await expect(form.getByRole('textbox', { name: 'Email' }).first()).toHaveValue(
+				'ada@example.test'
+			);
+			await expect(form.getByRole('checkbox', { name: /^I agree to the/ })).toBeChecked();
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			expect(mock.sent).toEqual([]);
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeFocused();
+			expect(mock.checks).toHaveLength(3);
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(3));
+			expect(mock.sent[0].guest).toMatchObject({ name: 'Ada Lovelace', email: 'ada@example.test' });
+		});
+
+		for (const viewport of [1280, 320]) {
+			test(`the state with its button fits and is axe-clean at 200% text, ${viewport}px`, async ({
+				page
+			}) => {
+				const mock = checking(true, { check: [{ say: 'error' }] });
+				const form = await pressed(page, mock, {
+					viewport,
+					head: `${LISTEN}<style>html{font-size:200%}</style>`
+				});
+				await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+				await expect(again(form)).toBeVisible();
+				await expectNoAxeViolations(page);
+				await expectNoSidewaysScroll(page);
+			});
+		}
+
+		test('the booking host refuses a request for want of a check the link did not name: the same state, and "Try again" runs the check and sends the request under its key', async ({
+			page
+		}) => {
+			const mock = bookingMock({ submit: [refusal(403, 'check_required'), accepted()] });
+			const form = await pressed(page, mock);
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			await expect(stateHeading(form)).toBeFocused();
+			expect(mock.checks).toEqual([]);
+			expect(mock.sent).toHaveLength(1);
+
+			await again(form).click();
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.checks).toHaveLength(1);
+			expect(mock.sent).toHaveLength(2);
+			expect(mock.sent[1].check_token).toBe(checkTokenOf(1));
+			expect(mock.sent[1].idempotency_key).toBe(mock.sent[0].idempotency_key);
 		});
 	});
 
@@ -2102,8 +2294,8 @@ test.describe('the check before a request is sent', () => {
 		await goOn(form, 'Start');
 		await foreign(2);
 		await untouched();
-		// The check page did say it was ready: the wait for its token has no end.
-		await page.clock.fastForward(30_000);
+		// The check page did say it was ready: it has its 20 seconds to answer.
+		await page.clock.fastForward(15_000);
 		await untouched();
 
 		await goOn(form, 'Go on');
@@ -2111,6 +2303,206 @@ test.describe('the check before a request is sent', () => {
 		expect(mock.sent).toHaveLength(1);
 		expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
 		expect(noise).toEqual([]);
+	});
+
+	test.describe('which messages count', () => {
+		const HEAR =
+			'<script>window.messages=[];addEventListener("message",(event)=>window.messages.push(event.origin+" "+JSON.stringify(event.data)))</script>';
+		/** Waits until the page has heard `count` messages that carry `mark`. */
+		const heard = (page: Page, mark: string, count: number) =>
+			page.waitForFunction(
+				([mark, count]) =>
+					(window as unknown as { messages: string[] }).messages.filter((message) =>
+						message.includes(mark as string)
+					).length >= (count as number),
+				[mark, count] as const
+			);
+		/** The check is still out of sight and the form still waits for it: nothing was taken. */
+		async function stillWaiting(form: Scope, mock: BookingMock) {
+			await expect(checkFrame(form)).toHaveCount(1);
+			await expect(checkFrame(form)).toHaveAttribute('inert', '');
+			await expect(checkFrame(form)).toHaveCSS('opacity', '0');
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await expect(form.getByText(PROMPT)).toHaveCount(0);
+			expect(mock.sent).toEqual([]);
+		}
+
+		test('what the form’s own frame says counts only while it is on the booking host', async ({
+			page
+		}) => {
+			const ELSEWHERE = 'https://check.example.test';
+			const mock = checking(true, {
+				check: [{ press: 'Start' }, { say: 'ready' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock, { head: LISTEN + HEAR });
+			await expect(inCheck(form).getByRole('button', { name: 'Start' })).toBeAttached();
+
+			// The same frame, and the same window, on a page of another site that
+			// says everything the check page can say.
+			await page.route(`${ELSEWHERE}/**`, (route) =>
+				route.fulfill({
+					contentType: 'text/html',
+					body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Elsewhere</title></head><body><script>for (const type of ['ready', 'interactive', 'token', 'error']) window.parent.postMessage({ source: 'showfm-check', contract: 1, type, token: 'from-elsewhere' }, '*');</script></body></html>`
+				})
+			);
+			await checkFrame(form).evaluate((frame: HTMLIFrameElement, address) => {
+				(window as unknown as { was: unknown }).was = frame.contentWindow;
+				frame.contentWindow!.location.replace(address);
+			}, `${ELSEWHERE}/says`);
+			await heard(page, 'from-elsewhere', 4);
+			expect(
+				await checkFrame(form).evaluate(
+					(frame: HTMLIFrameElement) =>
+						frame.contentWindow === (window as unknown as { was: unknown }).was
+				)
+			).toBe(true);
+			expect(
+				await page.evaluate(() =>
+					(window as unknown as { messages: string[] }).messages
+						.filter((message) => message.includes('from-elsewhere'))
+						.map((message) => message.split(' ')[0])
+				)
+			).toEqual(Array(4).fill(ELSEWHERE));
+
+			// None of it counted: not the token, not the failure, not the need
+			// for the visitor, and not "ready" either, so the 10 seconds run out.
+			await stillWaiting(form, mock);
+			await page.clock.fastForward(9_000);
+			await stillWaiting(form, mock);
+			await page.clock.fastForward(1_100);
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			expect(mock.sent).toEqual([]);
+		});
+
+		test('what the check page says counts only with the contract number the form speaks', async ({
+			page
+		}) => {
+			const TYPES = ['ready', 'interactive', 'token', 'error'];
+			const others = [2, 0, '1', null].flatMap((contract) =>
+				TYPES.map((type) => ({
+					post: { source: 'showfm-check', contract, type, token: 'another-contract' }
+				}))
+			);
+			const none = TYPES.map((type) => ({
+				post: { source: 'showfm-check', type, token: 'another-contract' }
+			}));
+			const mock = checking(true, {
+				check: [
+					...others,
+					...none,
+					{ press: 'Start' },
+					{ say: 'ready' },
+					{ press: 'Go on' },
+					{ say: 'token' }
+				]
+			});
+			const form = await pressed(page, mock, { head: LISTEN + HEAR });
+			await expect(inCheck(form).getByRole('button', { name: 'Start' })).toBeAttached();
+			await heard(page, 'another-contract', others.length + none.length);
+			expect(
+				await page.evaluate(
+					() =>
+						new Set(
+							(window as unknown as { messages: string[] }).messages
+								.filter((message) => message.includes('another-contract'))
+								.map((message) => message.split(' ')[0])
+						).size
+				)
+			).toBe(1);
+
+			// None of it counted, "ready" included: the check page has what is
+			// left of its 10 seconds to say so in the form's contract.
+			await stillWaiting(form, mock);
+			await page.clock.fastForward(9_000);
+			await stillWaiting(form, mock);
+			await goOn(form, 'Start');
+			await page.clock.fastForward(5_000);
+			await stillWaiting(form, mock);
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+	});
+
+	test.describe('the focus when the check needs the visitor', () => {
+		const PRESSES: Record<string, (form: Scope, page: Page) => Promise<void>> = {
+			'Enter on the button': async (form, page) => {
+				await form.getByRole('button', { name: 'Schedule Interview' }).focus();
+				await page.keyboard.press('Enter');
+			},
+			'Enter in a field': (form) =>
+				form.getByRole('textbox', { name: 'Email' }).first().press('Enter'),
+			'a click': (form) => send(form)
+		};
+		for (const [how, press] of Object.entries(PRESSES)) {
+			test(`goes into the check after ${how}, and the next Tab is in it`, async ({
+				page,
+				browserName
+			}) => {
+				const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+				const mock = checking(true, {
+					check: [
+						{ say: 'ready' },
+						{ say: 'interactive', after: 300 },
+						{ press: 'I am human' },
+						{ say: 'token' }
+					]
+				});
+				const form = await open(page, { mock });
+				await toDetails(form);
+				await fill(form);
+				await press(form, page);
+				const human = inCheck(form).getByRole('button', { name: 'I am human' });
+				await expect(human).toBeVisible();
+				await expect(checkFrame(form)).toBeFocused();
+				await page.keyboard.press(tab);
+				await expect(human).toBeFocused();
+				await expect(checkFrame(form)).toBeFocused();
+				await page.keyboard.press('Enter');
+				await expect(sentHeading(form)).toBeFocused();
+				expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+			});
+		}
+
+		test('does not go to the check while it is out of sight', async ({ page }) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const form = await open(page, { mock });
+			await toDetails(form);
+			await fill(form);
+			await form.getByRole('textbox', { name: 'Email' }).first().press('Enter');
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			await expect(checkFrame(form)).toHaveAttribute('inert', '');
+			await expect(checkFrame(form)).not.toBeFocused();
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeFocused();
+		});
+
+		test('goes to the submit button, under the sentence, when the request is then refused', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [
+					{ say: 'ready' },
+					{ say: 'interactive' },
+					{ press: 'I am human' },
+					{ say: 'token' }
+				],
+				submit: [refusal(409, 'session_full')]
+			});
+			const form = await pressed(page, mock);
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(checkFrame(form)).toBeFocused();
+			await human.click();
+			await expect(form.locator('.fd-error')).toHaveText(
+				'Sorry, that time has just been taken. Please choose another slot.'
+			);
+			await expect(checkFrame(form)).toHaveCount(0);
+			await expect(form.getByRole('button', { name: 'Schedule Interview' })).toBeFocused();
+		});
 	});
 
 	test('"ready" from elsewhere does not count: the check page still has 10 seconds', async ({

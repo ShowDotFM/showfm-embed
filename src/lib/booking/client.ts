@@ -310,33 +310,39 @@ export function createSubmitter(options: SubmitterOptions): Submitter {
 	const wait =
 		options.wait ??
 		((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
-	let attempt: { key: string; request: string } | null = null;
+	// `gone`: the request has been sent and no answer to it is known.
+	let attempt: { key: string; request: string; gone: boolean } | null = null;
 	return {
 		get unresolved() {
-			return attempt !== null;
+			return !!attempt?.gone;
 		},
 		async submit(draft) {
 			const request = JSON.stringify(draft);
-			const carried = attempt?.request === request;
-			if (!carried) attempt = { key: newIdempotencyKey(), request };
-			const key = attempt!.key;
+			if (attempt?.request !== request) {
+				attempt = { key: newIdempotencyKey(), request, gone: false };
+			}
+			const held = attempt;
+			const key = held.key;
 			for (let sent = 0; ; sent++) {
 				let token: string | null = null;
 				try {
 					token = (await options.token?.()) ?? null;
 				} catch (failed) {
-					if (!carried && !sent) {
-						attempt = null;
-						throw failed;
-					}
+					// Nothing has gone: the request waits, under its key, for a token.
+					if (!held.gone) throw failed;
 				}
+				held.gone = true;
 				const result = await options.send({
 					...draft,
 					idempotency_key: key,
 					...(token ? { check_token: token } : {})
 				});
 				if (result.ok || !result.error.uncertain) {
-					attempt = null;
+					// A request that went without a token and was refused for want
+					// of the check was not taken: it goes again under its key once
+					// the check has passed.
+					if (!result.ok && result.error.code === 'check_required' && !token) held.gone = false;
+					else attempt = null;
 					return result;
 				}
 				if (sent >= delays.length) return result;

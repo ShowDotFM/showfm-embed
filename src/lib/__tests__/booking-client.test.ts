@@ -487,6 +487,64 @@ describe('createSubmitter', () => {
 			expect(bodies[3].idempotency_key).toBe(bodies[0].idempotency_key);
 		});
 
+		it('still does not send a request that has not gone when the next try has no token either', async () => {
+			const { submitter, bodies } = failingOn([1, 2], [ok]);
+			await expect(submitter.submit(draft())).rejects.toThrow('no token');
+			await expect(submitter.submit(draft())).rejects.toThrow('no token');
+			expect(bodies).toEqual([]);
+			expect(submitter.unresolved).toBe(false);
+			await expect(submitter.submit(draft())).resolves.toBe(ok);
+			expect(bodies.map((body) => body.check_token)).toEqual(['token-3']);
+		});
+
+		describe('a request that went without a token and was refused for want of the check', () => {
+			const wanted = refused('check_required');
+
+			it('goes again under the same key once there is a token', async () => {
+				const { submitter, bodies } = failingOn([2], [unanswered, wanted, ok]);
+				await expect(submitter.submit(draft())).resolves.toBe(wanted);
+				expect(bodies.map((body) => body.check_token)).toEqual(['token-1', undefined]);
+				expect(submitter.unresolved).toBe(false);
+				await expect(submitter.submit(draft())).resolves.toBe(ok);
+				expect(bodies).toHaveLength(3);
+				expect(bodies[2].check_token).toBe('token-3');
+				expect(new Set(bodies.map((body) => body.idempotency_key)).size).toBe(1);
+			});
+
+			it('does not go again without a token', async () => {
+				const { submitter, bodies } = failingOn([2, 3], [unanswered, wanted, ok]);
+				await submitter.submit(draft());
+				await expect(submitter.submit(draft())).rejects.toThrow('no token');
+				expect(bodies).toHaveLength(2);
+				await expect(submitter.submit(draft())).resolves.toBe(ok);
+				expect(bodies[2].idempotency_key).toBe(bodies[0].idempotency_key);
+			});
+
+			it('takes a new key once it is changed', async () => {
+				const { submitter, bodies } = failingOn([2], [unanswered, wanted, ok]);
+				await submitter.submit(draft('Ada Lovelace'));
+				await expect(submitter.submit(draft('Ada King'))).resolves.toBe(ok);
+				expect(bodies[2].idempotency_key).not.toBe(bodies[0].idempotency_key);
+			});
+
+			it('takes a new key after the answer to it', async () => {
+				const { submitter, bodies } = failingOn([2], [unanswered, wanted, ok, ok]);
+				await submitter.submit(draft());
+				await submitter.submit(draft());
+				await submitter.submit(draft());
+				expect(bodies).toHaveLength(4);
+				expect(bodies[3].idempotency_key).not.toBe(bodies[0].idempotency_key);
+			});
+		});
+
+		it('takes a new key after a request whose token the booking host refused', async () => {
+			const { submitter, bodies } = failingOn([], [refused('check_required'), ok]);
+			await submitter.submit(draft());
+			await expect(submitter.submit(draft())).resolves.toBe(ok);
+			expect(bodies.map((body) => body.check_token)).toEqual(['token-1', 'token-2']);
+			expect(bodies[1].idempotency_key).not.toBe(bodies[0].idempotency_key);
+		});
+
 		it('does not send a changed request in place of an unanswered one', async () => {
 			const { submitter, bodies } = failingOn([4], [unanswered]);
 			await submitter.submit(draft('Ada Lovelace'));

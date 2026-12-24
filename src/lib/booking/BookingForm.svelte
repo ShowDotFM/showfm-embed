@@ -152,9 +152,23 @@
 		booking.step === 'form' ? 'form' : booking.hasOpenedTimes ? 'times' : 'calendar'
 	);
 
-	// After a move between steps the keyboard focus goes to the step's
-	// heading, or back to the day the visitor came from. A target may be in
-	// the page twice, once per layout: the one that shows takes it.
+	// Where the keyboard focus goes. The form's state says when
+	// (`booking.focus`) and this is the one place that sends it; nothing
+	// else in the form moves the focus, but the details, which open their
+	// sections first for a field the host names ('invalid').
+	//
+	//   a step opens                        its heading, or the day the visitor came from
+	//   a guest is added or taken away      that guest's row, or the button that adds one
+	//   the check needs the visitor         the check's frame, once, when it is first shown
+	//   the request is sent                 the confirmation's heading
+	//   the request is still unanswered     the submit button
+	//   the host refuses the request        the first field it names; the submit button
+	//                                       when the check had the focus; else it stays
+	//   a state takes the form's place      the state's heading
+	//   "Try again" after a failed check    the details' heading
+	//
+	// A target may be in the page twice, once per layout: the one that shows
+	// takes it.
 	const FOCUS = {
 		times: '[data-focus="times"]',
 		details: '[data-focus="details"]',
@@ -163,13 +177,18 @@
 		guest: '[data-focus="guest"]',
 		'add-guest': '[data-focus="add-guest"]',
 		submit: '.fd-submit',
+		state: '.bk-state-title',
+		check: '.fd-check iframe',
 		invalid: ''
 	} as const;
 	$effect(() => {
 		const selector = booking.focus && FOCUS[booking.focus.target];
 		if (!selector || !root) return;
 		const targets = [...root.querySelectorAll<HTMLElement>(selector)];
-		(targets.find((element) => element.getClientRects().length) ?? targets[0])?.focus();
+		const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
+		// A state's heading is made to take the focus only when it is sent there.
+		if (booking.focus!.target === 'state') target?.setAttribute('tabindex', '-1');
+		target?.focus();
 	});
 </script>
 
@@ -210,9 +229,10 @@
 				<p class="bk-state-text" role="alert">
 					{s[STATES[booking.phase === 'ready' ? 'network' : booking.phase] ?? 'stateNetwork']}
 				</p>
-				{#if booking.phase === 'network' || booking.phase === 'rate_limited'}
+				{#if booking.phase === 'network' || booking.phase === 'rate_limited' || booking.phase === 'check'}
 					<button type="button" class="bk-retry" onclick={() => booking.retry()}>{s.retry}</button>
-				{:else if booking.phase === 'check'}
+				{/if}
+				{#if booking.phase === 'check'}
 					<!-- The booking page's address in full, for a page that cannot open the link. -->
 					<p class="bk-state-address">{booking.pageUrl}</p>
 				{/if}
@@ -624,6 +644,10 @@
 	.bk-state-text {
 		margin: 0;
 		color: var(--pp-muted);
+	}
+	.bk-state-address {
+		max-width: 100%;
+		overflow-wrap: anywhere;
 	}
 	.bk-retry {
 		font: inherit;
