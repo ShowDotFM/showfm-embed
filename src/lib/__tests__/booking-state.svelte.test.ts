@@ -1988,6 +1988,135 @@ describe('fresher data for the link the visitor is on', () => {
 			}
 		);
 
+		it('keeps the legal tick when the same four values come in another order, or with something more beside them', async () => {
+			const { booking } = await answered();
+			const data = linkData(LINK);
+			const { terms_version, privacy_version, terms_url, privacy_url } = data.legal;
+
+			given = { ...data, legal: { privacy_url, terms_url, privacy_version, terms_version } };
+			await settle();
+			expect(booking.fields.legal).toBe(true);
+			expect(booking.error).toBe('');
+
+			given = {
+				...data,
+				legal: { ...data.legal, effective_from: '2027-01-01' } as typeof data.legal
+			};
+			await settle();
+			expect(booking.fields.legal).toBe(true);
+			expect(booking.error).toBe('');
+
+			// One of the four still counts.
+			given = {
+				...data,
+				legal: { privacy_url, terms_url, privacy_version, terms_version: 'next' }
+			};
+			await settle();
+			expect(booking.fields.legal).toBe(false);
+			expect(booking.error).toBe(AGREE);
+		});
+
+		it('keeps the legal tick when an address that was not given is not given in another way', async () => {
+			const data = linkData(LINK);
+			const without = (terms_url: string | null | undefined) =>
+				({ ...data, legal: { ...data.legal, terms_url } }) as typeof data;
+			given = without('');
+			const started = await start(bookingMock({ data: given }), live);
+			await toDetails(started);
+			fill(started.booking);
+			for (const none of [null, undefined, '']) {
+				given = without(none);
+				await settle();
+				expect(started.booking.fields.legal).toBe(true);
+				expect(started.booking.error).toBe('');
+			}
+			given = without(`${BOOKING_ORIGIN}/terms`);
+			await settle();
+			expect(started.booking.fields.legal).toBe(false);
+			expect(started.booking.error).toBe(AGREE);
+		});
+
+		describe('a question with no words of its own', () => {
+			type Words = { label?: string | null; placeholder?: string | null };
+			const NONE: [string, Words][] = [
+				['left out', {}],
+				['null', { placeholder: null }],
+				['empty', { placeholder: '' }]
+			];
+			const box = (words: Words) =>
+				({
+					key: 'newsletter',
+					type: 'checkbox',
+					label: 'Newsletter',
+					...words
+				}) as (typeof QUESTIONS)[2];
+			/** A form at the details whose one question, a box, is ticked. */
+			async function ticked(words: Words) {
+				given = linkData({ ...LINK, custom_fields: [box(words)] });
+				const started = await start(bookingMock({ data: given }), live);
+				await toDetails(started);
+				fill(started.booking);
+				started.booking.setAnswer('newsletter', true);
+				flushSync();
+				return started;
+			}
+			const PAIRS = NONE.flatMap(([from, was]) =>
+				NONE.filter(([to]) => to !== from).map(
+					([to, now]) => [from, to, was, now] as [string, string, Words, Words]
+				)
+			);
+
+			it.each(PAIRS)(
+				'keeps the tick when the words beside the box were %s and are now %s',
+				async (_from, _to, was, now) => {
+					const { booking } = await ticked(was);
+					given = linkData({ ...LINK, custom_fields: [box(now)] });
+					await settle();
+					expect(booking.fields.answers).toEqual({ newsletter: true });
+					expect(booking.error).toBe('');
+				}
+			);
+
+			it.each([
+				['null', 'empty', { label: null }, { label: '' }],
+				['empty', 'null', { label: '' }, { label: null }]
+			] as [string, string, Words, Words][])(
+				'keeps the tick when the question above the box was %s and is now %s',
+				async (_from, _to, was, now) => {
+					const { booking } = await ticked({ ...was, placeholder: 'Yes please' });
+					given = linkData({
+						...LINK,
+						custom_fields: [box({ ...now, placeholder: 'Yes please' })]
+					});
+					await settle();
+					expect(booking.fields.answers).toEqual({ newsletter: true });
+					expect(booking.error).toBe('');
+				}
+			);
+
+			it.each(NONE)(
+				'clears the tick when the words beside the box were %s and are now given',
+				async (_from, was) => {
+					const { booking } = await ticked(was);
+					given = linkData({ ...LINK, custom_fields: [box({ placeholder: 'Yes, and offers' })] });
+					await settle();
+					expect(booking.fields.answers).toEqual({});
+					expect(booking.error).toBe(NOT_TAKEN);
+				}
+			);
+
+			it.each(NONE)(
+				'clears the tick when the words beside the box are taken away: now %s',
+				async (_to, now) => {
+					const { booking } = await ticked({ placeholder: 'Yes, and offers' });
+					given = linkData({ ...LINK, custom_fields: [box(now)] });
+					await settle();
+					expect(booking.fields.answers).toEqual({});
+					expect(booking.error).toBe(NOT_TAKEN);
+				}
+			);
+		});
+
 		it('sends nothing until the box is ticked again, and then names the texts now shown', async () => {
 			const { booking, mock } = await answered();
 			given = withLegal(NEWER);
@@ -2512,5 +2641,101 @@ describe('the words beside a ticked consent', () => {
 		expect(booking.error).toBe(
 			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed}`
 		);
+	});
+});
+
+describe('more than one change in the same turn', () => {
+	const QUESTION = {
+		key: 'format',
+		label: 'Format',
+		type: 'dropdown' as const,
+		options: ['Audio', 'Video'],
+		placeholder: null
+	};
+	const LINK = {
+		custom_fields: [QUESTION],
+		allow_additional_guests: true,
+		max_additional_guests: 2
+	};
+	/** What the page gives the form, as values a test can change. */
+	let given = $state.raw(linkData(LINK));
+	let language = $state<'en' | 'de'>('en');
+	let wording = $state.raw<BookingStrings>(BOOKING_EN);
+	beforeEach(() => {
+		given = linkData(LINK);
+		language = 'en';
+		wording = BOOKING_EN;
+	});
+	const live: Partial<BookingOptions> = {
+		initial: () => given,
+		language: () => language,
+		strings: () => wording
+	};
+	const german = () => {
+		language = 'de';
+		wording = BOOKING_DE;
+	};
+
+	/** A form at the details with a choice, a guest and both consents ticked. */
+	async function consented() {
+		const started = await start(bookingMock({ data: linkData(LINK) }), live);
+		await toDetails(started);
+		const { booking } = started;
+		fill(booking);
+		booking.setAnswer('format', 'Video');
+		booking.setGuests([{ name: 'Charles Babbage', email: 'charles@example.test' }]);
+		booking.setGuestsInformed(true);
+		flushSync();
+		return started;
+	}
+
+	it('says the consents’ sentences and the time’s when the language changes with data that drops the time', async () => {
+		const { booking } = await consented();
+		german();
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.selectedSlot).toBeNull();
+		expect(booking.error).toBe(
+			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed} ${BOOKING_DE.error_session_full}`
+		);
+	});
+
+	it('says the consents’ sentences and the answer’s when the language changes with data that drops a choice', async () => {
+		const { booking } = await consented();
+		german();
+		given = linkData({ ...LINK, custom_fields: [{ ...QUESTION, options: ['Audio'] }] });
+		await settle();
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.fields.guestsInformed).toBe(false);
+		expect(booking.fields.answers).toEqual({});
+		expect(booking.error).toBe(
+			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed} ${BOOKING_DE.error_custom_field_invalid_value}`
+		);
+	});
+
+	it('says the legal sentence once when the language and the legal texts change together', async () => {
+		const { booking } = await consented();
+		booking.setGuestsInformed(false);
+		const data = linkData(LINK);
+		german();
+		given = { ...data, legal: { ...data.legal, terms_version: '2027-02-02' } };
+		await settle();
+		expect(booking.fields.legal).toBe(false);
+		expect(booking.error).toBe(BOOKING_DE.legalRequired);
+	});
+
+	it('says only what the later change did when the two come one after the other', async () => {
+		const { booking } = await consented();
+		german();
+		await settle();
+		expect(booking.error).toBe(
+			`${BOOKING_DE.legalRequired} ${BOOKING_DE.error_guests_not_informed}`
+		);
+
+		given = linkData({ ...LINK, duration_minutes: 60 });
+		await settle();
+		expect(booking.error).toBe(BOOKING_DE.error_session_full);
 	});
 });

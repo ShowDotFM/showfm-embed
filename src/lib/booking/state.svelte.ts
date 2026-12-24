@@ -331,14 +331,20 @@ export function createBooking(options: BookingOptions) {
 	// its words have changed, and the legal one when either text has; the
 	// time goes when the link's length or zone has changed. The step the
 	// visitor is on then says so.
+	// What the changes of one turn have said so far. Each adds its sentence
+	// to the line, once: none replaces another's.
+	let said = '';
+	function say(sentence: string) {
+		if (!said) queueMicrotask(() => (said = ''));
+		if (!said.includes(sentence)) error = said += (said && ' ') + sentence;
+	}
+	/** No words, however that is written, are the same words. */
+	const same = (one?: string | null, other?: string | null) => (one || '') === (other || '');
+
 	function adopt(before: BookingLinkData, fresh: BookingLinkData) {
 		if (view !== 'flow') return;
 		const strings = options.strings();
 		const link = fresh.link;
-		let told = '';
-		const say = (sentence: string) => {
-			if (!told.includes(sentence)) told += (told && ' ') + sentence;
-		};
 		const question = (from: BookingLinkData, key: string) =>
 			from.link.custom_fields.find((field) => field.key === key);
 		for (const [key, value] of Object.entries(fields.answers)) {
@@ -348,7 +354,7 @@ export function createBooking(options: BookingOptions) {
 				field &&
 				field.type === was?.type &&
 				(field.type === 'checkbox'
-					? field.label === was.label && field.placeholder === was.placeholder
+					? same(field.label, was.label) && same(field.placeholder, was.placeholder)
 					: field.type !== 'dropdown' || !value || field.options?.includes(value as string))
 			) {
 				continue;
@@ -364,11 +370,15 @@ export function createBooking(options: BookingOptions) {
 			datesRetry += 1;
 			slotsRetry += 1;
 		}
-		if (fields.legal && JSON.stringify(before.legal) !== JSON.stringify(fresh.legal)) {
+		if (
+			fields.legal &&
+			(['terms_version', 'privacy_version', 'terms_url', 'privacy_url'] as const).some(
+				(part) => !same(before.legal[part], fresh.legal[part])
+			)
+		) {
 			fields.legal = false;
 			say(strings.legalRequired);
 		}
-		if (told) error = told;
 	}
 
 	// ── The words beside the two consents ─────────────────────────────────
@@ -392,16 +402,15 @@ export function createBooking(options: BookingOptions) {
 		read = now;
 		untrack(() => {
 			const strings = options.strings();
-			let told = '';
+			const flow = view === 'flow';
 			if (fields.legal && before[0] !== now[0]) {
 				fields.legal = false;
-				told = strings.legalRequired;
+				if (flow) say(strings.legalRequired);
 			}
 			if (fields.guestsInformed && before[1] !== now[1]) {
 				fields.guestsInformed = false;
-				told += (told && ' ') + strings.error_guests_not_informed;
+				if (flow) say(strings.error_guests_not_informed);
 			}
-			if (told && view === 'flow') error = told;
 		});
 	});
 
