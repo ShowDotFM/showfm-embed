@@ -74,27 +74,21 @@ describe('the third-party notices', () => {
 	});
 });
 
-describe('the comment at the top of the hls.js chunk', () => {
-	it('names hls.js, its version, its licence and the notices file', () => {
-		expect(HLS_CODE.split('\n')[0]).toBe(
-			`/*! hls.js ${installed(HLS).version} | Apache-2.0 | https://github.com/video-dev/hls.js | Licence and notices: THIRD-PARTY-NOTICES.txt, next to v1.js */`
-		);
-	});
-
-	it('is followed by the chunk as it registers itself', () => {
-		expect(HLS_CODE.split('\n')[1]).toMatch(/^\(globalThis\[Symbol\.for\("showfm\.chunks\.v1"\)\]/);
-	});
-
-	it('is on no other script, whose budgets have no room for one', () => {
-		const others = [
+describe('the built scripts', () => {
+	it('open with no comment: a file keeps its bytes for its name, and the notices are beside it', () => {
+		const scripts = [
 			'v1.js',
 			'click-loader.js',
 			'click-loader-local.js',
-			...CHUNKS.filter((file) => file !== HLS_CHUNK).map((file) => `chunks/${file}`)
+			...CHUNKS.map((file) => `chunks/${file}`)
 		];
-		for (const file of others) {
-			expect(readFileSync(resolve(CDN, file), 'utf-8'), file).not.toContain('/*!');
+		expect(scripts).toContain(`chunks/${HLS_CHUNK}`);
+		for (const file of scripts) {
+			const code = readFileSync(resolve(CDN, file), 'utf-8');
+			expect(code.startsWith('/*'), file).toBe(false);
+			expect(code, file).not.toContain('THIRD-PARTY-NOTICES');
 		}
+		expect(HLS_CODE).toMatch(/^\(globalThis\[Symbol\.for\("showfm\.chunks\.v1"\)\]/);
 	});
 });
 

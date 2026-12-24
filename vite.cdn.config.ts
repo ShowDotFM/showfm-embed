@@ -26,7 +26,7 @@ import {
 
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
-import { banner, packagesIn, recordBundled } from './scripts/third-party.mjs';
+import { recordBundled } from './scripts/third-party.mjs';
 
 /**
  * Minifies each component's CSS before Svelte scopes it. Custom elements
@@ -201,14 +201,6 @@ const bookingOwnCopies = (inV1: Set<string>): Plugin => ({
 	}
 });
 
-/**
- * The chunks made of third-party code alone. Each opens with a comment that
- * names the package, its licence and the notices file
- * (scripts/third-party.mjs). v1.js and the other chunks carry none: their
- * budgets have no room for it, and the notices file covers them.
- */
-const BANNERED = /^chunks\/hls-/;
-
 /** Where every lazy chunk registers itself, shared by every copy on the page. */
 const CHUNK_REGISTRY = "Symbol.for('showfm.chunks.v1')";
 
@@ -269,10 +261,7 @@ const classicChunks: Plugin = {
 					'\n};\n';
 			}
 			const mangled = await minify(code, { ecma: 2020, compress: { passes: 2 }, mangle: true });
-			// The comment goes on after the minifier, which would drop it. The
-			// file's name is already settled, so nothing that names it changes.
-			file.code =
-				(BANNERED.test(file.fileName) ? banner(packagesIn(file)) : '') + mangled.code! + '\n';
+			file.code = mangled.code! + '\n';
 		}
 	}
 };

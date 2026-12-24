@@ -169,20 +169,6 @@ export function describePackage(directory) {
 	return { name, version, license, source, texts };
 }
 
-/**
- * The comment that opens a file made of third-party code alone.
- * @param {string[]} directories
- */
-export function banner(directories) {
-	return directories
-		.map(describePackage)
-		.map(
-			({ name, version, license, source }) =>
-				`/*! ${name} ${version} | ${license} | ${source} | Licence and notices: ${NOTICES_FILE}, next to v1.js */\n`
-		)
-		.join('');
-}
-
 /** A shipped file's name as it is from release to release: no content hash. */
 const stable = (/** @type {string} */ file) =>
 	file.replace(/(\/chunks\/[\w.]+)-[\w-]{8}\.js$/, '$1-*.js');

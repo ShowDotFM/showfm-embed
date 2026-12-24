@@ -11,9 +11,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
-	NOTICES_FILE,
 	REVIEWED,
-	banner,
 	bundledPackages,
 	describePackage,
 	notices,
@@ -250,15 +248,5 @@ describe('the notices', () => {
 
 	it('hold the reviewed list to the three packages that were read', () => {
 		expect(REVIEWED).toEqual({ 'esm-env': 'MIT', 'hls.js': 'Apache-2.0', svelte: 'MIT' });
-	});
-});
-
-describe('the comment that opens a file of third-party code', () => {
-	it('names the package, its installed version, its licence, its source and the notices file', () => {
-		const { version } = JSON.parse(readFileSync(join(HLS, 'package.json'), 'utf-8'));
-		expect(banner([HLS])).toBe(
-			`/*! hls.js ${version} | Apache-2.0 | https://github.com/video-dev/hls.js | Licence and notices: ${NOTICES_FILE}, next to v1.js */\n`
-		);
-		expect(NOTICES_FILE).toBe('THIRD-PARTY-NOTICES.txt');
 	});
 });
