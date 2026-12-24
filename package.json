@@ -70,6 +70,7 @@
 		"./cdn/click-loader-local.js": "./dist/cdn/click-loader-local.js",
 		"./cdn/v1-fallback.css": "./dist/cdn/v1-fallback.css",
 		"./cdn/locales/*": "./dist/cdn/locales/*",
+		"./cdn/THIRD-PARTY-NOTICES.txt": "./dist/cdn/THIRD-PARTY-NOTICES.txt",
 		"./fixtures/fallback/*": "./fixtures/fallback/*",
 		"./custom-elements.json": "./custom-elements.json",
 		"./package.json": "./package.json"
@@ -90,7 +91,7 @@
 		"elements:check": "node scripts/elements-md.mjs --check",
 		"size": "size-limit",
 		"publint": "publint --strict",
-		"attw": "attw --pack . --profile esm-only --exclude-entrypoints ./svelte ./cdn/v1.js ./cdn/chunks/* ./cdn/click-loader.js ./cdn/click-loader-local.js ./cdn/v1-fallback.css ./cdn/locales/* ./fixtures/fallback/* ./custom-elements.json ./package.json",
+		"attw": "attw --pack . --profile esm-only --exclude-entrypoints ./svelte ./cdn/v1.js ./cdn/chunks/* ./cdn/click-loader.js ./cdn/click-loader-local.js ./cdn/v1-fallback.css ./cdn/locales/* ./cdn/THIRD-PARTY-NOTICES.txt ./fixtures/fallback/* ./custom-elements.json ./package.json",
 		"jsx:check": "tsc -p fixtures/jsx/react/tsconfig.json && tsc -p fixtures/jsx/preact/tsconfig.json && tsc -p fixtures/jsx/solid/tsconfig.json",
 		"changeset": "changeset",
 		"release": "node scripts/publish.mjs"

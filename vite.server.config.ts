@@ -6,7 +6,10 @@
  */
 import { defineConfig } from 'vite';
 
+import { recordBundled } from './scripts/third-party.mjs';
+
 export default defineConfig({
+	plugins: [recordBundled('server', 'dist')],
 	build: {
 		lib: {
 			entry: 'src/server.ts',

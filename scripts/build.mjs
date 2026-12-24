@@ -9,19 +9,29 @@
  *   dist/cdn/click-loader-local.js  the same loader for self-hosters, with no CDN default
  *   dist/cdn/v1-fallback.css  optional styles for elements before they upgrade
  *   dist/cdn/locales/*.js  German and French strings, loaded by v1.js on demand
+ *   dist/cdn/THIRD-PARTY-NOTICES.txt  the licences of the packages with code in these files
  *   dist/server.js  the pure modules, no side effects (vite.server.config.ts)
  *   dist/index.js   the package root: dist/server.js plus the registration
  *   dist/jsx/       React, Preact and Solid JSX typings
  *   dist/*.d.ts     types for the root and server entries, pointing into dist/svelte
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { transformWithEsbuild } from 'vite';
+
+import { NOTICES_FILE, RECORD_ENV, notices } from './third-party.mjs';
 
 /** @param {string} command @param {string[]} args */
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' });
 
 rmSync('dist', { recursive: true, force: true });
+
+// Each Vite build below records the third-party packages with code in the
+// files it writes; the notices are written from that at the end.
+const recorded = mkdtempSync(join(tmpdir(), 'showfm-bundled-'));
+process.env[RECORD_ENV] = recorded;
 
 // Svelte source entry. svelte-package copies every file under src/lib, so the
 // tests are removed from its output afterwards.
@@ -162,6 +172,24 @@ writeFileSync(
 		''
 	].join('\n')
 );
+
+// The third-party notices, next to v1.js: every package with code in a
+// file written above, with its licence (scripts/third-party.mjs). Every
+// build must have recorded, so that none drops out unseen.
+/** @type {Record<string, string[]>} */
+const bundled = {};
+for (const build of ['cdn', 'server', 'loader', 'loader-self-hosted']) {
+	Object.assign(bundled, JSON.parse(readFileSync(join(recorded, `${build}.json`), 'utf-8')));
+}
+rmSync(recorded, { recursive: true, force: true });
+// The root carries v1.js and the chunks it does not defer.
+bundled['dist/index.js'] = [
+	'v1.js',
+	...chunkFiles
+		.filter((file) => !deferred(file) && !deferredMounts(file))
+		.map((file) => `chunks/${file}`)
+].flatMap((file) => bundled[`dist/cdn/${file}`]);
+writeFileSync(`dist/cdn/${NOTICES_FILE}`, notices(bundled));
 
 // Types for the root and server entries. svelte-package has already emitted
 // declarations for src/lib.
