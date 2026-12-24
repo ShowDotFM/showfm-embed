@@ -396,7 +396,7 @@ How it behaves:
 
 - `link` is the booking page's address (`https://book.show.fm/your-show/guest-interview`) or its last two parts.
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
-- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 41 kB gzipped). A page with no booking element loads none of it.
+- The form's code loads the first time one is on the page (a chunk next to `v1.js`, under 42 kB gzipped). A page with no booking element loads none of it.
 - With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
 
 What the guest does:
