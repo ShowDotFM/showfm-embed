@@ -506,6 +506,17 @@ export function createBooking(options: BookingOptions) {
 			stopCheck = run.stop;
 			check = { src, shown: false };
 			token = await run.token;
+			// The frame may hold the keyboard focus. The page's window takes it
+			// back before the frame goes: a frame taken out while it has the
+			// focus leaves the window without it, and nothing in the form could
+			// then tell a visitor who is here from one who has left.
+			const frame = checkFrame;
+			if (
+				frame &&
+				document.hasFocus() &&
+				(frame.getRootNode() as Document | ShadowRoot).activeElement === frame
+			)
+				window.focus();
 			check = null;
 		}
 		if (!token && required) throw new Error('check');

@@ -29,7 +29,7 @@
 	import TimeSlots from './TimeSlots.svelte';
 	import TimezonePicker from './TimezonePicker.svelte';
 	import { bookingAccentVars } from './colours.js';
-	import { mayTakeFocus } from './focus.js';
+	import { moveLate } from './focus.js';
 	import { webAddress } from './redirect.js';
 	import { createBooking, type BookingPhase } from './state.svelte.js';
 	import { resolveBookingStrings, type BookingStringKey } from './strings.js';
@@ -167,15 +167,25 @@
 	//
 	// After an answer, which comes some time after the press (LATE): only
 	// when the focus is in the form or on nothing. A visitor who has gone on
-	// to something else on the page is left there, and the form's status
-	// line still says what it has to say.
+	// to something else on the page is left there, and a line of the form
+	// that speaks without the focus says what happened (in brackets). When
+	// the form's document does not have the focus at all (another tab, or
+	// the page above the form's frame), the move waits for the window's next
+	// focus and is made then only from nothing.
 	//   the check needs the visitor         the check's frame, once, when it is first shown
+	//                                       [the status line: complete the check]
 	//   the request is sent                 the confirmation's heading
+	//                                       [the status line: the confirmation, until its
+	//                                       heading has the focus]
 	//   the request is still unanswered     the submit button
+	//                                       [the status line over it: why]
 	//   a state takes the form's place      the state's heading
+	//                                       [the state's sentence, an alert]
 	//   the host refuses the request        the first field it names (in the details); else
 	//                                       the submit button, and that only from nothing
+	//                                       [the status line over the button: the sentence]
 	//   the keyboard turned the month       a day of the new month (in the calendar)
+	//                                       [the calendar's status line]
 	//
 	// A target may be in the page twice, once per layout: the one that shows
 	// takes it.
@@ -193,16 +203,36 @@
 		invalid: ''
 	} as const;
 	const LATE = ['check', 'done', 'submit', 'state', 'refused'];
+	// The confirmation speaks by its heading taking the focus. Until it has,
+	// the status line says it: the heading's words and its first sentence.
+	let unsaid = $state(false);
+	const confirmation = $derived.by(() => {
+		const sent = booking.confirmed;
+		if (!unsaid || !sent) return '';
+		const next = booking.view === 'redirect' && booking.redirect;
+		const body = next
+			? formatString(s.redirectBody, { host: next.host })
+			: sent.data.link.kind === 'meeting'
+				? s.successBodyMeeting
+				: s.successBodyEpisode;
+		return `${next ? s.redirectTitle : s.successTitle} ${body}`;
+	});
 	$effect(() => {
 		const to = booking.focus?.target;
 		const selector = to && FOCUS[to];
-		if (!selector || !root) return;
-		if (LATE.includes(to) && !mayTakeFocus(root, to !== 'refused')) return;
-		const targets = [...root.querySelectorAll<HTMLElement>(selector)];
-		const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
-		// A state's heading is made to take the focus only when it is sent there.
-		if (to === 'state') target?.setAttribute('tabindex', '-1');
-		target?.focus();
+		const form = root;
+		if (!selector || !form) return;
+		if (to === 'done') unsaid = true;
+		const move = () => {
+			const targets = [...form.querySelectorAll<HTMLElement>(selector)];
+			const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
+			// A state's heading is made to take the focus only when it is sent there.
+			if (to === 'state') target?.setAttribute('tabindex', '-1');
+			target?.focus();
+			if (to === 'done') unsaid = false;
+		};
+		if (LATE.includes(to)) return moveLate(form, move, to !== 'refused');
+		move();
 	});
 </script>
 
@@ -217,7 +247,7 @@
 	data-view={booking.view}
 >
 	<div class="bk-body">
-		<p class="bk-vh" role="status">{booking.announcement}</p>
+		<p class="bk-vh" role="status">{booking.announcement || confirmation}</p>
 		<span class="bk-probe" bind:this={probe}></span>
 
 		{#if booking.confirmed}

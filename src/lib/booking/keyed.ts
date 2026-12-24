@@ -37,7 +37,7 @@ export type BookingReceiptRead =
 /**
  * Reads a booking request on a server, with an API key, from the reference
  * a thank-you page was given: who asked, for when, and their answers.
- * A reference can be read for 30 minutes. Never throws.
+ * A reference can be read for 10 minutes. Never throws.
  */
 export async function readBookingReceipt(
 	options: ReadBookingReceiptOptions

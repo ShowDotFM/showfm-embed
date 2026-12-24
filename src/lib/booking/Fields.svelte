@@ -14,7 +14,7 @@
 	import { untrack } from 'svelte';
 	import { formatString, type Language } from '../strings.js';
 	import Icon from './Icon.svelte';
-	import { mayTakeFocus } from './focus.js';
+	import { moveLate } from './focus.js';
 	import { webAddress } from './redirect.js';
 	import { MAX_RESEARCH_LINKS, type Booking } from './state.svelte.js';
 	import { plural, type BookingStringKey, type BookingStrings } from './strings.js';
@@ -157,11 +157,15 @@
 		}
 	});
 	$effect(() => {
-		if (!reveal || !form) return;
+		const details = form;
+		if (!reveal || !details) return;
 		// The host's answer comes some time after the press: the field it names
 		// takes the focus only from the form or from nothing.
-		if (!reveal.refusal) form.reportValidity();
-		else if (mayTakeFocus(form)) form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+		if (!reveal.refusal) details.reportValidity();
+		else
+			return moveLate(details, () =>
+				details.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+			);
 	});
 
 	function onsubmit(event: SubmitEvent) {

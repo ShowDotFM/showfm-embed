@@ -437,7 +437,7 @@ Every state links to the booking page ("Open the booking page"), so a guest alwa
 - When the check needs the visitor, the frame is shown above the submit button (320 by 110 px, or as wide as a narrow form allows), the form says "Please complete the security check to send your request." and focus moves into the frame, unless the visitor has moved it to something else on the page.
 - The check has failed when its page has not started within 10 seconds, when it has started and 20 seconds pass with no answer and no need for the visitor, or when it reports that it failed. A link that requires the check then sends nothing and shows "The security check could not load", with Try again, the link to the booking page and its address in full; a link that only asks for the check sends the request without it. A request that has already gone and is being sent again goes without the check either way. The same state shows when the booking host refuses a request that went without the check.
 - Try again brings the form back with everything the visitor gave, runs the check again and sends the same request. Focus moves to the state's heading when it appears, and to the details' heading on Try again.
-- Focus that follows an answer moves only when focus is inside the form or on nothing: to the confirmation, to "Check again", to a state that takes the form's place, to a field a refusal names, into the check's frame, and to a day of a month turned by keyboard. A visitor who has moved to something else on the page is left there, and the form still says what happened.
+- Focus that follows an answer moves only when focus is inside the form or on nothing: to the confirmation, to "Check again", to a state that takes the form's place, to a field a refusal names, into the check's frame, and to a day of a month turned by keyboard. A visitor who has moved to something else on the page is left there, and a line of the form that a screen reader follows says what happened: the confirmation (its heading and first sentence, in the form's status line, until the heading has focus), why "Check again" is there, the state's sentence, the refusal's sentence, the request to complete the check, or the calendar's line. When the form's document does not have focus at that moment (the visitor is in another tab, or in the page above a frame the form is in), the move waits: it is made once, when the window next has focus, and only if focus is then on nothing.
 - Once the check is shown, a link that requires it waits for the visitor as long as it takes. A link that only asks for it waits 30 seconds, then puts the check away and sends the request without it.
 - Inside a sandboxed frame the check needs `allow-same-origin` (with `allow-scripts` and `allow-forms`). Without it the check page cannot answer the form, and the 10 second rule above applies.
 - "This booking form is out of date" shows when the booking host no longer accepts this version of the form. A newer version of the package, or of a cached `v1.js`, clears it.
@@ -480,7 +480,7 @@ Put `<showfm-booking-receipt>` on the page a show sends its guests to:
 </showfm-booking-receipt>
 ```
 
-The address of that page arrives with `?showfm_receipt=…`. The element reads it, takes it out of the address with `history.replaceState` (so it is not bookmarked or shared; your other parameters stay), and asks the booking host what it stands for. It then shows "Thanks, Ada." with the link, the show and the time. With no reference, or one that is over 30 minutes old, it shows "Thanks. Your request has been sent." It fires `showfm:booking-receipt` once, with `detail: { state: 'shown' }` or `{ state: 'generic' }` and nothing about the guest.
+The address of that page arrives with `?showfm_receipt=…`. The element reads it, takes it out of the address with `history.replaceState` (so it is not bookmarked or shared; your other parameters stay), and asks the booking host what it stands for. It then shows "Thanks, Ada." with the link, the show and the time. With no reference, or one that is over 10 minutes old, it shows "Thanks. Your request has been sent." It fires `showfm:booking-receipt` once, with `detail: { state: 'shown' }` or `{ state: 'generic' }` and nothing about the guest.
 
 Its attributes are `lang`, `accent`, `theme` and `host`, as on the form. Its parts are `receipt` and `card`. It shares the form's code and has no `load="click"` mode.
 
@@ -497,7 +497,7 @@ if (result.status === 'ok') {
 }
 ```
 
-It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` or `error`. A reference can be read for 30 minutes. Keep the key on the server.
+It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` or `error`. A reference can be read for 10 minutes. Keep the key on the server.
 
 ### The booking form in Svelte
 

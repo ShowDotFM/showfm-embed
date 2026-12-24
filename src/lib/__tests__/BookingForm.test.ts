@@ -36,6 +36,9 @@ const first = <T>(list: T[]): T => list[0];
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'], now: NOW });
 	localStorage.clear();
+	// The visitor is on the page. (jsdom's document says it has the focus only
+	// while one of its elements does; a page in a browser has it either way.)
+	vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -133,6 +136,10 @@ const alertSays = (sentence: string) =>
 
 /** The form's one line about a request (it is in the page, empty, until there is something to say). */
 const requestLine = () => document.querySelector<HTMLElement>('.fd-error')!;
+/** The form's own status line, which is read out and not seen. */
+const statusLine = () => document.querySelector<HTMLElement>('p.bk-vh[role="status"]')!;
+const SENT_WORDS =
+	'Booking Request Sent! Your booking request has been submitted. The host will review and confirm shortly.';
 /** Waits for that line to say `sentence`: as a status, once on the page, with no alert. */
 const formSays = (sentence: string) =>
 	waitFor(() => {
@@ -1994,6 +2001,51 @@ describe('the check before a request is sent', () => {
 		expect(document.querySelector('iframe')).toBeNull();
 	});
 
+	describe('the page’s window when the check’s frame goes', () => {
+		/** A shown check, and a record of each time the window takes the focus: was the frame still in the page, with the focus? */
+		async function shown() {
+			await toDetails(checking(true));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			checkSays(frame, 'interactive');
+			await waitFor(() => expect(frame).toHaveFocus());
+			const taken: boolean[] = [];
+			vi.spyOn(window, 'focus').mockImplementation(() => {
+				taken.push(frame.isConnected && document.activeElement === frame);
+			});
+			return { frame, taken };
+		}
+		const sent = () => screen.findByRole('heading', { name: 'Booking Request Sent!' });
+
+		it('takes the focus back before the frame goes, when the frame holds it', async () => {
+			const { frame, taken } = await shown();
+			checkSays(frame, 'token', { token: 'solved' });
+			const heading = await sent();
+			expect(taken).toEqual([true]);
+			await waitFor(() => expect(heading).toHaveFocus());
+		});
+
+		it('takes nothing when the visitor has gone on to a field of the page', async () => {
+			const { frame, taken } = await shown();
+			const field = document.body.appendChild(document.createElement('input'));
+			field.focus();
+			checkSays(frame, 'token', { token: 'solved' });
+			await sent();
+			expect(taken).toEqual([]);
+			expect(field).toHaveFocus();
+			field.remove();
+		});
+
+		it('takes nothing when the form’s document does not have the focus', async () => {
+			const { frame, taken } = await shown();
+			vi.mocked(document.hasFocus).mockReturnValue(false);
+			checkSays(frame, 'token', { token: 'solved' });
+			await sent();
+			expect(taken).toEqual([]);
+		});
+	});
+
 	describe('the focus when the visitor has moved on meanwhile', () => {
 		const PROMPT = 'Please complete the security check to send your request.';
 		const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
@@ -2111,6 +2163,60 @@ describe('the check before a request is sent', () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(outside).toHaveFocus();
 			expect(heading).not.toHaveFocus();
+			// The heading has not spoken by taking the focus: the status line says it.
+			expect(statusLine()).toHaveTextContent(SENT_WORDS);
+		});
+
+		it('says nothing in the status line when the confirmation’s heading takes the focus', async () => {
+			await toDetails(bookingMock());
+			await fill();
+			await send();
+			const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await waitFor(() => expect(heading).toHaveFocus());
+			expect(statusLine().textContent).toBe('');
+		});
+
+		it.each([
+			['de', BOOKING_DE],
+			['fr', BOOKING_FR]
+		] as const)('says the confirmation in the form’s language: %s', async (lang, strings) => {
+			const { rerender } = await toDetails(bookingMock());
+			await fill();
+			outside = fieldOfThePage();
+			outside.focus();
+			await send();
+			await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await rerender({ lang });
+			await screen.findByRole('heading', { name: strings.successTitle });
+			await waitFor(() =>
+				expect(statusLine()).toHaveTextContent(
+					`${strings.successTitle} ${strings.successBodyEpisode}`
+				)
+			);
+			expect(strings.successTitle).not.toBe(BOOKING_EN.successTitle);
+			expect(outside).toHaveFocus();
+		});
+
+		it('says the notice before another site’s page when its heading does not take the focus, and stops when it does', async () => {
+			const url = 'https://thanks.example.test/after?showfm_receipt=r1';
+			await toDetails(bookingMock({ submit: [accepted(url)] }));
+			await fill();
+			outside = fieldOfThePage();
+			outside.focus();
+			await send();
+			await screen.findByRole('heading', { name: 'Your request has been sent' });
+			await waitFor(() =>
+				expect(statusLine()).toHaveTextContent(
+					'Your request has been sent Next, continue to thanks.example.test.'
+				)
+			);
+			expect(outside).toHaveFocus();
+			// The visitor comes back and stays: the heading takes the focus and speaks for itself.
+			outside.blur();
+			await fireEvent.click(screen.getByRole('button', { name: 'Stay here' }));
+			const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await waitFor(() => expect(heading).toHaveFocus());
+			expect(statusLine().textContent).toBe('');
 		});
 
 		it('leaves the focus in another field of the page when a state takes the form’s place', async () => {
@@ -2144,6 +2250,9 @@ describe('the check before a request is sent', () => {
 			await send();
 			const email = screen.getByRole('textbox', { name: 'Email' });
 			await waitFor(() => expect(email).toHaveAttribute('aria-invalid', 'true'));
+			await formSays(
+				'Some of the details could not be accepted. Please check the form and try again.'
+			);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(outside).toHaveFocus();
 			expect(email).not.toHaveFocus();
@@ -2177,6 +2286,151 @@ describe('the check before a request is sent', () => {
 			await waitFor(() => expect(dayButton(root, '2027-01-01')).toBeEnabled());
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(outside).toHaveFocus();
+			// The calendar's own line says the days are there.
+			const line = screen.getByText('Choose an available date.');
+			expect(line).toHaveAttribute('role', 'status');
+		});
+	});
+
+	describe('the focus when the form’s document does not have it', () => {
+		const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
+		const away = () => vi.mocked(document.hasFocus).mockReturnValue(false);
+		/** The window has the focus again: the visitor is back. */
+		const back = () => {
+			vi.mocked(document.hasFocus).mockReturnValue(true);
+			window.dispatchEvent(new Event('focus'));
+		};
+		const nowhere = () => {
+			(document.activeElement as HTMLElement | null)?.blur();
+			expect(document.body).toHaveFocus();
+		};
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+		/** An accepted request whose answer came while the visitor was away. */
+		async function acceptedWhileAway() {
+			const drawn = await toDetails(bookingMock());
+			await fill();
+			nowhere();
+			away();
+			await send();
+			const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await settle();
+			return { ...drawn, heading };
+		}
+
+		it('makes no move while the visitor is away, and one when the window has the focus again', async () => {
+			const { heading } = await acceptedWhileAway();
+			expect(heading).not.toHaveFocus();
+			expect(document.body).toHaveFocus();
+			// Said at the time of the answer, in the status line.
+			expect(statusLine()).toHaveTextContent(SENT_WORDS);
+			back();
+			expect(heading).toHaveFocus();
+			await waitFor(() => expect(statusLine().textContent).toBe(''));
+		});
+
+		it('makes the move only once: a later focus of the window moves nothing', async () => {
+			const { heading } = await acceptedWhileAway();
+			back();
+			expect(heading).toHaveFocus();
+			nowhere();
+			back();
+			expect(document.body).toHaveFocus();
+		});
+
+		it.each([
+			['a field of the page', () => document.body.appendChild(document.createElement('input'))],
+			[
+				'something in the form',
+				(root: HTMLElement) => root.querySelector<HTMLElement>('a, button')!
+			]
+		])('makes no move when the visitor comes back to %s', async (_where, place) => {
+			const { heading, root } = await acceptedWhileAway();
+			const chosen = place(root);
+			chosen.focus();
+			back();
+			expect(chosen).toHaveFocus();
+			expect(heading).not.toHaveFocus();
+			// And not later either: the one chance has been used.
+			nowhere();
+			back();
+			expect(document.body).toHaveFocus();
+			if (chosen instanceof HTMLInputElement) chosen.remove();
+		});
+
+		/** A refusal that names a field, answered while the visitor was away. */
+		async function namedWhileAway() {
+			const drawn = await toDetails(
+				bookingMock({
+					submit: [
+						refusal(400, 'validation_failed', '', {
+							fields: [{ key: 'guest.email', code: 'invalid' }]
+						})
+					]
+				})
+			);
+			await fill();
+			nowhere();
+			away();
+			await send();
+			const email = screen.getByRole('textbox', { name: 'Email' });
+			await waitFor(() => expect(email).toHaveAttribute('aria-invalid', 'true'));
+			await settle();
+			return { ...drawn, email };
+		}
+		/** A month turned by keyboard whose days came while the visitor was away. */
+		async function turnedWhileAway() {
+			const drawn = await open();
+			dayButton(drawn.root, '2026-12-22').focus();
+			const turned = fireEvent.keyDown(document.activeElement!, { key: 'PageDown', bubbles: true });
+			away();
+			await turned;
+			await screen.findByRole('heading', { name: 'January 2027' });
+			await waitFor(() => expect(dayButton(drawn.root, '2027-01-01')).toBeEnabled());
+			await settle();
+			return drawn;
+		}
+
+		it.each([
+			['the confirmation', acceptedWhileAway],
+			['a field a refusal names', namedWhileAway],
+			['a day of a month the keyboard turned to', turnedWhileAway]
+		])('stops listening when the form leaves the page: %s', async (_move, reach) => {
+			const listen = vi.spyOn(window, 'addEventListener');
+			const unlisten = vi.spyOn(window, 'removeEventListener');
+			const { unmount } = await reach();
+			const waiting = listen.mock.calls.filter(([type]) => type === 'focus');
+			expect(waiting).toHaveLength(1);
+			unmount();
+			expect(unlisten).toHaveBeenCalledWith('focus', waiting[0][1]);
+		});
+
+		it('says its sentence at the time of the answer, and sends the focus to the submit button afterwards', async () => {
+			await toDetails(bookingMock({ submit: [refusal(409, 'session_full')] }));
+			await fill();
+			nowhere();
+			away();
+			await send();
+			await formSays(TAKEN);
+			await settle();
+			const button = screen.getByRole('button', { name: 'Schedule Interview' });
+			expect(button).not.toHaveFocus();
+			back();
+			expect(button).toHaveFocus();
+		});
+
+		it('holds the field a refusal names until the visitor is back', async () => {
+			const { email } = await namedWhileAway();
+			expect(email).not.toHaveFocus();
+			back();
+			expect(email).toHaveFocus();
+		});
+
+		it('holds the day of a month the keyboard turned to until the visitor is back', async () => {
+			const { root } = await turnedWhileAway();
+			expect(dayButton(root, '2027-01-01')).not.toHaveFocus();
+			nowhere();
+			back();
+			expect(dayButton(root, '2027-01-01')).toHaveFocus();
 		});
 	});
 
