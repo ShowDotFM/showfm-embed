@@ -2,4 +2,4 @@
 '@showfm/embed': patch
 ---
 
-Ship `THIRD-PARTY-NOTICES.txt` next to `v1.js` (`@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt`), with the licences of the packages whose code is in the built files (hls.js, Svelte and esm-env).
+Ship `THIRD-PARTY-NOTICES.txt` next to `v1.js` (`@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt`), with the licences and notices of the third-party code in the built files.

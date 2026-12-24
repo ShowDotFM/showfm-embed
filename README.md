@@ -88,7 +88,7 @@ The package also ships a [Custom Elements Manifest](https://custom-elements-mani
 
 ### The classic script
 
-`@showfm/embed/cdn/v1.js` is the same file the CDN serves, if you want to host it yourself. Put `@showfm/embed/cdn/locales/` and `@showfm/embed/cdn/chunks/` next to it: `v1.js` loads its German and French strings, the episode list's, the play button's, the transcript's, the video's and the booking form's code from there, and hls.js for the video. Host `@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt` next to it as well: it carries the licences of the packages whose code is in these files (hls.js, Svelte and esm-env).
+`@showfm/embed/cdn/v1.js` is the same file the CDN serves, if you want to host it yourself. Put `@showfm/embed/cdn/locales/` and `@showfm/embed/cdn/chunks/` next to it: `v1.js` loads its German and French strings, the episode list's, the play button's, the transcript's, the video's and the booking form's code from there, and hls.js for the video. Host `@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt` next to it as well: it carries the licences and notices of the third-party code in these files.
 
 ## Attributes
 

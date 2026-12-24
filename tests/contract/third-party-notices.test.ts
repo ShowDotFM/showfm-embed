@@ -4,8 +4,10 @@
  * dist/cdn/THIRD-PARTY-NOTICES.txt travels with the files of dist/cdn/, in
  * the npm package and wherever a site hosts them. It carries the licence of
  * every package with code in a shipped file, as that package is installed
- * here, so a bump of one cannot leave it behind: this fails when the text
- * or a version differs.
+ * here, so a bump of one cannot leave it behind: this fails when a text or a
+ * version differs. hls.js is published as one ready-made file with other
+ * packages compiled into it and notices standing in its code; those are held
+ * to the installed hls.js as well.
  * @vitest-environment node
  */
 import { execFileSync } from 'node:child_process';
@@ -13,7 +15,7 @@ import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { REVIEWED } from '../../scripts/third-party.mjs';
+import { NOTICES_READ, REVIEWED, noticesInCode } from '../../scripts/third-party.mjs';
 
 const ROOT = resolve(__dirname, '../..');
 const CDN = resolve(ROOT, 'dist/cdn');
@@ -26,13 +28,28 @@ const HLS = resolve(ROOT, 'node_modules/hls.js');
 const SVELTE = realpathSync(resolve(ROOT, 'node_modules/svelte'));
 const ESM_ENV = resolve(SVELTE, '../esm-env');
 const installed = (directory: string) =>
-	JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as { version: string };
+	JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as {
+		version: string;
+		devDependencies: Record<string, string>;
+	};
+/** The packages compiled into hls.js, with words of each one's code that the chunk holds. */
+const INSIDE = {
+	'@svta/cml-cmcd': 'CMCD-Request',
+	'@svta/cml-id3': 'com.apple.streaming.transportStreamTimestamp',
+	'@svta/cml-structured-field-values': 'Bare Item',
+	'@svta/cml-utils': 'randomUUID',
+	eventemitter3: 'The listener must be a function',
+	'url-toolkit': 'buildAbsoluteURL'
+};
 
-/** Each package the notices name, as `name version`. */
-const NAMED = [...NOTICES.matchAll(/^={78}\n(\S+) (\S+)\nSource: /gm)].map(([, name, version]) => ({
-	name,
-	version
-}));
+/** Each package the notices name, with its version and the bundle it is compiled into. */
+const NAMED = [
+	...NOTICES.matchAll(
+		/^={78}\n(\S+) (\S+)\nSource: .+\nLicence: .+\n(?:Compiled into: (.+)\n)?In: (.+)$/gm
+	)
+].map(([, name, version, within, files]) => ({ name, version, within, files }));
+const named = (name: string) => NAMED.find((entry) => entry.name === name)!;
+const RULE = '-'.repeat(78);
 
 describe('the third-party notices', () => {
 	it('carry hls.js’s licence file exactly as the installed package has it', () => {
@@ -41,7 +58,12 @@ describe('the third-party notices', () => {
 
 	it('name the version of hls.js that is installed, which is the one in the chunk', () => {
 		const { version } = installed(HLS);
-		expect(NAMED).toContainEqual({ name: 'hls.js', version });
+		expect(named('hls.js')).toEqual({
+			name: 'hls.js',
+			version,
+			within: undefined,
+			files: 'dist/cdn/chunks/hls-*.js'
+		});
 		// hls.js carries its own version as a string.
 		expect(HLS_CODE).toContain(`="${version}"`);
 		expect(NOTICES).toContain('Source: https://github.com/video-dev/hls.js\nLicence: Apache-2.0\n');
@@ -53,24 +75,60 @@ describe('the third-party notices', () => {
 		);
 	});
 
+	it.each(Object.entries(INSIDE))(
+		'carry %s, compiled into hls.js, at the version hls.js pins and with its licence file as installed',
+		(name, words) => {
+			const hls = installed(HLS);
+			const directory = resolve(ROOT, 'node_modules', name);
+			const { version } = installed(directory);
+			expect(version).toBe(hls.devDependencies[name]);
+			expect(named(name)).toEqual({
+				name,
+				version,
+				within: `hls.js ${hls.version}`,
+				files: 'dist/cdn/chunks/hls-*.js'
+			});
+			expect(NOTICES).toContain(
+				`LICENSE, as ${name} ${version} publishes it:\n${RULE}\n${readFileSync(join(directory, 'LICENSE'), 'utf-8')}`
+			);
+			// Its code is in the chunk.
+			expect(HLS_CODE).toContain(words);
+		}
+	);
+
+	it('carry the notices that stand in the installed hls.js’s code, word for word', () => {
+		const found = noticesInCode(readFileSync(join(HLS, 'dist/hls.mjs'), 'utf-8'));
+		expect(found.flatMap(({ lines }) => lines)).toEqual(NOTICES_READ['hls.js']);
+		for (const { comment } of found) expect(NOTICES).toContain(comment);
+		expect(NOTICES).toContain('Copyright (c) 2015-2016, DASH Industry Forum.');
+		expect(NOTICES).toContain(
+			'Redistributions in binary form must reproduce the above copyright notice'
+		);
+		expect(NOTICES).toContain('Copyright 2013 vtt.js Contributors');
+		expect(NOTICES).toContain('Copyright (C) 1999 Masanao Izumo');
+	});
+
 	it('carry the licence files of Svelte and of esm-env as installed, with their versions', () => {
 		expect(NOTICES).toContain(readFileSync(join(SVELTE, 'LICENSE.md'), 'utf-8'));
 		expect(NOTICES).toContain(readFileSync(join(ESM_ENV, 'LICENSE'), 'utf-8'));
-		expect(NAMED).toContainEqual({ name: 'svelte', version: installed(SVELTE).version });
-		expect(NAMED).toContainEqual({ name: 'esm-env', version: installed(ESM_ENV).version });
+		expect(named('svelte').version).toBe(installed(SVELTE).version);
+		expect(named('esm-env').version).toBe(installed(ESM_ENV).version);
 	});
 
 	it('name exactly the packages that were read, each once', () => {
 		expect(NAMED.map(({ name }) => name).sort()).toEqual(Object.keys(REVIEWED).sort());
+		expect(
+			NAMED.filter(({ within }) => within)
+				.map(({ name }) => name)
+				.sort()
+		).toEqual(Object.keys(INSIDE).sort());
 	});
 
 	it('say which shipped files each package’s code is in', () => {
-		expect(NOTICES).toContain('Licence: Apache-2.0\nIn: dist/cdn/chunks/hls-*.js\n');
-		const svelteIn = /^svelte .+\nSource: .+\nLicence: MIT\nIn: (.+)$/m
-			.exec(NOTICES)![1]
-			.split(', ');
+		const svelteIn = named('svelte').files.split(', ');
 		expect(svelteIn).toContain('dist/cdn/v1.js');
 		expect(svelteIn).toContain('dist/index.js');
+		expect(named('esm-env').files.split(', ')).toContain('dist/cdn/v1.js');
 	});
 });
 

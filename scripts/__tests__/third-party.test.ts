@@ -1,45 +1,74 @@
 /**
  * The third-party notices (scripts/third-party.mjs): which package a module
- * belongs to, what the notices carry, and that a package ships only once it
- * is in the reviewed list.
+ * belongs to, which packages are compiled into a ready-made bundle, what the
+ * notices carry, and that code ships only once it is in the reviewed lists.
  * @vitest-environment node
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import {
+	NOTICES_READ,
 	REVIEWED,
-	bundledPackages,
+	compiledInto,
 	describePackage,
+	importedByValue,
+	licencesToAdd,
+	modulesIn,
 	notices,
+	noticesInCode,
 	packageDirectory,
-	packagesIn
+	thirdPartyModules
 } from '../third-party.mjs';
 
 const ROOT = process.cwd();
-const HLS = resolve(ROOT, 'node_modules/hls.js');
-const SVELTE = realpathSync(resolve(ROOT, 'node_modules/svelte'));
+const installed = (name: string) => resolve(ROOT, 'node_modules', name);
+const HLS = installed('hls.js');
+const HLS_MODULE = join(HLS, 'dist/hls.mjs');
+const SVELTE = realpathSync(installed('svelte'));
 // Svelte's own dependency: installed beside it, not at the top.
 const ESM_ENV = resolve(SVELTE, '../esm-env');
+const SVELTE_MODULE = join(SVELTE, 'src/internal/client/runtime.js');
+const ESM_ENV_MODULE = join(ESM_ENV, 'false.js');
+/** The packages compiled into hls.js. */
+const INSIDE = [
+	'@svta/cml-cmcd',
+	'@svta/cml-id3',
+	'@svta/cml-structured-field-values',
+	'@svta/cml-utils',
+	'eventemitter3',
+	'url-toolkit'
+];
+const manifestOf = (directory: string) =>
+	JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8'));
+const version = (directory: string) => manifestOf(directory).version as string;
+const APACHE = readFileSync(resolve(ROOT, 'scripts/licences/Apache-2.0.txt'), 'utf-8');
+
 /** What the build records today, in short. */
 const RECORD = {
-	'dist/cdn/v1.js': [ESM_ENV, SVELTE],
-	'dist/cdn/chunks/hls-AbCd1234.js': [HLS],
+	'dist/cdn/v1.js': [ESM_ENV_MODULE, SVELTE_MODULE],
+	'dist/cdn/chunks/hls-AbCd1234.js': [HLS_MODULE],
 	'dist/cdn/chunks/play-AbCd1234.js': []
 };
 
 const made: string[] = [];
-/** A package on disk that says of itself what `manifest` says. */
+/**
+ * A package on disk that says of itself what `manifest` says, under a
+ * `node_modules` of its own. Gives its directory.
+ */
 function fakePackage(manifest: Record<string, unknown>, files: Record<string, string> = {}) {
 	const parent = mkdtempSync(join(tmpdir(), 'showfm-third-party-'));
 	made.push(parent);
 	const directory = join(parent, 'node_modules', String(manifest.name));
 	mkdirSync(directory, { recursive: true });
 	writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
-	for (const [file, text] of Object.entries(files)) writeFileSync(join(directory, file), text);
+	for (const [file, text] of Object.entries(files)) {
+		mkdirSync(dirname(join(directory, file)), { recursive: true });
+		writeFileSync(join(directory, file), text);
+	}
 	return directory;
 }
 afterAll(() => {
@@ -73,27 +102,29 @@ describe('the package a module belongs to', () => {
 		}
 	);
 
-	it('counts only the modules with code in the file', () => {
+	it('counts only the third-party modules with code in the file, each once, without its query', () => {
 		expect(
-			packagesIn({
+			modulesIn({
 				modules: {
-					[`${HLS}/dist/hls.mjs`]: { renderedLength: 10 },
+					[HLS_MODULE]: { renderedLength: 10 },
+					[`${SVELTE_MODULE}?showfm-booking`]: { renderedLength: 3 },
 					[`${SVELTE}/src/index-client.js`]: { renderedLength: 0 },
 					[`${ROOT}/src/lib/element.ts`]: { renderedLength: 5 }
 				}
 			})
-		).toEqual([HLS]);
-		expect(bundledPackages([`${HLS}/a.js`, `${HLS}/b.js`, `${ROOT}/src/x.ts`])).toEqual([HLS]);
+		).toEqual([HLS_MODULE, SVELTE_MODULE].sort());
+		expect(thirdPartyModules([`${HLS}/a.js`, `${HLS}/a.js?x`, `${ROOT}/src/x.ts`])).toEqual([
+			`${HLS}/a.js`
+		]);
 	});
 });
 
 describe('what a package says of itself', () => {
 	it('reads the name, the version, the licence and the source from the installed package', () => {
-		const manifest = JSON.parse(readFileSync(join(HLS, 'package.json'), 'utf-8'));
 		const described = describePackage(HLS);
 		expect(described).toMatchObject({
 			name: 'hls.js',
-			version: manifest.version,
+			version: version(HLS),
 			license: 'Apache-2.0',
 			source: 'https://github.com/video-dev/hls.js'
 		});
@@ -126,19 +157,40 @@ describe('what a package says of itself', () => {
 		expect(describePackage(nested).source).toBe(source);
 	});
 
-	it('carries a NOTICE file where a package has one', () => {
+	it('carries every file at the top of a package that holds a licence or a notice, and no code', () => {
+		const carried = [
+			'AUTHORS',
+			'COPYING',
+			'COPYRIGHT',
+			'LICENCE.md',
+			'LICENSE',
+			'LICENSE-APACHE',
+			'LICENSE-MIT.txt',
+			'NOTICE',
+			'NOTICES.md',
+			'PATENTS',
+			'THIRD-PARTY-NOTICES.txt',
+			'ThirdPartyNotices.txt'
+		];
+		const left = ['README.md', 'CHANGELOG.md', 'license.js', 'licenses.json', 'notice.d.ts'];
 		const directory = fakePackage(
-			{ name: 'noticed', version: '1.0.0', license: 'MIT', homepage: 'https://example.test/n' },
-			{ LICENSE: 'the licence', NOTICE: 'the notice', 'README.md': 'not this' }
+			{ name: 'many', version: '1.0.0', license: 'MIT', homepage: 'https://example.test/m' },
+			{
+				...Object.fromEntries([...carried, ...left].map((file) => [file, `the text of ${file}`])),
+				// A directory with such a name is not a file to carry.
+				'licenses/inner.txt': 'x'
+			}
 		);
-		expect(describePackage(directory).texts.map(({ file }) => file)).toEqual(['LICENSE', 'NOTICE']);
+		expect(describePackage(directory).texts).toEqual(
+			[...carried].sort().map((file) => ({ file, text: `the text of ${file}` }))
+		);
 	});
 
 	it.each([
 		[
 			'no licence file',
 			{ name: 'bare', version: '1.0.0', license: 'MIT', homepage: 'https://e.test' },
-			{}
+			{ NOTICE: 'a notice alone is not a licence' }
 		],
 		[
 			'no licence named',
@@ -155,98 +207,415 @@ describe('what a package says of itself', () => {
 	});
 });
 
-describe('the notices', () => {
-	const text = notices(RECORD);
+describe('the packages a source file imports by value', () => {
+	it('are those of every import, re-export, import() and require() that is not of types alone', () => {
+		expect(
+			importedByValue(
+				[
+					"import EventEmitter from 'eventemitter3';",
+					"import { buildAbsoluteURL } from 'url-toolkit';",
+					"import * as cmcd from '@svta/cml-cmcd';",
+					"import {\n\ttoArrayBuffer,\n\ttype Id3Frame\n} from '@svta/cml-id3/sub/path';",
+					"export { uuid } from '@svta/cml-utils';",
+					"import 'side-effect';",
+					"const lazy = import('lazy-one');",
+					"const old = require('old-one');",
+					"import type { Cmcd } from 'types-only';",
+					"export type { Thing } from 'types-only-too';",
+					"import { local } from './local';",
+					"import path from 'node:path';",
+					"import up from '../up';"
+				].join('\n')
+			)
+		).toEqual([
+			'@svta/cml-cmcd',
+			'@svta/cml-id3',
+			'@svta/cml-utils',
+			'eventemitter3',
+			'lazy-one',
+			'old-one',
+			'side-effect',
+			'url-toolkit'
+		]);
+	});
+});
 
-	it('carry each package’s licence file exactly as installed', () => {
-		expect(text).toContain(readFileSync(join(HLS, 'LICENSE'), 'utf-8'));
-		expect(text).toContain(readFileSync(join(SVELTE, 'LICENSE.md'), 'utf-8'));
-		expect(text).toContain(readFileSync(join(ESM_ENV, 'LICENSE'), 'utf-8'));
+describe('the packages compiled into a ready-made bundle', () => {
+	it('are, for the installed hls.js, the six it pins, each installed here at that version', () => {
+		const inside = compiledInto(HLS, [HLS_MODULE]);
+		expect(inside.map((directory) => manifestOf(directory).name).sort()).toEqual(INSIDE);
+		const pins = manifestOf(HLS).devDependencies;
+		for (const directory of inside) {
+			const { name, version: found } = manifestOf(directory);
+			expect(found, name).toBe(pins[name]);
+		}
 	});
 
-	it('name each package with its installed version, source and licence, in order', () => {
-		const version = (directory: string) =>
-			JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')).version;
-		const heads = [...text.matchAll(/^={78}\n(.+)\nSource: (.+)\nLicence: (.+)\nIn: (.+)$/gm)].map(
-			(match) => match.slice(1)
+	/** A stand-in for hls.js whose source imports `imports`, pinning `pins`. */
+	const bundle = (imports: string[], pins: Record<string, string>, extra = {}) =>
+		fakePackage(
+			{ name: 'hls.js', version: '9.9.9', license: 'Apache-2.0', devDependencies: pins },
+			{
+				'src/hls.ts': imports.map((name) => `import x from '${name}';`).join('\n'),
+				'src/README.md': "import x from 'not-code';",
+				...extra
+			}
 		);
-		expect(heads).toEqual([
-			[
-				'esm-env ' + version(ESM_ENV),
-				'https://github.com/benmccann/esm-env',
-				'MIT',
-				'dist/cdn/v1.js'
-			],
-			[
-				'hls.js ' + version(HLS),
-				'https://github.com/video-dev/hls.js',
-				'Apache-2.0',
-				// The file's hash is left out: it changes with every release.
-				'dist/cdn/chunks/hls-*.js'
-			],
-			['svelte ' + version(SVELTE), 'https://github.com/sveltejs/svelte', 'MIT', 'dist/cdn/v1.js']
+	const pinned = (name: string) => version(installed(name));
+
+	it('are found from what its source imports by value, with what those depend on in turn', () => {
+		// cml-cmcd alone is imported; its peers come with it.
+		const names = ['@svta/cml-cmcd', '@svta/cml-structured-field-values', '@svta/cml-utils'];
+		const directory = bundle(
+			['@svta/cml-cmcd'],
+			Object.fromEntries(names.map((name) => [name, pinned(name)]))
+		);
+		expect(
+			compiledInto(directory, [])
+				.map((inside) => manifestOf(inside).name)
+				.sort()
+		).toEqual(names);
+	});
+
+	it('are found from the bundle’s source map as well', () => {
+		const directory = bundle(
+			[],
+			{ eventemitter3: pinned('eventemitter3') },
+			{
+				'dist/hls.mjs': '',
+				'dist/hls.mjs.map': JSON.stringify({
+					sources: ['../src/hls.ts', '../node_modules/eventemitter3/index.js']
+				})
+			}
+		);
+		expect(compiledInto(directory, [join(directory, 'dist/hls.mjs')])).toEqual([
+			installed('eventemitter3')
 		]);
 	});
 
-	it('carry the Apache licence in full after a licence file that only names it', () => {
-		const full = readFileSync(resolve(ROOT, 'scripts/licences/Apache-2.0.txt'), 'utf-8');
-		expect(readFileSync(join(HLS, 'LICENSE'), 'utf-8')).not.toContain('TERMS AND CONDITIONS');
-		expect(text).toContain(
-			`The licence that file names (Apache-2.0), in full:\n${'-'.repeat(78)}\n${full}`
+	it('leave out a peer that is optional', () => {
+		const root = dirname(dirname(fakePackage({ name: 'root-of-fakes', version: '1.0.0' })));
+		const place = (manifest: Record<string, unknown>) => {
+			const directory = join(root, 'node_modules', String(manifest.name));
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
+		};
+		place({
+			name: 'outer',
+			version: '1.0.0',
+			license: 'MIT',
+			dependencies: { needed: '1.0.0' },
+			peerDependencies: { wanted: '1.0.0', maybe: '1.0.0' },
+			peerDependenciesMeta: { maybe: { optional: true } }
+		});
+		place({ name: 'needed', version: '1.0.0', license: 'MIT' });
+		place({ name: 'wanted', version: '1.0.0', license: 'MIT' });
+		const directory = bundle(['outer'], { outer: '1.0.0', needed: '1.0.0', wanted: '1.0.0' });
+		expect(compiledInto(directory, [], root).map((inside) => manifestOf(inside).name)).toEqual([
+			'outer',
+			'needed',
+			'wanted'
+		]);
+	});
+
+	it('refuse one that the bundle pins to no one version', () => {
+		expect(() => compiledInto(bundle(['eventemitter3'], { eventemitter3: '^5.0.4' }), [])).toThrow(
+			'third-party: hls.js has eventemitter3 compiled into it and pins no one version of it (^5.0.4)'
 		);
-		expect(text.split(full)).toHaveLength(2);
-		// The copy kept in this repo is the text as apache.org publishes it.
-		expect(createHash('sha256').update(full).digest('hex')).toBe(
+		expect(() => compiledInto(bundle(['eventemitter3'], {}), [])).toThrow('pins no one version');
+	});
+
+	it('refuse one that is installed here at another version, and say how to put that right', () => {
+		expect(() => compiledInto(bundle(['eventemitter3'], { eventemitter3: '9.9.9' }), [])).toThrow(
+			`third-party: hls.js has eventemitter3 9.9.9 compiled into it, and ${pinned('eventemitter3')} is installed here. Run: pnpm add -D -E eventemitter3@9.9.9`
+		);
+	});
+
+	it('refuse one that is not installed here', () => {
+		expect(() => compiledInto(bundle(['not-here'], { 'not-here': '1.0.0' }), [])).toThrow(
+			'third-party: hls.js has not-here 1.0.0 compiled into it, and no copy is installed here. Run: pnpm add -D -E not-here@1.0.0'
+		);
+	});
+
+	it('are none for a package that is not such a bundle, whatever its source imports', () => {
+		expect(compiledInto(SVELTE, [SVELTE_MODULE])).toEqual([]);
+	});
+
+	it('refuse a package whose bundled file’s source map names another, until it is listed as a bundle', () => {
+		const directory = fakePackage(
+			{ name: 'quiet-bundle', version: '1.0.0', license: 'MIT' },
+			{
+				'dist/index.js': '',
+				'dist/index.js.map': JSON.stringify({
+					sources: ['../src/index.ts', '../node_modules/@scope/inner/index.js']
+				})
+			}
+		);
+		expect(() => compiledInto(directory, [join(directory, 'dist/index.js')])).toThrow(
+			'third-party: quiet-bundle has @scope/inner compiled into it. List it in PREBUILT'
+		);
+	});
+});
+
+describe('the notices that stand in code', () => {
+	it('are the comments with a line that names a holder and a year, whole and in order', () => {
+		const found = noticesInCode(
+			[
+				'/* util.js',
+				' *',
+				' * Copyright (C) 1999 Someone <someone@example.test>',
+				' * This library is free.',
+				' */',
+				'function a() {}',
+				'// before the license request is generated',
+				'function b() {}',
+				'  // copyright sign',
+				'/**',
+				' * (c) 2015-2016, Some Forum. All rights reserved.',
+				' */',
+				'  // Copyright 2013 Line Comment Contributors',
+				'  // Licensed under the Apache License',
+				'const year = "Copyright 2020 in a string";'
+			].join('\n')
+		);
+		expect(found.map(({ lines }) => lines)).toEqual([
+			['Copyright (C) 1999 Someone <someone@example.test>'],
+			['(c) 2015-2016, Some Forum. All rights reserved.'],
+			['Copyright 2013 Line Comment Contributors']
+		]);
+		expect(found[0].comment).toBe(
+			'/* util.js\n *\n * Copyright (C) 1999 Someone <someone@example.test>\n * This library is free.\n */'
+		);
+		expect(found[2].comment).toBe(
+			'  // Copyright 2013 Line Comment Contributors\n  // Licensed under the Apache License'
+		);
+	});
+
+	it('are three in the installed hls.js, the ones that were read', () => {
+		const found = noticesInCode(readFileSync(HLS_MODULE, 'utf-8'));
+		expect(found.flatMap(({ lines }) => lines)).toEqual(NOTICES_READ['hls.js']);
+		expect(found[2].comment).toContain('Redistributions in binary form must reproduce');
+	});
+
+	it('are none in the modules of Svelte and esm-env', () => {
+		expect(noticesInCode(readFileSync(SVELTE_MODULE, 'utf-8'))).toEqual([]);
+		expect(noticesInCode(readFileSync(ESM_ENV_MODULE, 'utf-8'))).toEqual([]);
+	});
+});
+
+describe('a licence given in full', () => {
+	const short = [{ text: readFileSync(join(HLS, 'LICENSE'), 'utf-8') }];
+	it('follows a licence file that names it without holding it', () => {
+		expect(licencesToAdd('Apache-2.0', short)).toEqual(['Apache-2.0']);
+		expect(licencesToAdd('(MIT OR Apache-2.0)', short)).toEqual(['Apache-2.0']);
+	});
+
+	it('does not follow a file that holds it, nor a licence that is its own text', () => {
+		expect(licencesToAdd('Apache-2.0', [...short, { text: APACHE }])).toEqual([]);
+		expect(
+			licencesToAdd('Apache-2.0', [
+				{ text: readFileSync(join(installed('url-toolkit'), 'LICENSE'), 'utf-8') }
+			])
+		).toEqual([]);
+		expect(licencesToAdd('MIT', [{ text: 'Permission is hereby granted' }])).toEqual([]);
+	});
+
+	it('is the text as apache.org publishes it', () => {
+		expect(createHash('sha256').update(APACHE).digest('hex')).toBe(
 			'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
 		);
 	});
+});
 
-	it('do not repeat the licence in full after a licence file that holds it', () => {
-		const full = readFileSync(resolve(ROOT, 'scripts/licences/Apache-2.0.txt'), 'utf-8');
-		const whole = fakePackage(
-			{ name: 'hls.js', version: '9.9.9', license: 'Apache-2.0', homepage: 'https://e.test/hls' },
-			{ LICENSE: full }
-		);
-		const made = notices({
-			'dist/cdn/v1.js': [ESM_ENV, SVELTE],
-			'dist/cdn/chunks/hls-AbCd1234.js': [whole]
-		});
-		expect(made).toContain('hls.js 9.9.9');
-		expect(made.split(full)).toHaveLength(2);
-		expect(made).not.toContain('in full:');
+describe('the notices file', () => {
+	const text = notices(RECORD);
+	const heads = [
+		...text.matchAll(
+			/^={78}\n(.+)\nSource: (.+)\nLicence: (.+)\n(?:Compiled into: (.+)\n)?In: (.+)$/gm
+		)
+	].map((match) => match.slice(1));
+
+	it('names nine packages in order, each with its installed version, source and licence', () => {
+		const within = `hls.js ${version(HLS)}`;
+		const hlsFile = 'dist/cdn/chunks/hls-*.js';
+		const cml = 'https://github.com/streaming-video-technology-alliance/common-media-library';
+		const named = (name: string) => `${name} ${version(installed(name))}`;
+		expect(heads).toEqual([
+			[named('@svta/cml-cmcd'), cml, 'Apache-2.0', within, hlsFile],
+			[named('@svta/cml-id3'), cml, 'Apache-2.0', within, hlsFile],
+			[named('@svta/cml-structured-field-values'), cml, 'Apache-2.0', within, hlsFile],
+			[named('@svta/cml-utils'), cml, 'Apache-2.0', within, hlsFile],
+			[
+				`esm-env ${version(ESM_ENV)}`,
+				'https://github.com/benmccann/esm-env',
+				'MIT',
+				undefined,
+				'dist/cdn/v1.js'
+			],
+			[named('eventemitter3'), 'https://github.com/primus/eventemitter3', 'MIT', within, hlsFile],
+			// The file's hash is left out: it changes with every release.
+			[named('hls.js'), 'https://github.com/video-dev/hls.js', 'Apache-2.0', undefined, hlsFile],
+			[
+				`svelte ${version(SVELTE)}`,
+				'https://github.com/sveltejs/svelte',
+				'MIT',
+				undefined,
+				'dist/cdn/v1.js'
+			],
+			[
+				named('url-toolkit'),
+				'https://github.com/tjenkinson/url-toolkit',
+				'Apache-2.0',
+				within,
+				hlsFile
+			]
+		]);
+		expect(heads.map(([name]) => name.split(' ')[0]).sort()).toEqual(Object.keys(REVIEWED).sort());
 	});
 
-	it('are the same text every time, with no date in them', () => {
+	it('carries each package’s licence file exactly as installed', () => {
+		expect(text).toContain(readFileSync(join(HLS, 'LICENSE'), 'utf-8'));
+		expect(text).toContain(readFileSync(join(SVELTE, 'LICENSE.md'), 'utf-8'));
+		expect(text).toContain(readFileSync(join(ESM_ENV, 'LICENSE'), 'utf-8'));
+		for (const name of INSIDE) {
+			const licence = readFileSync(join(installed(name), 'LICENSE'), 'utf-8');
+			expect(text, name).toContain(
+				`LICENSE, as ${name} ${version(installed(name))} publishes it:\n${'-'.repeat(78)}\n${licence}`
+			);
+		}
+	});
+
+	it('carries the Apache licence in full once, after the one licence file that only names it', () => {
+		expect(readFileSync(join(HLS, 'LICENSE'), 'utf-8')).not.toContain('TERMS AND CONDITIONS');
+		expect(text).toContain(
+			`The licence those files name (Apache-2.0), in full:\n${'-'.repeat(78)}\n${APACHE}`
+		);
+		expect(text.split('in full:')).toHaveLength(2);
+	});
+
+	it('carries the notices that stand in hls.js’s code, word for word, under hls.js', () => {
+		const found = noticesInCode(readFileSync(HLS_MODULE, 'utf-8'));
+		expect(found).toHaveLength(3);
+		const section = text.slice(
+			text.indexOf(`\nhls.js ${version(HLS)}\n`),
+			text.indexOf('\nsvelte ')
+		);
+		expect(section).toContain(
+			`Notices that stand in the code of hls.js ${version(HLS)}, word for word:\n${'-'.repeat(78)}\n${found.map(({ comment }) => comment).join('\n\n')}\n`
+		);
+		expect(text.split('word for word:')).toHaveLength(2);
+	});
+
+	it('is the same text every time, with no date of its own in it', () => {
 		expect(notices(RECORD)).toBe(text);
 		expect(notices(Object.fromEntries(Object.entries(RECORD).reverse()))).toBe(text);
 		expect(text).not.toMatch(/\b20\d\d-\d\d-\d\d\b/);
 	});
 
-	it('refuse a package that is bundled and not in the reviewed list', () => {
+	it('refuses a package that is bundled and not in the reviewed list', () => {
 		// Named as a new package first, whatever else it lacks.
-		const added = fakePackage({ name: 'left-out', version: '1.0.0', license: 'MIT' });
-		expect(() => notices({ ...RECORD, 'dist/cdn/chunks/play-AbCd1234.js': [added] })).toThrow(
+		const added = fakePackage(
+			{ name: 'left-out', version: '1.0.0', license: 'MIT' },
+			{ 'i.js': '' }
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/chunks/play-AbCd1234.js': [join(added, 'i.js')] })
+		).toThrow(
 			'third-party: left-out (MIT) is now bundled. Read its licence, then list it in REVIEWED'
 		);
 	});
 
-	it('refuse a reviewed package whose licence has changed', () => {
+	it('refuses a package newly compiled into hls.js that is not in the reviewed list', () => {
+		const pins = Object.fromEntries(
+			[...INSIDE, 'preact'].map((name) => [name, version(installed(name))])
+		);
+		const grown = fakePackage(
+			{ name: 'hls.js', version: '9.9.9', license: 'Apache-2.0', devDependencies: pins },
+			{
+				LICENSE: 'x',
+				'dist/hls.mjs': '',
+				'src/hls.ts': [...INSIDE, 'preact'].map((name) => `import x from '${name}';`).join('\n')
+			}
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/chunks/hls-AbCd1234.js': [join(grown, 'dist/hls.mjs')] })
+		).toThrow(
+			'third-party: preact (MIT) is now bundled. Read its licence, then list it in REVIEWED'
+		);
+	});
+
+	it('refuses a reviewed package whose licence has changed', () => {
 		const changed = fakePackage(
 			{ name: 'svelte', version: '9.0.0', license: 'GPL-3.0-only', homepage: 'https://e.test/s' },
-			{ LICENSE: 'x' }
+			{ LICENSE: 'x', 'index.js': '' }
 		);
-		expect(() => notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV, changed] })).toThrow(
-			'third-party: svelte is now under GPL-3.0-only, and was read under MIT'
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(changed, 'index.js')] })
+		).toThrow('third-party: svelte is now under GPL-3.0-only, and was read under MIT');
+	});
+
+	it('refuses a reviewed package that is no longer bundled', () => {
+		expect(() => notices({ 'dist/cdn/v1.js': [ESM_ENV_MODULE, SVELTE_MODULE] })).toThrow(
+			/third-party: (\S+) is no longer bundled\. Take it out of REVIEWED/
+		);
+		expect(() =>
+			notices({
+				'dist/cdn/v1.js': [SVELTE_MODULE],
+				'dist/cdn/chunks/hls-AbCd1234.js': [HLS_MODULE]
+			})
+		).toThrow('third-party: esm-env is no longer bundled. Take it out of REVIEWED');
+	});
+
+	it('refuses a notice in a package’s code that was not read', () => {
+		const noticed = fakePackage(
+			{ name: 'svelte', version: '9.0.0', license: 'MIT', homepage: 'https://e.test/s' },
+			{ LICENSE: 'x', 'index.js': '/**\n * Copyright (c) 2024 Someone Else\n */\nexport {};\n' }
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(noticed, 'index.js')] })
+		).toThrow(
+			'third-party: the code of svelte carries these notices: ["Copyright (c) 2024 Someone Else"], and these were read: []. Read them, then update NOTICES_READ'
 		);
 	});
 
-	it('refuse a reviewed package that is no longer bundled', () => {
-		expect(() => notices({ 'dist/cdn/v1.js': [ESM_ENV, SVELTE] })).toThrow(
-			'third-party: hls.js is no longer bundled. Take it out of REVIEWED'
+	it('refuses when a notice that was read is gone from a package’s code', () => {
+		const quiet = fakePackage(
+			{
+				name: 'hls.js',
+				version: '9.9.9',
+				license: 'Apache-2.0',
+				homepage: 'https://e.test/h',
+				devDependencies: Object.fromEntries(INSIDE.map((name) => [name, version(installed(name))]))
+			},
+			{
+				LICENSE: 'x',
+				'dist/hls.mjs': '// nothing here\n',
+				'src/hls.ts': INSIDE.map((name) => `import x from '${name}';`).join('\n')
+			}
 		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/chunks/hls-AbCd1234.js': [join(quiet, 'dist/hls.mjs')] })
+		).toThrow('third-party: the code of hls.js carries these notices: [], and these were read: [');
 	});
 
-	it('hold the reviewed list to the three packages that were read', () => {
-		expect(REVIEWED).toEqual({ 'esm-env': 'MIT', 'hls.js': 'Apache-2.0', svelte: 'MIT' });
+	it('holds the reviewed lists to what was read', () => {
+		expect(REVIEWED).toEqual({
+			'@svta/cml-cmcd': 'Apache-2.0',
+			'@svta/cml-id3': 'Apache-2.0',
+			'@svta/cml-structured-field-values': 'Apache-2.0',
+			'@svta/cml-utils': 'Apache-2.0',
+			'esm-env': 'MIT',
+			eventemitter3: 'MIT',
+			'hls.js': 'Apache-2.0',
+			svelte: 'MIT',
+			'url-toolkit': 'Apache-2.0'
+		});
+		expect(NOTICES_READ).toEqual({
+			'hls.js': [
+				'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>',
+				'Copyright 2013 vtt.js Contributors',
+				'Copyright (c) 2015-2016, DASH Industry Forum.'
+			]
+		});
 	});
 });

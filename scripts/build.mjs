@@ -28,10 +28,12 @@ const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
 
 rmSync('dist', { recursive: true, force: true });
 
-// Each Vite build below records the third-party packages with code in the
-// files it writes; the notices are written from that at the end.
+// Each Vite build below records the third-party modules with code in the
+// files it writes; the notices are written from that at the end. The record
+// goes when this script ends, however it ends.
 const recorded = mkdtempSync(join(tmpdir(), 'showfm-bundled-'));
 process.env[RECORD_ENV] = recorded;
+process.on('exit', () => rmSync(recorded, { recursive: true, force: true }));
 
 // Svelte source entry. svelte-package copies every file under src/lib, so the
 // tests are removed from its output afterwards.
@@ -174,14 +176,13 @@ writeFileSync(
 );
 
 // The third-party notices, next to v1.js: every package with code in a
-// file written above, with its licence (scripts/third-party.mjs). Every
+// file written above, with its licence and notices (scripts/third-party.mjs). Every
 // build must have recorded, so that none drops out unseen.
 /** @type {Record<string, string[]>} */
 const bundled = {};
 for (const build of ['cdn', 'server', 'loader', 'loader-self-hosted']) {
 	Object.assign(bundled, JSON.parse(readFileSync(join(recorded, `${build}.json`), 'utf-8')));
 }
-rmSync(recorded, { recursive: true, force: true });
 // The root carries v1.js and the chunks it does not defer.
 bundled['dist/index.js'] = [
 	'v1.js',
