@@ -277,20 +277,44 @@ describe('the packages compiled into a ready-made bundle', () => {
 		).toEqual(names);
 	});
 
-	it('are found from the bundle’s source map as well', () => {
+	it.each([
+		['../node_modules/eventemitter3/index.js'],
+		// As hls.js's own map writes them.
+		['node_modules/eventemitter3/index.js'],
+		['../node_modules/.pnpm/eventemitter3@5.0.4/node_modules/eventemitter3/index.js'],
+		['..\\node_modules\\eventemitter3\\index.js']
+	])('are found from the bundle’s source map as well: %s', (source) => {
 		const directory = bundle(
 			[],
 			{ eventemitter3: pinned('eventemitter3') },
 			{
 				'dist/hls.mjs': '',
-				'dist/hls.mjs.map': JSON.stringify({
-					sources: ['../src/hls.ts', '../node_modules/eventemitter3/index.js']
-				})
+				'dist/hls.mjs.map': JSON.stringify({ sources: ['../src/hls.ts', source] })
 			}
 		);
 		expect(compiledInto(directory, [join(directory, 'dist/hls.mjs')])).toEqual([
 			installed('eventemitter3')
 		]);
+	});
+
+	it('are the same six for the installed hls.js from its source alone, and from its source map alone', () => {
+		// Its source alone: no bundled file is given, so no map is read.
+		expect(
+			compiledInto(HLS, [])
+				.map((inside) => manifestOf(inside).name)
+				.sort()
+		).toEqual(INSIDE);
+		// Its map alone: a stand-in with hls.js's pins and map, and a source that imports nothing.
+		const directory = bundle(
+			[],
+			Object.fromEntries(INSIDE.map((name) => [name, manifestOf(HLS).devDependencies[name]])),
+			{ 'dist/hls.mjs': '', 'dist/hls.mjs.map': readFileSync(`${HLS_MODULE}.map`, 'utf-8') }
+		);
+		expect(
+			compiledInto(directory, [join(directory, 'dist/hls.mjs')])
+				.map((inside) => manifestOf(inside).name)
+				.sort()
+		).toEqual(INSIDE);
 	});
 
 	it('leave out a peer that is optional', () => {

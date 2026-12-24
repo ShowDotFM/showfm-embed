@@ -260,9 +260,9 @@ function packagesInMap(file, own) {
 	const map = JSON.parse(readFileSync(`${file}.map`, 'utf-8'));
 	const names = new Set();
 	for (const source of map.sources ?? []) {
-		const path = posix(source);
-		const at = path.lastIndexOf(MARKER);
-		const name = at === -1 ? null : packageNamed(path.slice(at + MARKER.length));
+		// A map may write the path from `node_modules/` itself, with nothing before it.
+		const parts = `/${posix(source)}`.split(MARKER);
+		const name = parts.length > 1 ? packageNamed(parts[parts.length - 1]) : null;
 		if (name && name !== own) names.add(name);
 	}
 	return [...names].sort();
