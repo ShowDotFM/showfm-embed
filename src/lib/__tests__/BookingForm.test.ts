@@ -2197,6 +2197,50 @@ describe('the check before a request is sent', () => {
 			expect(outside).toHaveFocus();
 		});
 
+		it.each([
+			['de', BOOKING_DE, 'Ihre Anfrage wurde gesendet. '],
+			['fr', BOOKING_FR, 'Votre demande a été envoyée. ']
+		] as const)(
+			'ends the notice’s title with a full stop in the status line: %s',
+			async (lang, strings, start) => {
+				const url = 'https://thanks.example.test/after?showfm_receipt=r1';
+				const { rerender } = await toDetails(bookingMock({ submit: [accepted(url)] }));
+				await fill();
+				outside = fieldOfThePage();
+				outside.focus();
+				await send();
+				await screen.findByRole('heading', { name: 'Your request has been sent' });
+				await rerender({ lang });
+				await screen.findByRole('heading', { name: strings.redirectTitle });
+				const body = strings.redirectBody.replace('{host}', 'thanks.example.test');
+				await waitFor(() => expect(statusLine().textContent).toBe(start + body));
+				expect(start).toBe(`${strings.redirectTitle}. `);
+			}
+		);
+
+		it.each([
+			['en', BOOKING_EN],
+			['de', BOOKING_DE],
+			['fr', BOOKING_FR]
+		] as const)(
+			'adds no full stop to a title that ends with a mark of its own: %s',
+			async (lang, strings) => {
+				const { rerender } = await toDetails(bookingMock());
+				await fill();
+				outside = fieldOfThePage();
+				outside.focus();
+				await send();
+				await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+				await rerender({ lang });
+				await waitFor(() =>
+					expect(statusLine().textContent).toBe(
+						`${strings.successTitle} ${strings.successBodyEpisode}`
+					)
+				);
+				expect(strings.successTitle).toMatch(/!$/);
+			}
+		);
+
 		it('says the notice before another site’s page when its heading does not take the focus, and stops when it does', async () => {
 			const url = 'https://thanks.example.test/after?showfm_receipt=r1';
 			await toDetails(bookingMock({ submit: [accepted(url)] }));
@@ -2205,9 +2249,10 @@ describe('the check before a request is sent', () => {
 			outside.focus();
 			await send();
 			await screen.findByRole('heading', { name: 'Your request has been sent' });
+			// The title has no closing mark of its own: the line gives it a full stop.
 			await waitFor(() =>
-				expect(statusLine()).toHaveTextContent(
-					'Your request has been sent Next, continue to thanks.example.test.'
+				expect(statusLine().textContent).toBe(
+					'Your request has been sent. Next, continue to thanks.example.test.'
 				)
 			);
 			expect(outside).toHaveFocus();

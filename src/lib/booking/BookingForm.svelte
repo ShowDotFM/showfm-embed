@@ -215,7 +215,10 @@
 			: sent.data.link.kind === 'meeting'
 				? s.successBodyMeeting
 				: s.successBodyEpisode;
-		return `${next ? s.redirectTitle : s.successTitle} ${body}`;
+		const title = next ? s.redirectTitle : s.successTitle;
+		// Two sentences to the ear: a title with no closing mark of its own
+		// gets a full stop.
+		return `${title}${/[.!?…]$/.test(title) ? '' : '.'} ${body}`;
 	});
 	$effect(() => {
 		const to = booking.focus?.target;
