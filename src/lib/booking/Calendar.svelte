@@ -12,7 +12,7 @@
 	import { untrack } from 'svelte';
 	import type { Language } from '../strings.js';
 	import Icon from './Icon.svelte';
-	import { moveLate } from './focus.js';
+	import { moveLate, type Move } from './focus.js';
 	import type { BookingStrings } from './strings.js';
 	import type { LoadStatus } from './state.svelte.js';
 	import {
@@ -86,23 +86,23 @@
 					: strings.noDates
 	);
 
-	const focusDay = (day: string | null) =>
-		day && grid?.querySelector<HTMLElement>(`[data-day="${day}"]`)?.focus();
+	const focusDay = (day: string | null, options?: Parameters<Move>[0]) =>
+		day && grid?.querySelector<HTMLElement>(`[data-day="${day}"]`)?.focus(options);
 
 	// Only the status starts this: the month's days are read when it settles.
 	$effect(() => {
 		if (status === 'loading' || !turned) return;
 		const count = turned;
 		turned = 0;
-		const move = () => {
-			if (entry) return focusDay(entry);
+		const move: Move = (options) => {
+			if (entry) return focusDay(entry, options);
 			// No day to land on: the focus goes to the button that turns the
 			// month the same way, or to the other one at the end of the range.
 			const buttons = [
 				...(grid?.parentElement?.querySelectorAll<HTMLButtonElement>('.cal-nav') ?? [])
 			];
 			if (count > 0) buttons.reverse();
-			buttons.find((button) => !button.disabled)?.focus();
+			buttons.find((button) => !button.disabled)?.focus(options);
 		};
 		// The days come some time after the key: the focus follows only from
 		// the form or from nothing.

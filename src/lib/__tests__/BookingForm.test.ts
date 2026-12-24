@@ -2001,9 +2001,14 @@ describe('the check before a request is sent', () => {
 		expect(document.querySelector('iframe')).toBeNull();
 	});
 
-	describe('the page’s window when the check’s frame goes', () => {
-		/** A shown check, and a record of each time the window takes the focus: was the frame still in the page, with the focus? */
-		async function shown() {
+	describe('the page’s window when the check’s frame has gone', () => {
+		/**
+		 * A shown check with the focus in its frame. `after` says whether the
+		 * form's document still has the focus once the frame has gone; it has it
+		 * again when its window takes it. Each time the window takes the focus is
+		 * noted: was the frame still in the page?
+		 */
+		async function shown(after: boolean) {
 			await toDetails(checking(true));
 			await fill();
 			await send();
@@ -2011,37 +2016,50 @@ describe('the check before a request is sent', () => {
 			checkSays(frame, 'interactive');
 			await waitFor(() => expect(frame).toHaveFocus());
 			const taken: boolean[] = [];
+			vi.mocked(document.hasFocus).mockImplementation(
+				() => frame.isConnected || after || taken.length > 0
+			);
 			vi.spyOn(window, 'focus').mockImplementation(() => {
-				taken.push(frame.isConnected && document.activeElement === frame);
+				taken.push(frame.isConnected);
 			});
 			return { frame, taken };
 		}
 		const sent = () => screen.findByRole('heading', { name: 'Booking Request Sent!' });
 
-		it('takes the focus back before the frame goes, when the frame holds it', async () => {
-			const { frame, taken } = await shown();
+		it('takes the focus back once the frame has gone, when the frame held it and the document has lost it', async () => {
+			const { frame, taken } = await shown(false);
 			checkSays(frame, 'token', { token: 'solved' });
 			const heading = await sent();
-			expect(taken).toEqual([true]);
+			expect(taken).toEqual([false]);
 			await waitFor(() => expect(heading).toHaveFocus());
 		});
 
-		it('takes nothing when the visitor has gone on to a field of the page', async () => {
-			const { frame, taken } = await shown();
-			const field = document.body.appendChild(document.createElement('input'));
-			field.focus();
+		it('takes nothing when the document still has the focus once the frame has gone', async () => {
+			const { frame, taken } = await shown(true);
 			checkSays(frame, 'token', { token: 'solved' });
 			await sent();
+			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(taken).toEqual([]);
-			expect(field).toHaveFocus();
+		});
+
+		it('takes nothing when the visitor had gone on to a field of the page', async () => {
+			const { frame, taken } = await shown(false);
+			const field = document.body.appendChild(document.createElement('input'));
+			field.focus();
+			vi.mocked(document.hasFocus).mockImplementation(() => frame.isConnected);
+			checkSays(frame, 'token', { token: 'solved' });
+			await sent();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(taken).toEqual([]);
 			field.remove();
 		});
 
-		it('takes nothing when the form’s document does not have the focus', async () => {
-			const { frame, taken } = await shown();
+		it('takes nothing when the form’s document did not have the focus before', async () => {
+			const { frame, taken } = await shown(false);
 			vi.mocked(document.hasFocus).mockReturnValue(false);
 			checkSays(frame, 'token', { token: 'solved' });
 			await sent();
+			await new Promise((resolve) => setTimeout(resolve, 20));
 			expect(taken).toEqual([]);
 		});
 	});
@@ -2341,15 +2359,22 @@ describe('the check before a request is sent', () => {
 		const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
 		const away = () => vi.mocked(document.hasFocus).mockReturnValue(false);
 		/** The window has the focus again: the visitor is back. */
-		const back = () => {
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+		/**
+		 * The window has the focus again: the visitor is back. `gesture` is what
+		 * their press or key does next, in the same turn, such as focusing what
+		 * they pressed. The form looks one turn later.
+		 */
+		const back = async (gesture: () => void = () => {}) => {
 			vi.mocked(document.hasFocus).mockReturnValue(true);
 			window.dispatchEvent(new Event('focus'));
+			gesture();
+			await settle();
 		};
 		const nowhere = () => {
 			(document.activeElement as HTMLElement | null)?.blur();
 			expect(document.body).toHaveFocus();
 		};
-		const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 		/** An accepted request whose answer came while the visitor was away. */
 		async function acceptedWhileAway() {
 			const drawn = await toDetails(bookingMock());
@@ -2368,17 +2393,60 @@ describe('the check before a request is sent', () => {
 			expect(document.body).toHaveFocus();
 			// Said at the time of the answer, in the status line.
 			expect(statusLine()).toHaveTextContent(SENT_WORDS);
-			back();
+			await back();
 			expect(heading).toHaveFocus();
 			await waitFor(() => expect(statusLine().textContent).toBe(''));
 		});
 
+		it('makes the waiting move without scrolling the page', async () => {
+			const { heading } = await acceptedWhileAway();
+			const focus = vi.spyOn(heading, 'focus');
+			await back();
+			expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+			expect(heading).toHaveFocus();
+		});
+
+		it('makes a move at once with no option, so the browser brings its target into view', async () => {
+			await toDetails(bookingMock());
+			await fill();
+			const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+			await send();
+			const heading = await screen.findByRole('heading', { name: 'Booking Request Sent!' });
+			await waitFor(() => expect(heading).toHaveFocus());
+			expect(focus.mock.contexts).toContain(heading);
+			expect(focus.mock.calls[focus.mock.contexts.indexOf(heading)]).toEqual([undefined]);
+		});
+
+		it('looks one turn after the window’s focus, not at it', async () => {
+			const { heading } = await acceptedWhileAway();
+			vi.mocked(document.hasFocus).mockReturnValue(true);
+			window.dispatchEvent(new Event('focus'));
+			expect(heading).not.toHaveFocus();
+			await settle();
+			expect(heading).toHaveFocus();
+		});
+
+		it('waits for the next return when the visitor is gone again within the turn', async () => {
+			const { heading } = await acceptedWhileAway();
+			await back(away);
+			expect(heading).not.toHaveFocus();
+			await back();
+			expect(heading).toHaveFocus();
+		});
+
+		it('makes no move when the form leaves the page within the turn', async () => {
+			const { heading, unmount } = await acceptedWhileAway();
+			const focus = vi.spyOn(heading, 'focus');
+			await back(unmount);
+			expect(focus).not.toHaveBeenCalled();
+		});
+
 		it('makes the move only once: a later focus of the window moves nothing', async () => {
 			const { heading } = await acceptedWhileAway();
-			back();
+			await back();
 			expect(heading).toHaveFocus();
 			nowhere();
-			back();
+			await back();
 			expect(document.body).toHaveFocus();
 		});
 
@@ -2391,13 +2459,13 @@ describe('the check before a request is sent', () => {
 		])('makes no move when the visitor comes back to %s', async (_where, place) => {
 			const { heading, root } = await acceptedWhileAway();
 			const chosen = place(root);
-			chosen.focus();
-			back();
+			// What they pressed takes the focus after the window's focus event, in the same turn.
+			await back(() => chosen.focus());
 			expect(chosen).toHaveFocus();
 			expect(heading).not.toHaveFocus();
 			// And not later either: the one chance has been used.
 			nowhere();
-			back();
+			await back();
 			expect(document.body).toHaveFocus();
 			if (chosen instanceof HTMLInputElement) chosen.remove();
 		});
@@ -2459,14 +2527,14 @@ describe('the check before a request is sent', () => {
 			await settle();
 			const button = screen.getByRole('button', { name: 'Schedule Interview' });
 			expect(button).not.toHaveFocus();
-			back();
+			await back();
 			expect(button).toHaveFocus();
 		});
 
 		it('holds the field a refusal names until the visitor is back', async () => {
 			const { email } = await namedWhileAway();
 			expect(email).not.toHaveFocus();
-			back();
+			await back();
 			expect(email).toHaveFocus();
 		});
 
@@ -2474,7 +2542,7 @@ describe('the check before a request is sent', () => {
 			const { root } = await turnedWhileAway();
 			expect(dayButton(root, '2027-01-01')).not.toHaveFocus();
 			nowhere();
-			back();
+			await back();
 			expect(dayButton(root, '2027-01-01')).toHaveFocus();
 		});
 	});

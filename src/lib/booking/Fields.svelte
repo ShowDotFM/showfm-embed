@@ -163,8 +163,8 @@
 		// takes the focus only from the form or from nothing.
 		if (!reveal.refusal) details.reportValidity();
 		else
-			return moveLate(details, () =>
-				details.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+			return moveLate(details, (options) =>
+				details.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(options)
 			);
 	});
 

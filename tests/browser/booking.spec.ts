@@ -2658,6 +2658,114 @@ test.describe('the check before a request is sent', () => {
 			await expect(email).not.toBeFocused();
 		});
 
+		for (const [shape, origin] of [
+			['of the page’s own origin', ''],
+			['of another origin', 'https://frames.elsewhere.test']
+		]) {
+			for (const [end, required, submit] of [
+				['the request is accepted', true, [accepted()]],
+				['the request is refused', true, [refusal(409, 'session_full')]],
+				['the check’s time runs out', false, [accepted()]]
+			] as const) {
+				test(`leaves a visitor who went from the check into a frame ${shape} there when ${end}`, async ({
+					page
+				}) => {
+					const mock = checking(required, {
+						check: [
+							{ say: 'ready' },
+							{ say: 'interactive' },
+							{ press: 'I am human' },
+							{ say: 'token' }
+						],
+						submit: [...submit]
+					});
+					const form = await pressed(page, mock, {
+						body: `<iframe class="theirs" title="Something of the page" src="${origin}/widget" style="display:block;width:400px;height:60px"></iframe>${bookingTag()}`,
+						pages: { '/widget': '<input aria-label="In a frame of the page">' },
+						origins: origin ? [origin] : []
+					});
+					const human = inCheck(form).getByRole('button', { name: 'I am human' });
+					await expect(human).toBeVisible();
+					await expect(checkFrame(form)).toBeFocused();
+					// Straight from the check into something of the page's own, in a frame.
+					const field = page
+						.frameLocator('iframe.theirs')
+						.getByRole('textbox', { name: 'In a frame of the page' });
+					await field.click();
+					await page.keyboard.type('pod');
+					if (required) await human.dispatchEvent('click');
+					else await page.clock.fastForward(31_000);
+					await expect(checkFrame(form)).toHaveCount(0);
+					const button = form.getByRole('button', { name: 'Schedule Interview' });
+					if (end.includes('refused')) {
+						await expect(form.locator('.fd-error')).toHaveText(
+							'Sorry, that time has just been taken. Please choose another slot.'
+						);
+					} else await expect(sentHeading(form)).toBeVisible();
+					await page.keyboard.type('cast');
+					await expect(field).toHaveValue('podcast');
+					if (end.includes('refused')) await expect(button).not.toBeFocused();
+					else {
+						await expect(sentHeading(form)).not.toBeFocused();
+						await expect(
+							form.getByRole('status').filter({ hasText: 'Booking Request Sent!' })
+						).toHaveCount(1);
+					}
+				});
+			}
+		}
+
+		test('one press on "Book Another Time" presses it when the visitor comes back from outside the page', async ({
+			page,
+			browserName
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const form = await open(page, { mock });
+			await page.setViewportSize({ width: 1280, height: 420 });
+			await toDetails(form);
+			await fill(form);
+			await form.getByRole('button', { name: 'Schedule Interview' }).focus();
+			await page.keyboard.press('Enter');
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			// The keyboard leaves the page for the browser's own controls.
+			const here = () => page.evaluate(() => document.hasFocus());
+			for (let press = 0; press < 4 && (await here()); press++) {
+				await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+			}
+			test.skip(await here(), 'the keyboard cannot leave the page in this test browser');
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeVisible();
+			await expect(sentHeading(form)).not.toBeFocused();
+			await expect(
+				form.getByRole('status').filter({ hasText: 'Booking Request Sent!' })
+			).toHaveCount(1);
+			await form.evaluate((node) => {
+				const seen = window as unknown as { pressed: string[] };
+				seen.pressed = [];
+				node.shadowRoot!.addEventListener('click', (event) => {
+					const link = (event.target as Element).closest('a');
+					if (!link) return;
+					event.preventDefault();
+					seen.pressed.push(link.textContent!.trim());
+				});
+			});
+			await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+			const link = form.getByRole('link', { name: 'Book Another Time' });
+			await link.scrollIntoViewIfNeeded();
+			const box = (await link.boundingBox())!;
+			const at = () => page.evaluate(() => Math.round(scrollY));
+			await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+			const before = await at();
+			await page.mouse.down();
+			expect(await at()).toBe(before);
+			await page.mouse.up();
+			await expect
+				.poll(() => page.evaluate(() => (window as unknown as { pressed: string[] }).pressed))
+				.toEqual(['Book Another Time']);
+		});
+
 		test('does not go to the check while it is out of sight', async ({ page }) => {
 			const mock = checking(true, {
 				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
@@ -2821,6 +2929,177 @@ test.describe('the check before a request is sent', () => {
 				await again.click();
 				await expect(sentHeading(form)).toBeVisible();
 				expect(mock.sent).toHaveLength(5);
+			});
+		}
+
+		const HELD = [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }] as const;
+		const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
+		/** The form in a frame under a field of the page, in a window too short to show the whole form. */
+		async function under(page: Page, mock: BookingMock, origin = '') {
+			mocks.push(mock);
+			await page.setViewportSize({ width: 1280, height: 420 });
+			await serveBooking(
+				page,
+				`<input aria-label="Search the site"><iframe class="outer" src="${origin}/inner" title="Booking" style="display:block;width:100%;height:1100px;border:0"></iframe>`,
+				mock,
+				{ pages: { '/inner': bookingTag() }, origins: origin ? [origin] : [] }
+			);
+			return page.frameLocator('iframe.outer').locator('showfm-booking');
+		}
+		/** Sends a request whose answer waits for `goOn`, with the visitor gone to the field above or still in the form. */
+		async function sentFrom(page: Page, form: Locator, above: boolean) {
+			await toDetails(form);
+			await fill(form);
+			await send(form);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			if (above) await page.getByRole('textbox', { name: 'Search the site' }).click();
+			await goOn(form, 'Go on');
+		}
+		/** One press of the mouse on `control`, with how far the page scrolled between the press and its release. */
+		async function pressOn(page: Page, control: Locator) {
+			await control.scrollIntoViewIfNeeded();
+			const box = (await control.boundingBox())!;
+			const at = () => page.evaluate(() => Math.round(scrollY));
+			await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+			const before = await at();
+			await page.mouse.down();
+			const held = await at();
+			await page.mouse.up();
+			return held - before;
+		}
+		interface Seen {
+			took: string[];
+			pressed: string[];
+			back: boolean;
+		}
+		/**
+		 * Notes, from now on: each thing of the form that takes the focus, each
+		 * press of a link (which it keeps on the page), and whether the form's
+		 * window has had a focus event.
+		 */
+		const watch = (form: Locator) =>
+			form.evaluate((node) => {
+				const seen = window as unknown as Seen;
+				seen.took = [];
+				seen.pressed = [];
+				seen.back = false;
+				addEventListener('focus', () => (seen.back = true));
+				node.shadowRoot!.addEventListener('focusin', (event) =>
+					seen.took.push((event.target as Element).className.split(' ')[0])
+				);
+				node.shadowRoot!.addEventListener('click', (event) => {
+					const link = (event.target as Element).closest('a');
+					if (!link) return;
+					event.preventDefault();
+					seen.pressed.push(link.textContent!.trim());
+				});
+			});
+		const seen = (form: Locator) =>
+			form.evaluate(() => {
+				const { took, pressed, back } = window as unknown as Seen;
+				return { took, pressed, back };
+			});
+
+		for (const [shape, origin] of [
+			['of the page’s own origin', ''],
+			['of another origin', 'https://frames.elsewhere.test']
+		]) {
+			for (const above of [true, false]) {
+				const where = above ? 'was in the page above' : 'stayed in the form';
+				test(`in a frame ${shape}, one press on "Go back" goes back after a refusal that came while the visitor ${where}`, async ({
+					page
+				}) => {
+					const mock = checking(true, { check: [...HELD], submit: [refusal(409, 'session_full')] });
+					const form = await under(page, mock, origin);
+					await sentFrom(page, form, above);
+					await expect(form.locator('.fd-error')).toHaveText(TAKEN);
+					const back = form.locator('button[aria-label^="Go back"]:visible').first();
+					expect(await pressOn(page, back)).toBe(0);
+					await expect(form.getByRole('heading', { name: 'Enter your details' })).toBeHidden();
+					await expect(slot(form, '9:00 AM')).toBeVisible();
+				});
+			}
+
+			test(`in a frame ${shape}, one press on "Book Another Time" presses it after an acceptance that came while the visitor was in the page above`, async ({
+				page
+			}) => {
+				const mock = checking(true, { check: [...HELD] });
+				const form = await under(page, mock, origin);
+				await sentFrom(page, form, true);
+				await expect(sentHeading(form)).toBeVisible();
+				await watch(form);
+				await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+				const link = form.getByRole('link', { name: 'Book Another Time' });
+				expect(await pressOn(page, link)).toBe(0);
+				await expect.poll(async () => (await seen(form)).pressed).toEqual(['Book Another Time']);
+			});
+
+			test(`in a frame ${shape}, a press on plain text of the form brings the waiting move, and the page does not scroll under the press`, async ({
+				page,
+				browserName
+			}) => {
+				const mock = checking(true, { check: [...HELD] });
+				const form = await under(page, mock, origin);
+				await sentFrom(page, form, true);
+				await expect(sentHeading(form)).toBeVisible();
+				await expect(sentHeading(form)).not.toBeFocused();
+				await watch(form);
+				await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+				const text = form.locator('.af-list');
+				await text.scrollIntoViewIfNeeded();
+				const box = (await text.boundingBox())!;
+				const at = () => page.evaluate(() => Math.round(scrollY));
+				await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+				const before = await at();
+				await page.mouse.down();
+				// The window has the focus a moment after the press, and the move follows it.
+				const moved = await expect
+					.poll(async () => (await seen(form)).took, { timeout: 3000 })
+					.toEqual(['af-title'])
+					.then(
+						() => true,
+						() => false
+					);
+				test.skip(
+					!moved && browserName === 'firefox' && !(await seen(form)).back,
+					'in this test browser a press in the frame brings no focus event at the frame’s window'
+				);
+				expect(moved).toBe(true);
+				await seen(form);
+				expect(await at()).toBe(before);
+				await page.mouse.up();
+				await expect(sentHeading(form)).toBeFocused();
+				expect(await at()).toBe(before);
+			});
+
+			test(`in a frame ${shape}, a visitor who comes back by Tab is on what the key reached, and the waiting move is not made`, async ({
+				page,
+				browserName
+			}) => {
+				const mock = checking(true, { check: [...HELD], submit: [refusal(409, 'session_full')] });
+				const form = await under(page, mock, origin);
+				await sentFrom(page, form, true);
+				await expect(form.locator('.fd-error')).toHaveText(TAKEN);
+				await watch(form);
+				await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+				const reached = await expect
+					.poll(async () => (await seen(form)).took.length, { timeout: 3000 })
+					.toBeGreaterThan(0)
+					.then(
+						() => true,
+						() => false
+					);
+				test.skip(
+					!reached && browserName === 'firefox',
+					'in this test browser a key in the page above does not bring the keyboard into the frame'
+				);
+				expect(reached).toBe(true);
+				// Two more turns of the page, for a move that would come after the key's own.
+				await seen(form);
+				await seen(form);
+				const { took } = await seen(form);
+				expect(took).not.toContain('fd-submit');
+				expect(took).toHaveLength(1);
 			});
 		}
 

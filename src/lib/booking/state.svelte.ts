@@ -481,6 +481,8 @@ export function createBooking(options: BookingOptions) {
 	let checkFrame: HTMLIFrameElement | null = null;
 	let stopCheck = () => {};
 	let hostAsks = false;
+	/** The check's frame seemed to hold the keyboard focus when its check ended. */
+	let frameHeld = false;
 	/** The last send went without a token. */
 	let bare = true;
 	async function checkToken(): Promise<string | null> {
@@ -506,17 +508,13 @@ export function createBooking(options: BookingOptions) {
 			stopCheck = run.stop;
 			check = { src, shown: false };
 			token = await run.token;
-			// The frame may hold the keyboard focus. The page's window takes it
-			// back before the frame goes: a frame taken out while it has the
-			// focus leaves the window without it, and nothing in the form could
-			// then tell a visitor who is here from one who has left.
+			// Noted before the frame goes, for when it has gone (`checkFrame`
+			// below): did the frame seem to hold the keyboard focus?
 			const frame = checkFrame;
-			if (
-				frame &&
+			frameHeld =
+				!!frame &&
 				document.hasFocus() &&
-				(frame.getRootNode() as Document | ShadowRoot).activeElement === frame
-			)
-				window.focus();
+				(frame.getRootNode() as Document | ShadowRoot).activeElement === frame;
 			check = null;
 		}
 		if (!token && required) throw new Error('check');
@@ -824,6 +822,14 @@ export function createBooking(options: BookingOptions) {
 			return () => {
 				if (checkFrame === frame) checkFrame = null;
 				stop();
+				// The frame has gone. One taken out while it held the focus leaves
+				// the page's window without it, and the form could not then tell
+				// a visitor who is here from one who has left: the window takes
+				// it back. A visitor who went from the check into another frame
+				// of the page still has the focus under this document, and is
+				// left alone.
+				if (frameHeld && !document.hasFocus()) window.focus();
+				frameHeld = false;
 			};
 		},
 

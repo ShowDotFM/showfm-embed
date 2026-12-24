@@ -3,6 +3,9 @@ const onNothing = () => {
 	return !held || held === document.body || held === document.documentElement;
 };
 
+/** A move of the keyboard focus. A move that waited is asked not to scroll the page. */
+export type Move = (options?: FocusOptions) => void;
+
 /**
  * Makes a move of the keyboard focus that follows an answer, if the form may.
  *
@@ -12,18 +15,33 @@ const onNothing = () => {
  *
  * When the form's document does not have the focus at all (the visitor is in
  * another tab, or in the page above the frame the form is in), nothing moves
- * then. The move is made once, when the window next has the focus, and only
- * if the focus is then on nothing.
+ * then. The move waits for the window to have the focus again. That comes
+ * with the visitor's own press or key, and can come before what they pressed
+ * has the focus, so the form looks one turn of the event loop later: the move
+ * is made only if the focus is then on nothing, and without scrolling the
+ * page, which may be between a press and its release.
  *
  * Returns what gives up a move that is still waiting.
  */
-export function moveLate(from: Element, move: () => void, inside = true): (() => void) | void {
+export function moveLate(from: Element, move: Move, inside = true): (() => void) | void {
 	if (!document.hasFocus()) {
+		let waiting = true;
 		const back = () => {
-			if (onNothing()) move();
+			const { port1, port2 } = new MessageChannel();
+			port1.onmessage = () => {
+				port1.close();
+				if (!waiting) return;
+				// Gone again within the turn: the next return is the one.
+				if (!document.hasFocus()) return addEventListener('focus', back, { once: true });
+				if (onNothing()) move({ preventScroll: true });
+			};
+			port2.postMessage(0);
 		};
 		addEventListener('focus', back, { once: true });
-		return () => removeEventListener('focus', back);
+		return () => {
+			waiting = false;
+			removeEventListener('focus', back);
+		};
 	}
 	const form = from.closest('.bk') ?? from;
 	if (

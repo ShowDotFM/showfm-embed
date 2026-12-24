@@ -29,7 +29,7 @@
 	import TimeSlots from './TimeSlots.svelte';
 	import TimezonePicker from './TimezonePicker.svelte';
 	import { bookingAccentVars } from './colours.js';
-	import { moveLate } from './focus.js';
+	import { moveLate, type Move } from './focus.js';
 	import { webAddress } from './redirect.js';
 	import { createBooking, type BookingPhase } from './state.svelte.js';
 	import { resolveBookingStrings, type BookingStringKey } from './strings.js';
@@ -170,8 +170,10 @@
 	// to something else on the page is left there, and a line of the form
 	// that speaks without the focus says what happened (in brackets). When
 	// the form's document does not have the focus at all (another tab, or
-	// the page above the form's frame), the move waits for the window's next
-	// focus and is made then only from nothing.
+	// the page above the form's frame), the move waits for the window to
+	// have the focus again. The visitor's own press or key takes effect
+	// first; the move is then made only from nothing, and without scrolling
+	// the page.
 	//   the check needs the visitor         the check's frame, once, when it is first shown
 	//                                       [the status line: complete the check]
 	//   the request is sent                 the confirmation's heading
@@ -226,12 +228,12 @@
 		const form = root;
 		if (!selector || !form) return;
 		if (to === 'done') unsaid = true;
-		const move = () => {
+		const move: Move = (options) => {
 			const targets = [...form.querySelectorAll<HTMLElement>(selector)];
 			const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
 			// A state's heading is made to take the focus only when it is sent there.
 			if (to === 'state') target?.setAttribute('tabindex', '-1');
-			target?.focus();
+			target?.focus(options);
 			if (to === 'done') unsaid = false;
 		};
 		if (LATE.includes(to)) return moveLate(form, move, to !== 'refused');
