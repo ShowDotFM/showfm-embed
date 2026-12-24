@@ -1,17 +1,19 @@
 /**
  * The third-party notices (scripts/third-party.mjs): which package a module
  * belongs to, which packages are compiled into a ready-made bundle, what the
- * notices carry, and that code ships only once it is in the reviewed lists.
+ * notices carry (licences, notices and remarks of origin in the code), and
+ * that code ships only once it is in the reviewed lists.
  * @vitest-environment node
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
 	NOTICES_READ,
+	ORIGINS_READ,
 	REVIEWED,
 	compiledInto,
 	describePackage,
@@ -20,6 +22,8 @@ import {
 	modulesIn,
 	notices,
 	noticesInCode,
+	originsInCode,
+	originsOf,
 	packageDirectory,
 	thirdPartyModules
 } from '../third-party.mjs';
@@ -32,7 +36,18 @@ const SVELTE = realpathSync(installed('svelte'));
 // Svelte's own dependency: installed beside it, not at the top.
 const ESM_ENV = resolve(SVELTE, '../esm-env');
 const SVELTE_MODULE = join(SVELTE, 'src/internal/client/runtime.js');
+// The module of Svelte's in which a comment says where a function came from.
+const SVELTE_UTILS = join(SVELTE, 'src/internal/shared/utils.js');
 const ESM_ENV_MODULE = join(ESM_ENV, 'false.js');
+/** The files of hls.js's source in which a comment says where code came from, in the bundle's order. */
+const HLS_ORIGINS = [
+	'src/utils/ewma.ts',
+	'src/utils/ewma-bandwidth-estimator.ts',
+	'src/utils/codecs.ts',
+	'src/utils/attr-list.ts',
+	'src/utils/vttparser.ts',
+	'src/utils/hash.ts'
+];
 /** The packages compiled into hls.js. */
 const INSIDE = [
 	'@svta/cml-cmcd',
@@ -49,7 +64,7 @@ const APACHE = readFileSync(resolve(ROOT, 'scripts/licences/Apache-2.0.txt'), 'u
 
 /** What the build records today, in short. */
 const RECORD = {
-	'dist/cdn/v1.js': [ESM_ENV_MODULE, SVELTE_MODULE],
+	'dist/cdn/v1.js': [ESM_ENV_MODULE, SVELTE_MODULE, SVELTE_UTILS],
 	'dist/cdn/chunks/hls-AbCd1234.js': [HLS_MODULE],
 	'dist/cdn/chunks/play-AbCd1234.js': []
 };
@@ -397,6 +412,7 @@ describe('the notices that stand in code', () => {
 				'/**',
 				' * (c) 2015-2016, Some Forum. All rights reserved.',
 				' */',
+				'/* Copyright 2001 One Line */',
 				'  // Copyright 2013 Line Comment Contributors',
 				'  // Licensed under the Apache License',
 				'const year = "Copyright 2020 in a string";'
@@ -405,12 +421,13 @@ describe('the notices that stand in code', () => {
 		expect(found.map(({ lines }) => lines)).toEqual([
 			['Copyright (C) 1999 Someone <someone@example.test>'],
 			['(c) 2015-2016, Some Forum. All rights reserved.'],
+			['Copyright 2001 One Line'],
 			['Copyright 2013 Line Comment Contributors']
 		]);
 		expect(found[0].comment).toBe(
 			'/* util.js\n *\n * Copyright (C) 1999 Someone <someone@example.test>\n * This library is free.\n */'
 		);
-		expect(found[2].comment).toBe(
+		expect(found[3].comment).toBe(
 			'  // Copyright 2013 Line Comment Contributors\n  // Licensed under the Apache License'
 		);
 	});
@@ -424,6 +441,110 @@ describe('the notices that stand in code', () => {
 	it('are none in the modules of Svelte and esm-env', () => {
 		expect(noticesInCode(readFileSync(SVELTE_MODULE, 'utf-8'))).toEqual([]);
 		expect(noticesInCode(readFileSync(ESM_ENV_MODULE, 'utf-8'))).toEqual([]);
+	});
+});
+
+describe('the remarks of origin that stand in code', () => {
+	it('are the comments that say where code came from, whole and in order, and not the notices', () => {
+		const found = originsInCode(
+			[
+				'// adapted from https://example.test/a.js',
+				'class A {}',
+				'/*',
+				' * A thing',
+				' *  - heavily inspired from another-player',
+				' */',
+				'  // From https://example.test/hash',
+				'  // and a second line of the same comment',
+				'function hash() {}',
+				'/*',
+				' * Source: https://example.test/dist/v.js',
+				' */',
+				'/**',
+				' * Copyright (c) 2015 Some Forum',
+				' * This code was ported from the other project',
+				' */',
+				'// fired when data have been extracted from fragment',
+				'// updated based on previous details',
+				'// https://example.test/a/bare/address',
+				'// see https://example.test/issues/1',
+				'// the value is derived here',
+				'const text = "taken from a string";'
+			].join('\n')
+		);
+		expect(found.map(({ lines }) => lines)).toEqual([
+			['adapted from https://example.test/a.js'],
+			['heavily inspired from another-player'],
+			['From https://example.test/hash'],
+			['Source: https://example.test/dist/v.js']
+		]);
+		expect(found[1].comment).toBe(
+			'/*\n * A thing\n *  - heavily inspired from another-player\n */'
+		);
+		expect(found[2].comment).toBe(
+			'  // From https://example.test/hash\n  // and a second line of the same comment'
+		);
+	});
+
+	it.each([
+		['ported from the other project'],
+		['inspired by another player'],
+		['derived from a library'],
+		['taken from somewhere'],
+		['borrowed from a friend'],
+		['copied from a gist'],
+		['forked from upstream'],
+		['source: http://example.test/x']
+	])('are told by the words: %s', (words) => {
+		expect(originsInCode(`// ${words}\n`).flatMap(({ lines }) => lines)).toEqual([words]);
+	});
+
+	it('are six in the installed hls.js, the ones that were read, each found again in its source', () => {
+		const found = originsOf(HLS, [HLS_MODULE]);
+		expect(found.flatMap(({ lines }) => lines)).toEqual(ORIGINS_READ['hls.js']);
+		expect(found.map(({ files }) => files)).toEqual(HLS_ORIGINS.map((file) => [file]));
+		found.forEach(({ lines }, at) => {
+			expect(readFileSync(join(HLS, HLS_ORIGINS[at]), 'utf-8')).toContain(lines[0]);
+		});
+	});
+
+	it('are one in the modules of Svelte and none in esm-env, named by the module itself', () => {
+		expect(originsOf(SVELTE, [SVELTE_UTILS, SVELTE_MODULE])).toEqual([
+			{
+				comment:
+					'// Adapted from https://github.com/then/is-promise/blob/master/index.js\n// Distributed under MIT License https://github.com/then/is-promise/blob/master/LICENSE',
+				lines: ORIGINS_READ.svelte,
+				files: ['src/internal/shared/utils.js']
+			}
+		]);
+		expect(originsOf(ESM_ENV, [ESM_ENV_MODULE])).toEqual([]);
+	});
+
+	it('name, for a ready-made bundle, the source file with the same comment, or the same line, or the bundle', () => {
+		const directory = fakePackage(
+			{ name: 'hls.js', version: '9.9.9', license: 'Apache-2.0' },
+			{
+				'dist/hls.mjs': [
+					'\t// adapted from https://example.test/a',
+					'a();',
+					'// taken from https://example.test/b',
+					'// and reworked',
+					'b();',
+					'/* copied from a place the source does not name */',
+					'/*',
+					' * - inspired by the same thing',
+					' */'
+				].join('\n'),
+				'src/a.ts': '// adapted from https://example.test/a\n',
+				'src/deep/b.ts': '// a line before it\n// taken from https://example.test/b\n',
+				'src/c.ts': '/*\n * - inspired by the same thing\n */\n',
+				'src/d.ts': '\t\t/*\n\t\t * - inspired by the same thing\n\t\t */\n',
+				'src/notes.md': '// copied from a place the source does not name\n'
+			}
+		);
+		expect(
+			originsOf(directory, [join(directory, 'dist/hls.mjs')]).map(({ files }) => files)
+		).toEqual([['src/a.ts'], ['src/deep/b.ts'], ['dist/hls.mjs'], ['src/c.ts', 'src/d.ts']]);
 	});
 });
 
@@ -452,12 +573,18 @@ describe('a licence given in full', () => {
 });
 
 describe('the notices file', () => {
-	const text = notices(RECORD);
-	const heads = [
-		...text.matchAll(
-			/^={78}\n(.+)\nSource: (.+)\nLicence: (.+)\n(?:Compiled into: (.+)\n)?In: (.+)$/gm
-		)
-	].map((match) => match.slice(1));
+	let text = '';
+	let heads: string[][] = [];
+	// Written here, not while the tests are gathered: a fault in it then fails
+	// the tests it touches by name and leaves the others to run.
+	beforeAll(() => {
+		text = notices(RECORD);
+		heads = [
+			...text.matchAll(
+				/^={78}\n(.+)\nSource: (.+)\nLicence: (.+)\n(?:Compiled into: (.+)\n)?In: (.+)$/gm
+			)
+		].map((match) => match.slice(1));
+	});
 
 	it('names nine packages in order, each with its installed version, source and licence', () => {
 		const within = `hls.js ${version(HLS)}`;
@@ -528,6 +655,25 @@ describe('the notices file', () => {
 			`Notices that stand in the code of hls.js ${version(HLS)}, word for word:\n${'-'.repeat(78)}\n${found.map(({ comment }) => comment).join('\n\n')}\n`
 		);
 		expect(text.split('word for word:')).toHaveLength(2);
+	});
+
+	it('carries, in a last section, the comments that say where code came from, with package and file', () => {
+		const from = text.indexOf(`${'='.repeat(78)}\nOrigins that the code itself notes\n`);
+		expect(from).toBeGreaterThan(text.lastIndexOf('\nSource: '));
+		const last = text.slice(from);
+		const hls = `hls.js ${version(HLS)}`;
+		const entries = originsOf(HLS, [HLS_MODULE]).map(
+			({ comment }, at) => `${hls}, ${HLS_ORIGINS[at]}:\n\n${comment}\n`
+		);
+		expect(entries).toHaveLength(6);
+		expect(last).toContain(
+			[
+				...entries,
+				`svelte ${version(SVELTE)}, src/internal/shared/utils.js:\n\n// Adapted from https://github.com/then/is-promise/blob/master/index.js\n// Distributed under MIT License https://github.com/then/is-promise/blob/master/LICENSE\n`
+			].join('\n')
+		);
+		expect(last.endsWith(`LICENSE\n\n${'='.repeat(78)}\n`)).toBe(true);
+		expect(text.split('Origins that the code itself notes')).toHaveLength(2);
 	});
 
 	it('is the same text every time, with no date of its own in it', () => {
@@ -622,6 +768,27 @@ describe('the notices file', () => {
 		).toThrow('third-party: the code of hls.js carries these notices: [], and these were read: [');
 	});
 
+	it('refuses a remark of origin in a package’s code that was not read', () => {
+		const remarked = fakePackage(
+			{ name: 'svelte', version: '9.0.0', license: 'MIT', homepage: 'https://e.test/s' },
+			{
+				LICENSE: 'x',
+				'index.js': `// ${ORIGINS_READ.svelte[0]}\n\n/* ported from https://example.test/new */\nexport {};\n`
+			}
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(remarked, 'index.js')] })
+		).toThrow(
+			`third-party: the code of svelte says where code came from in these lines: ["${ORIGINS_READ.svelte[0]}","ported from https://example.test/new"], and these were read: ["${ORIGINS_READ.svelte[0]}"]. Read them, then update ORIGINS_READ`
+		);
+	});
+
+	it('refuses when a remark of origin that was read is gone from a package’s code', () => {
+		expect(() => notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, SVELTE_MODULE] })).toThrow(
+			'third-party: the code of svelte says where code came from in these lines: [], and these were read: ['
+		);
+	});
+
 	it('holds the reviewed lists to what was read', () => {
 		expect(REVIEWED).toEqual({
 			'@svta/cml-cmcd': 'Apache-2.0',
@@ -633,6 +800,17 @@ describe('the notices file', () => {
 			'hls.js': 'Apache-2.0',
 			svelte: 'MIT',
 			'url-toolkit': 'Apache-2.0'
+		});
+		expect(ORIGINS_READ).toEqual({
+			'hls.js': [
+				'heavily inspired from shaka-player',
+				'heavily inspired from shaka-player',
+				'from http://mp4ra.org/codecs.html',
+				'adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js',
+				'Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js',
+				'From https://github.com/darkskyapp/string-hash'
+			],
+			svelte: ['Adapted from https://github.com/then/is-promise/blob/master/index.js']
 		});
 		expect(NOTICES_READ).toEqual({
 			'hls.js': [

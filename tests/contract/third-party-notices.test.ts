@@ -7,7 +7,8 @@
  * here, so a bump of one cannot leave it behind: this fails when a text or a
  * version differs. hls.js is published as one ready-made file with other
  * packages compiled into it and notices standing in its code; those are held
- * to the installed hls.js as well.
+ * to the installed hls.js as well, and so are the comments in which the
+ * bundled code says where part of it came from.
  * @vitest-environment node
  */
 import { execFileSync } from 'node:child_process';
@@ -15,7 +16,13 @@ import { readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { NOTICES_READ, REVIEWED, noticesInCode } from '../../scripts/third-party.mjs';
+import {
+	NOTICES_READ,
+	ORIGINS_READ,
+	REVIEWED,
+	noticesInCode,
+	originsInCode
+} from '../../scripts/third-party.mjs';
 
 const ROOT = resolve(__dirname, '../..');
 const CDN = resolve(ROOT, 'dist/cdn');
@@ -106,6 +113,41 @@ describe('the third-party notices', () => {
 		);
 		expect(NOTICES).toContain('Copyright 2013 vtt.js Contributors');
 		expect(NOTICES).toContain('Copyright (C) 1999 Masanao Izumo');
+	});
+
+	it('carry, in a last section, the comments in which the bundled code says where part of it came from', () => {
+		const from = NOTICES.indexOf(`${'='.repeat(78)}\nOrigins that the code itself notes\n`);
+		// After the last package, and nothing after it but the closing rule.
+		expect(from).toBeGreaterThan(NOTICES.lastIndexOf('\nSource: '));
+		const last = NOTICES.slice(from);
+		expect(last.endsWith(`\n\n${'='.repeat(78)}\n`)).toBe(true);
+
+		// hls.js: each comment as its bundled file has it, under the file of its source that holds it.
+		const hls = `hls.js ${installed(HLS).version}`;
+		const found = originsInCode(readFileSync(join(HLS, 'dist/hls.mjs'), 'utf-8'));
+		expect(found.flatMap(({ lines }) => lines)).toEqual(ORIGINS_READ['hls.js']);
+		const files = [
+			'src/utils/ewma.ts',
+			'src/utils/ewma-bandwidth-estimator.ts',
+			'src/utils/codecs.ts',
+			'src/utils/attr-list.ts',
+			'src/utils/vttparser.ts',
+			'src/utils/hash.ts'
+		];
+		found.forEach(({ comment, lines }, at) => {
+			expect(last).toContain(`${hls}, ${files[at]}:\n\n${comment}\n`);
+			expect(readFileSync(join(HLS, files[at]), 'utf-8')).toContain(lines[0]);
+		});
+
+		// Svelte: the one comment of the module it is in.
+		const utils = 'src/internal/shared/utils.js';
+		const [remark, ...others] = originsInCode(readFileSync(join(SVELTE, utils), 'utf-8'));
+		expect(others).toEqual([]);
+		expect(remark.lines).toEqual(ORIGINS_READ.svelte);
+		expect(last).toContain(`svelte ${installed(SVELTE).version}, ${utils}:\n\n${remark.comment}\n`);
+
+		// As many as were read, and no more.
+		expect(last.match(/^\S+ \S+, \S+:$/gm)).toHaveLength(Object.values(ORIGINS_READ).flat().length);
 	});
 
 	it('carry the licence files of Svelte and of esm-env as installed, with their versions', () => {

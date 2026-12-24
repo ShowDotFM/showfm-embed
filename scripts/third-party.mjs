@@ -18,16 +18,18 @@
  *   each gets an entry like any other. They are dev dependencies here, at
  *   those exact versions, so that their licence files are installed.
  * - Notices that stand as comments in the bundled code, which the minifier
- *   drops, are carried word for word.
+ *   drops, are carried word for word. So are the comments in which that code
+ *   says where part of it came from, in a last section.
  *
  * Code ships only after its licence has been read: the build fails on a
  * package that REVIEWED does not list, on a listed one whose licence has
- * changed or that is no longer bundled, and on a notice in the bundled code
- * that NOTICES_READ does not list.
+ * changed or that is no longer bundled, on a notice in the bundled code that
+ * NOTICES_READ does not list, and on a remark of origin there that
+ * ORIGINS_READ does not list.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** The notices file, written next to v1.js. */
@@ -74,6 +76,23 @@ export const NOTICES_READ = {
 		'Copyright 2013 vtt.js Contributors',
 		'Copyright (c) 2015-2016, DASH Industry Forum.'
 	]
+};
+
+/**
+ * The lines in which each package's bundled code says where part of it came
+ * from, as read, in the order they stand in. The comments are carried whole.
+ * @type {Record<string, string[]>}
+ */
+export const ORIGINS_READ = {
+	'hls.js': [
+		'heavily inspired from shaka-player',
+		'heavily inspired from shaka-player',
+		'from http://mp4ra.org/codecs.html',
+		'adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js',
+		'Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js',
+		'From https://github.com/darkskyapp/string-hash'
+	],
+	svelte: ['Adapted from https://github.com/then/is-promise/blob/master/index.js']
 };
 
 /**
@@ -325,6 +344,12 @@ export function compiledInto(directory, modules, root = process.cwd()) {
 	return [...inside.values()];
 }
 
+/** The comments in `code`: each block, and each run of whole-line `//` comments. */
+const commentsIn = (/** @type {string} */ code) =>
+	[...code.matchAll(/\/\*[\s\S]*?\*\/|(?:^[ \t]*\/\/.*(?:\n|$))+/gm)].map(([comment]) =>
+		comment.trimEnd()
+	);
+
 /** A line of a notice that names who holds the copyright, and when. */
 const COPYRIGHT_LINE = /(?:copyright|\(c\)|©).*\b(?:19|20)\d\d\b/i;
 
@@ -334,15 +359,88 @@ const COPYRIGHT_LINE = /(?:copyright|\(c\)|©).*\b(?:19|20)\d\d\b/i;
  * @param {string} code
  */
 export function noticesInCode(code) {
-	return [...code.matchAll(/\/\*[\s\S]*?\*\/|(?:^[ \t]*\/\/.*(?:\n|$))+/gm)]
-		.map(([comment]) => ({
-			comment: comment.trimEnd(),
+	return commentsIn(code)
+		.map((comment) => ({
+			comment,
 			lines: comment
 				.split('\n')
 				.filter((line) => COPYRIGHT_LINE.test(line))
-				.map((line) => line.replace(/^[\s/*]+/, '').trim())
+				.map((line) => line.replace(/^[\s/*]+|\s*\*\/\s*$/g, '').trim())
 		}))
 		.filter(({ lines }) => lines.length);
+}
+
+/**
+ * A comment line that says where code came from: "adapted from", "ported
+ * from", "inspired by" and the like, or a line that opens "From" or
+ * "Source:" with an address.
+ */
+const ORIGIN_LINE =
+	/\b(?:adapted|ported|inspired|derived|taken|borrowed|copied|forked)\s+(?:from|by)\b|^(?:from|source:)\s+https?:\/\//i;
+
+/**
+ * The comments in `code` that say where code came from and are not notices
+ * (those are carried as notices), whole and in order, each with the lines
+ * that say it.
+ * @param {string} code
+ */
+export function originsInCode(code) {
+	return commentsIn(code)
+		.filter((comment) => !COPYRIGHT_LINE.test(comment))
+		.map((comment) => ({
+			comment,
+			lines: comment
+				.split('\n')
+				.map((line) => line.replace(/^[\s/*-]+|\s*\*\/\s*$/g, '').trim())
+				.filter((line) => ORIGIN_LINE.test(line))
+		}))
+		.filter(({ lines }) => lines.length);
+}
+
+/** A comment without its indentation, to find it again in another file. */
+const flat = (/** @type {string} */ comment) =>
+	comment
+		.split('\n')
+		.map((line) => line.trim())
+		.join('\n');
+
+/**
+ * The remarks of origin in a package's bundled modules, each with the files
+ * it stands in, from the package's root. For a ready-made bundle those are
+ * the files of its own source that hold the same comment, or failing that
+ * the same lines; the bundled file itself when none does.
+ * @param {string} directory The package.
+ * @param {string[]} modules Its bundled files.
+ */
+export function originsOf(directory, modules) {
+	const source = PREBUILT[identify(directory).name]?.source;
+	const within = (/** @type {string} */ file) => posix(relative(directory, file));
+	/** @type {{ file: string, comments: string[], lines: string[] }[] | undefined} */
+	let sources;
+	return [...modules].sort().flatMap((module) =>
+		originsInCode(readFileSync(module, 'utf-8')).map((origin) => {
+			if (!source) return { ...origin, files: [within(module)] };
+			sources ??= filesUnder(join(directory, source))
+				.filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+				.sort()
+				.map((file) => {
+					const code = readFileSync(file, 'utf-8');
+					return {
+						file: within(file),
+						comments: commentsIn(code).map(flat),
+						lines: originsInCode(code).flatMap(({ lines }) => lines)
+					};
+				});
+			const whole = sources.filter(({ comments }) => comments.includes(flat(origin.comment)));
+			const found = whole.length
+				? whole
+				: sources.filter(({ lines }) => origin.lines.every((line) => lines.includes(line)));
+			return {
+				...origin,
+				files: found.length ? found.map(({ file }) => file) : [within(module)]
+			};
+		})
+	);
 }
 
 /**
@@ -420,7 +518,8 @@ export function notices(record, root = process.cwd()) {
 		.map((entry) => ({
 			...entry,
 			...describePackage(entry.directory),
-			inCode: entry.modules.sort().flatMap((file) => noticesInCode(readFileSync(file, 'utf-8')))
+			inCode: entry.modules.sort().flatMap((file) => noticesInCode(readFileSync(file, 'utf-8'))),
+			origins: originsOf(entry.directory, entry.modules)
 		}))
 		.sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`, 'en'));
 	for (const name of Object.keys(REVIEWED)) {
@@ -436,6 +535,16 @@ export function notices(record, root = process.cwd()) {
 		if (JSON.stringify(lines) !== JSON.stringify(read)) {
 			throw new Error(
 				`third-party: the code of ${name} carries these notices: ${JSON.stringify(lines)}, and these were read: ${JSON.stringify(read)}. Read them, then update NOTICES_READ (scripts/third-party.mjs).`
+			);
+		}
+	}
+
+	for (const { name, origins } of packages) {
+		const lines = origins.flatMap((origin) => origin.lines);
+		const read = ORIGINS_READ[name] ?? [];
+		if (JSON.stringify(lines) !== JSON.stringify(read)) {
+			throw new Error(
+				`third-party: the code of ${name} says where code came from in these lines: ${JSON.stringify(lines)}, and these were read: ${JSON.stringify(read)}. Read them, then update ORIGINS_READ (scripts/third-party.mjs).`
 			);
 		}
 	}
@@ -474,6 +583,22 @@ export function notices(record, root = process.cwd()) {
 		}
 	);
 
+	const origins = packages.flatMap(({ name, version, origins: noted }) =>
+		noted.map(({ comment, files }) => `${name} ${version}, ${files.join(', ')}:\n\n${comment}\n`)
+	);
+	const last = origins.length
+		? [
+				RULE,
+				'Origins that the code itself notes',
+				'',
+				'In comments that carry no notice of their own, the code of some of the',
+				'packages above says where part of it came from. Each such comment is given',
+				'word for word, with the package and the file it stands in.',
+				LINE,
+				origins.join('\n')
+			]
+		: [];
+
 	return [
 		'Third-party notices for @showfm/embed',
 		'',
@@ -482,15 +607,17 @@ export function notices(record, root = process.cwd()) {
 		'it compiled into another of them. Each is given with its version, the address',
 		'of its source, the licence it names, the shipped files its code is in, its',
 		'licence and notice files as that package publishes them, and the notices that',
-		'stand in its code.',
+		'stand in its code. After the last package come the comments in which that',
+		'code says where part of it came from.',
 		'',
-		'This file is written by the build. The names, versions, licence files and',
-		'notices are read from the installed packages. Where a licence file names a',
-		'licence without holding it, the licence follows in full, from the copy the',
-		'build keeps. Keep this file with the files of dist/cdn/ wherever they are',
-		'hosted.',
+		'This file is written by the build. The names, versions, licence files,',
+		'notices and comments are read from the installed packages. Where a licence',
+		'file names a licence without holding it, the licence follows in full, from',
+		'the copy the build keeps. Keep this file with the files of dist/cdn/',
+		'wherever they are hosted.',
 		'',
 		...sections,
+		...last,
 		RULE,
 		''
 	].join('\n');
