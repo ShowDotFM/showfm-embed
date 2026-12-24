@@ -2545,6 +2545,45 @@ describe('the check before a request is sent', () => {
 			await back();
 			expect(dayButton(root, '2027-01-01')).toHaveFocus();
 		});
+
+		it('makes the waiting move to the field a refusal names without scrolling the page', async () => {
+			const { email } = await namedWhileAway();
+			const focus = vi.spyOn(email, 'focus');
+			await back();
+			expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+			expect(email).toHaveFocus();
+		});
+
+		it('makes the waiting move to the day of a turned month without scrolling the page', async () => {
+			const { root } = await turnedWhileAway();
+			nowhere();
+			const day = dayButton(root, '2027-01-01');
+			const focus = vi.spyOn(day, 'focus');
+			await back();
+			expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+			expect(day).toHaveFocus();
+		});
+
+		it('makes the waiting move to the month button, when the turned month has no days, without scrolling the page', async () => {
+			const { root } = await open(
+				bookingMock({
+					dates: (year, month) => (month === 12 ? ['2026-12-22', '2026-12-23'] : [])
+				})
+			);
+			dayButton(root, '2026-12-22').focus();
+			const turned = fireEvent.keyDown(document.activeElement!, { key: 'PageDown', bubbles: true });
+			away();
+			await turned;
+			await screen.findByText('No available dates this month. Try another month.');
+			await settle();
+			const next = screen.getByRole('button', { name: 'Next' });
+			expect(next).not.toHaveFocus();
+			nowhere();
+			const focus = vi.spyOn(next, 'focus');
+			await back();
+			expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+			expect(next).toHaveFocus();
+		});
 	});
 
 	describe('"Try again" after a check that gave no token', () => {
