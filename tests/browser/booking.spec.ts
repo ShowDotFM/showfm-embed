@@ -1801,7 +1801,8 @@ test('a change of language asks for the legal tick again, in the new language, a
 // The check page here is the harness's stand-in (booking-harness.ts): the
 // booking host's own page and its widget are never loaded.
 test.describe('the check before a request is sent', () => {
-	const COULD_NOT = 'The security check could not load. Please use the booking page instead.';
+	const COULD_NOT =
+		'The security check could not load. Please try again, or use the booking page instead.';
 	const PROMPT = 'Please complete the security check to send your request.';
 	const checkFrame = (form: Scope) => form.locator('iframe');
 	const inCheck = (form: Scope) => form.frameLocator('iframe');
@@ -2466,6 +2467,72 @@ test.describe('the check before a request is sent', () => {
 			});
 		}
 
+		/** A field of the page the form is on, outside the form. */
+		async function fieldOfThePage(page: Page) {
+			await page.evaluate(() => {
+				const field = document.createElement('input');
+				field.setAttribute('aria-label', 'Search the site');
+				document.body.prepend(field);
+			});
+			return page.getByRole('textbox', { name: 'Search the site' });
+		}
+
+		test('stays in another field of the page when the check is shown, and what is typed lands there', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [
+					{ say: 'ready' },
+					{ press: 'Ask' },
+					{ say: 'interactive' },
+					{ press: 'I am human' },
+					{ say: 'token' }
+				]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Ask' })).toBeAttached();
+			// The visitor goes on to something else on the page while the check runs.
+			const field = await fieldOfThePage(page);
+			await field.click();
+			await page.keyboard.type('pod');
+			await goOn(form, 'Ask');
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(human).toBeVisible();
+			await expect(form.getByRole('status').filter({ hasText: PROMPT })).toBeVisible();
+			await expect(field).toBeFocused();
+			await page.keyboard.type('cast');
+			await expect(field).toHaveValue('podcast');
+			await expect(checkFrame(form)).not.toBeFocused();
+			// The check is still there for them.
+			await human.click();
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+
+		test('goes into the check from elsewhere in the form', async ({ page, browserName }) => {
+			const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+			const mock = checking(true, {
+				check: [
+					{ say: 'ready' },
+					{ press: 'Ask' },
+					{ say: 'interactive' },
+					{ press: 'I am human' },
+					{ say: 'token' }
+				]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Ask' })).toBeAttached();
+			const link = form.getByRole('link', { name: 'Open the booking page' });
+			await link.focus();
+			await expect(link).toBeFocused();
+			await goOn(form, 'Ask');
+			const human = inCheck(form).getByRole('button', { name: 'I am human' });
+			await expect(human).toBeVisible();
+			await expect(checkFrame(form)).toBeFocused();
+			await page.keyboard.press(tab);
+			await expect(human).toBeFocused();
+		});
+
 		test('does not go to the check while it is out of sight', async ({ page }) => {
 			const mock = checking(true, {
 				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
@@ -2479,6 +2546,39 @@ test.describe('the check before a request is sent', () => {
 			await expect(checkFrame(form)).not.toBeFocused();
 			await goOn(form, 'Go on');
 			await expect(sentHeading(form)).toBeFocused();
+		});
+
+		test('goes to the submit button, under the sentence, after a refusal with no check at all', async ({
+			page
+		}) => {
+			const mock = bookingMock({ submit: [refusal(409, 'session_full')] });
+			const form = await pressed(page, mock);
+			await expect(form.locator('.fd-error')).toHaveText(
+				'Sorry, that time has just been taken. Please choose another slot.'
+			);
+			await expect(form.getByRole('button', { name: 'Schedule Interview' })).toBeFocused();
+		});
+
+		test('stays in another field of the page after a refusal, and what is typed lands there', async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }],
+				submit: [refusal(409, 'session_full')]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			const field = await fieldOfThePage(page);
+			await field.click();
+			await page.keyboard.type('pod');
+			await goOn(form, 'Go on');
+			await expect(form.locator('.fd-error')).toHaveText(
+				'Sorry, that time has just been taken. Please choose another slot.'
+			);
+			await expect(field).toBeFocused();
+			await page.keyboard.type('cast');
+			await expect(field).toHaveValue('podcast');
+			await expect(form.getByRole('button', { name: 'Schedule Interview' })).not.toBeFocused();
 		});
 
 		test('goes to the submit button, under the sentence, when the request is then refused', async ({

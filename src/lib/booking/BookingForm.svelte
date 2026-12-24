@@ -159,13 +159,18 @@
 	//
 	//   a step opens                        its heading, or the day the visitor came from
 	//   a guest is added or taken away      that guest's row, or the button that adds one
-	//   the check needs the visitor         the check's frame, once, when it is first shown
+	//   the check needs the visitor         the check's frame, once, when it is first shown,
+	//                                       if the focus is in the form or on nothing
 	//   the request is sent                 the confirmation's heading
 	//   the request is still unanswered     the submit button
-	//   the host refuses the request        the first field it names; the submit button
-	//                                       when the check had the focus; else it stays
+	//   the host refuses the request        the first field it names; else the submit button,
+	//                                       if the focus is on nothing
 	//   a state takes the form's place      the state's heading
 	//   "Try again" after a failed check    the details' heading
+	//
+	// The two moves with an "if" come some time after the visitor's press:
+	// one who has gone on to something else on the page is left there, and
+	// the form's status line still says what it has to say.
 	//
 	// A target may be in the page twice, once per layout: the one that shows
 	// takes it.
@@ -179,15 +184,25 @@
 		submit: '.fd-submit',
 		state: '.bk-state-title',
 		check: '.fd-check iframe',
+		refused: '.fd-submit',
 		invalid: ''
 	} as const;
 	$effect(() => {
-		const selector = booking.focus && FOCUS[booking.focus.target];
+		const to = booking.focus?.target;
+		const selector = to && FOCUS[to];
 		if (!selector || !root) return;
+		if (to === 'check' || to === 'refused') {
+			const held = document.activeElement;
+			const nothing = !held || held === document.body || held === document.documentElement;
+			const inForm =
+				to === 'check' &&
+				root.contains((root.getRootNode() as Document | ShadowRoot).activeElement);
+			if (!nothing && !inForm) return;
+		}
 		const targets = [...root.querySelectorAll<HTMLElement>(selector)];
 		const target = targets.find((element) => element.getClientRects().length) ?? targets[0];
 		// A state's heading is made to take the focus only when it is sent there.
-		if (booking.focus!.target === 'state') target?.setAttribute('tabindex', '-1');
+		if (to === 'state') target?.setAttribute('tabindex', '-1');
 		target?.focus();
 	});
 </script>

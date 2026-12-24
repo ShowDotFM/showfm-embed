@@ -1382,7 +1382,9 @@ describe('whole-form states', () => {
 		await fill();
 		await send();
 		checkSays(await checkFrame(), 'error');
-		await alertSays('The security check could not load. Please use the booking page instead.');
+		await alertSays(
+			'The security check could not load. Please try again, or use the booking page instead.'
+		);
 		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
 		expect(screen.getByText(PAGE_URL)).toBeInTheDocument();
 		expect(screen.queryByRole('textbox')).toBeNull();
@@ -1992,8 +1994,87 @@ describe('the check before a request is sent', () => {
 		expect(document.querySelector('iframe')).toBeNull();
 	});
 
+	describe('the focus when the visitor has moved on meanwhile', () => {
+		const PROMPT = 'Please complete the security check to send your request.';
+		const TAKEN = 'Sorry, that time has just been taken. Please choose another slot.';
+		/** A field of the page the form is on, outside the form. */
+		function fieldOfThePage() {
+			const field = document.createElement('input');
+			field.setAttribute('aria-label', 'Search the site');
+			document.body.append(field);
+			return field;
+		}
+		let outside: HTMLInputElement | undefined;
+		afterEach(() => {
+			outside?.remove();
+			outside = undefined;
+		});
+		const nowhere = () => {
+			(document.activeElement as HTMLElement | null)?.blur();
+			expect(document.body).toHaveFocus();
+		};
+
+		it('leaves the focus in another field of the page when the check is shown, and still says the check is waiting', async () => {
+			await toDetails(checking(true));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			outside = fieldOfThePage();
+			outside.focus();
+			checkSays(frame, 'ready');
+			checkSays(frame, 'interactive');
+			await formSays(PROMPT);
+			expect(frame.inert).toBe(false);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(outside).toHaveFocus();
+		});
+
+		it.each([
+			['on nothing', nowhere],
+			['on the link under the form', () => fallbackLink().focus()]
+		])('sends the focus to the check when it is %s', async (_where, place) => {
+			await toDetails(checking(true));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			place();
+			checkSays(frame, 'interactive');
+			await waitFor(() => expect(frame).toHaveFocus());
+		});
+
+		it('sends the focus to the submit button after a refusal with a sentence when it is on nothing', async () => {
+			await toDetails(checking(true, [refusal(409, 'session_full')]));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			nowhere();
+			checkSays(frame, 'token', { token: 'tok-1' });
+			await formSays(TAKEN);
+			await waitFor(() =>
+				expect(screen.getByRole('button', { name: 'Schedule Interview' })).toHaveFocus()
+			);
+		});
+
+		it.each([
+			['in another field of the page', () => (outside = fieldOfThePage())],
+			['on the link under the form', () => fallbackLink()]
+		])('leaves the focus %s after a refusal with a sentence', async (_where, place) => {
+			await toDetails(checking(true, [refusal(409, 'session_full')]));
+			await fill();
+			await send();
+			const frame = await checkFrame();
+			const held = place();
+			held.focus();
+			checkSays(frame, 'token', { token: 'tok-1' });
+			await formSays(TAKEN);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(held).toHaveFocus();
+		});
+	});
+
 	describe('"Try again" after a check that gave no token', () => {
-		const COULD_NOT = 'The security check could not load. Please use the booking page instead.';
+		const COULD_NOT =
+			'The security check could not load. Please try again, or use the booking page instead.';
 		/** A link that requires the check and asks for a phone number. */
 		function requiring() {
 			const mock = checking(true);
@@ -2014,6 +2095,9 @@ describe('the check before a request is sent', () => {
 
 		it('is a button after the message and before the address and the link, and the state’s heading takes the focus', async () => {
 			const { container } = await failed();
+			// The sentence names both ways out: the button and the link.
+			expect(BOOKING_EN.stateCheck).toBe(COULD_NOT);
+			expect(COULD_NOT).toMatch(/try again, or use the booking page/);
 			await waitFor(() => expect(stateHeading()).toHaveFocus());
 			const again = screen.getByRole('button', { name: 'Try again' });
 			expect(again).toHaveAttribute('type', 'button');
@@ -2080,6 +2164,11 @@ describe('the check before a request is sent', () => {
 			await rerender({ lang });
 			expect(screen.getByRole('button', { name: strings.retry })).toBeInTheDocument();
 			expect(strings.retry).not.toBe(BOOKING_EN.retry);
+			// The sentence names both ways out, in that language.
+			await alertSays(strings.stateCheck);
+			expect(strings.stateCheck).toMatch(
+				lang === 'de' ? /erneut.*Buchungsseite/ : /réessayer.*page de réservation/
+			);
 		});
 
 		it('shows the same state when the booking host refuses a request that went without a token', async () => {

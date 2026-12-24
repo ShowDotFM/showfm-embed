@@ -84,7 +84,8 @@ export type BookingFocus =
 	| 'add-guest'
 	| 'submit'
 	| 'state'
-	| 'check';
+	| 'check'
+	| 'refused';
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
 
@@ -482,8 +483,6 @@ export function createBooking(options: BookingOptions) {
 	let hostAsks = false;
 	/** The last send went without a token. */
 	let bare = true;
-	/** The check has had the keyboard focus since the press of submit. */
-	let inCheck = false;
 	async function checkToken(): Promise<string | null> {
 		const { check: about, show, link } = sent!.data;
 		const required = about.required || hostAsks;
@@ -499,7 +498,6 @@ export function createBooking(options: BookingOptions) {
 					// The keyboard goes to the check when it is first shown.
 					if (!check || check.shown) return;
 					check.shown = true;
-					inCheck = true;
 					moveFocus('check');
 				},
 				wait: options.checkWait,
@@ -601,7 +599,6 @@ export function createBooking(options: BookingOptions) {
 		const attempt = sent;
 		error = '';
 		fieldErrors = {};
-		inCheck = false;
 		sending = 'sending';
 		announcement = strings.submitting;
 		const result = await submitter.submit(attempt.request).catch(() => null);
@@ -659,10 +656,9 @@ export function createBooking(options: BookingOptions) {
 		}
 		error = bookingErrorMessage(options.strings(), options.language(), result.error);
 		fieldErrors = Object.fromEntries(result.error.fields.map((field) => [field.key, field.code]));
-		// The check has gone, and the focus with it: it goes to the field the
-		// host names, or back to the button under the sentence.
-		if (result.error.fields.length) moveFocus('invalid');
-		else if (inCheck) moveFocus('submit');
+		// The focus goes to the field the host names, or, when it is on
+		// nothing, to the button under the sentence.
+		moveFocus(result.error.fields.length ? 'invalid' : 'refused');
 	}
 
 	return {

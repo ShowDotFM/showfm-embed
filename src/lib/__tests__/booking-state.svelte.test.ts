@@ -1179,29 +1179,24 @@ describe('the check before a request is sent', () => {
 			expect(booking.focus?.target).toBe('done');
 		});
 
-		it('sends it to the submit button when the booking host then refuses the request with a sentence', async () => {
-			const { booking, done } = await pressed(asking(true, [refusal(409, 'session_full')]), {
-				checkWait: 60_000
-			});
+		it('names the submit button when the booking host then refuses the request with a sentence', async () => {
+			const { booking, done } = await pressed(asking(true, [refusal(409, 'session_full')]));
 			const { frame } = draw(booking);
 			says(frame, 'interactive');
 			says(frame, 'token', { token: 'solved' });
 			await done;
 			expect(booking.error).toBe(TAKEN_SENTENCE);
 			expect(booking.sending).toBe('idle');
-			expect(booking.focus?.target).toBe('submit');
+			expect(booking.focus?.target).toBe('refused');
 		});
 
-		it('leaves it alone on a refusal when the check never had it', async () => {
-			const { booking, done } = await pressed(asking(true, [refusal(409, 'session_full')]), {
-				checkWait: 60_000
-			});
-			const before = booking.focus;
-			const { frame } = draw(booking);
-			says(frame, 'token', { token: 'tok-1' });
-			await done;
-			expect(booking.error).toBe(TAKEN_SENTENCE);
-			expect(booking.focus).toBe(before);
+		it('names the submit button after a refusal with a sentence when there was no check at all', async () => {
+			const started = await start(bookingMock({ submit: [refusal(409, 'session_full')] }));
+			await toDetails(started);
+			fill(started.booking);
+			await started.booking.submit();
+			expect(started.booking.error).toBe(TAKEN_SENTENCE);
+			expect(started.booking.focus?.target).toBe('refused');
 		});
 
 		it('sends it to the field the booking host names, as after any refusal', async () => {
@@ -1217,25 +1212,6 @@ describe('the check before a request is sent', () => {
 			says(frame, 'token', { token: 'solved' });
 			await done;
 			expect(booking.focus?.target).toBe('invalid');
-		});
-
-		it('sends it to the submit button on the next press too only if the check has it again', async () => {
-			const { booking, done } = await pressed(
-				asking(true, [refusal(409, 'session_full'), refusal(409, 'session_full')])
-			);
-			const first = draw(booking);
-			says(first.frame, 'interactive');
-			says(first.frame, 'token', { token: 'solved' });
-			await done;
-			expect(booking.focus?.target).toBe('submit');
-			const after = booking.focus;
-			first.gone();
-
-			const again = booking.submit();
-			await settle();
-			says(draw(booking).frame, 'token', { token: 'tok-2' });
-			await again;
-			expect(booking.focus).toBe(after);
 		});
 	});
 
@@ -1653,6 +1629,34 @@ describe('the check before a request is sent', () => {
 				expect(booking.view).toBe('success');
 			});
 		});
+	});
+
+	it('gives the visitor as long as it takes once the booking host has asked for the check, though the link only asked', async () => {
+		const started = await pressed(asking(false, [refusal(403, 'check_required'), accepted()]));
+		const { booking, mock } = started;
+		says(draw(booking).frame, 'error');
+		await started.done;
+		expect(booking.phase).toBe('check');
+		expect(mock.sent).toHaveLength(1);
+
+		vi.useFakeTimers({ now: NOW });
+		booking.retry();
+		await vi.advanceTimersByTimeAsync(0);
+		const { frame } = draw(booking);
+		says(frame, 'ready');
+		says(frame, 'interactive');
+		await vi.advanceTimersByTimeAsync(600_000);
+		flushSync();
+		expect(booking.phase).toBe('ready');
+		expect(booking.sending).toBe('sending');
+		expect(booking.check?.shown).toBe(true);
+		expect(mock.sent).toHaveLength(1);
+
+		says(frame, 'token', { token: 'solved' });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(mock.sent).toHaveLength(2);
+		expect(mock.sent[1].check_token).toBe('solved');
+		expect(booking.view).toBe('success');
 	});
 
 	describe('"Try again" after a check that gave no token', () => {

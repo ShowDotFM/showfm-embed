@@ -88,7 +88,8 @@ export const BOOKING_EN = {
 	stateNetwork: 'The booking form could not be loaded. Please check your connection and try again.',
 	stateUpgrade: 'This booking form is out of date. Please use the booking page instead.',
 	stateRateLimited: 'Too many requests. Please try again later.',
-	stateCheck: 'The security check could not load. Please use the booking page instead.',
+	stateCheck:
+		'The security check could not load. Please try again, or use the booking page instead.',
 
 	// ── About the booking ────────────────────────────────────────────────
 	minutes: '{n} min',
@@ -283,7 +284,7 @@ export const BOOKING_DE: BookingStrings = {
 		'Dieses Buchungsformular ist veraltet. Bitte nutzen Sie stattdessen die Buchungsseite.',
 	stateRateLimited: 'Zu viele Anfragen. Bitte versuchen Sie es später noch einmal.',
 	stateCheck:
-		'Die Sicherheitsprüfung konnte nicht geladen werden. Bitte nutzen Sie stattdessen die Buchungsseite.',
+		'Die Sicherheitsprüfung konnte nicht geladen werden. Bitte versuchen Sie es erneut oder nutzen Sie stattdessen die Buchungsseite.',
 
 	minutes: '{n} Min.',
 	videoCall: 'Videoanruf',
@@ -521,7 +522,7 @@ export const BOOKING_FR: BookingStrings = {
 		'Ce formulaire de réservation n’est plus à jour. Veuillez utiliser la page de réservation.',
 	stateRateLimited: 'Trop de demandes. Veuillez réessayer plus tard.',
 	stateCheck:
-		'Le contrôle de sécurité n’a pas pu être chargé. Veuillez utiliser la page de réservation.',
+		'Le contrôle de sécurité n’a pas pu être chargé. Veuillez réessayer ou utiliser la page de réservation.',
 
 	minutes: '{n} min',
 	videoCall: 'Appel vidéo',
