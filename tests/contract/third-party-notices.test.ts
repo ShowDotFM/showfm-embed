@@ -113,6 +113,15 @@ describe('the third-party notices', () => {
 		);
 		expect(NOTICES).toContain('Copyright 2013 vtt.js Contributors');
 		expect(NOTICES).toContain('Copyright (C) 1999 Masanao Izumo');
+		// With the first, the two comment lines directly before it, which give addresses for that code.
+		expect(NOTICES).toContain(
+			[
+				'// http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
+				'// http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
+				'/* utf.js - UTF-8 <=> UTF-16 convertion'
+			].join('\n')
+		);
+		expect(found[0].comment.startsWith('// http://stackoverflow.com/')).toBe(true);
 	});
 
 	it('carry, in a last section, the comments in which the bundled code says where part of it came from', () => {

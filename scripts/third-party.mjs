@@ -18,7 +18,8 @@
  *   each gets an entry like any other. They are dev dependencies here, at
  *   those exact versions, so that their licence files are installed.
  * - Notices that stand as comments in the bundled code, which the minifier
- *   drops, are carried word for word. So are the comments in which that code
+ *   drops, are carried word for word, each with the comment lines directly
+ *   before it that give an address. So are the comments in which that code
  *   says where part of it came from, in a last section.
  *
  * Code ships only after its licence has been read: the build fails on a
@@ -66,12 +67,16 @@ export const REVIEWED = {
 const PREBUILT = { 'hls.js': { source: 'src' } };
 
 /**
- * The copyright lines of the notices that stand as comments in each
- * package's bundled code, as read. The comments are carried whole.
+ * The lines read of the notices that stand as comments in each package's
+ * bundled code: the copyright lines of each, after the addresses given in
+ * the comment lines directly before it. The comments are carried whole,
+ * with those lines.
  * @type {Record<string, string[]>}
  */
 export const NOTICES_READ = {
 	'hls.js': [
+		'http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
+		'http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
 		'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>',
 		'Copyright 2013 vtt.js Contributors',
 		'Copyright (c) 2015-2016, DASH Industry Forum.'
@@ -344,30 +349,71 @@ export function compiledInto(directory, modules, root = process.cwd()) {
 	return [...inside.values()];
 }
 
-/** The comments in `code`: each block, and each run of whole-line `//` comments. */
-const commentsIn = (/** @type {string} */ code) =>
-	[...code.matchAll(/\/\*[\s\S]*?\*\/|(?:^[ \t]*\/\/.*(?:\n|$))+/gm)].map(([comment]) =>
-		comment.trimEnd()
-	);
+/**
+ * The comments in `code`, in order, with where each stands: each block, and
+ * each run of whole-line `//` comments.
+ * @param {string} code
+ */
+const placedComments = (code) =>
+	[...code.matchAll(/\/\*[\s\S]*?\*\/|(?:^[ \t]*\/\/.*(?:\n|$))+/gm)].map((match) => {
+		const text = match[0].trimEnd();
+		return { text, start: match.index, end: match.index + text.length };
+	});
+
+/** The comments in `code`, in order. */
+const commentsIn = (/** @type {string} */ code) => placedComments(code).map(({ text }) => text);
 
 /** A line of a notice that names who holds the copyright, and when. */
 const COPYRIGHT_LINE = /(?:copyright|\(c\)|©).*\b(?:19|20)\d\d\b/i;
+/** A line that gives an address. */
+const ADDRESS_LINE = /https?:\/\//;
+/** What a comment line says, without its comment marks. */
+const said = (/** @type {string} */ line) => line.replace(/^[\s/*]+|\s*\*\/\s*$/g, '').trim();
 
 /**
- * The comments in `code` that hold a copyright line, whole and in order,
- * each with its copyright lines as written.
+ * The comment lines to carry with a notice because they stand directly
+ * before it, with no line between, and give an address: they say where the
+ * noticed code is from. Of a run of `//` lines, the last lines that each
+ * give one; a block comment that gives one, whole. Gives where they begin
+ * and what they say.
+ * @param {string} code
+ * @param {{ text: string, start: number, end: number } | undefined} before The comment before the notice.
+ * @param {{ start: number }} notice
+ */
+function carriedBefore(code, before, notice) {
+	const none = { start: notice.start, lines: /** @type {string[]} */ ([]) };
+	if (!before || COPYRIGHT_LINE.test(before.text)) return none;
+	if (!/^[ \t]*\r?\n[ \t]*$/.test(code.slice(before.end, notice.start))) return none;
+	const lines = before.text.split('\n');
+	if (before.text.trimStart().startsWith('/*')) {
+		const addresses = lines.filter((line) => ADDRESS_LINE.test(line));
+		return addresses.length ? { start: before.start, lines: addresses.map(said) } : none;
+	}
+	let first = lines.length;
+	while (first > 0 && ADDRESS_LINE.test(lines[first - 1])) first -= 1;
+	const carried = lines.slice(first);
+	return carried.length
+		? { start: before.end - carried.join('\n').length, lines: carried.map(said) }
+		: none;
+}
+
+/**
+ * The comments in `code` that hold a copyright line, in order, each whole
+ * and with the comment lines directly before it that give an address. With
+ * each, its lines that were read: those addresses and its copyright lines.
  * @param {string} code
  */
 export function noticesInCode(code) {
-	return commentsIn(code)
-		.map((comment) => ({
-			comment,
-			lines: comment
-				.split('\n')
-				.filter((line) => COPYRIGHT_LINE.test(line))
-				.map((line) => line.replace(/^[\s/*]+|\s*\*\/\s*$/g, '').trim())
-		}))
-		.filter(({ lines }) => lines.length);
+	const comments = placedComments(code);
+	return comments.flatMap((comment, at) => {
+		const own = comment.text
+			.split('\n')
+			.filter((line) => COPYRIGHT_LINE.test(line))
+			.map(said);
+		if (!own.length) return [];
+		const carried = carriedBefore(code, comments[at - 1], comment);
+		return [{ comment: code.slice(carried.start, comment.end), lines: [...carried.lines, ...own] }];
+	});
 }
 
 /**

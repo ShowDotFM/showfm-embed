@@ -432,9 +432,58 @@ describe('the notices that stand in code', () => {
 		);
 	});
 
-	it('are three in the installed hls.js, the ones that were read', () => {
+	it('carry the comment lines directly before them that give an address, and no others', () => {
+		const notice = '/* util.js\n * Copyright (C) 1999 Someone\n */';
+		const carried = (before: string) => noticesInCode(`a();\n${before}${notice}\nb();\n`)[0];
+		// The last lines of a run that each give an address, as they stand.
+		expect(
+			carried('// a remark above\n// http://example.test/q/1\n  // https://example.test/util.txt\n')
+		).toEqual({
+			comment: `// http://example.test/q/1\n  // https://example.test/util.txt\n${notice}`,
+			lines: [
+				'http://example.test/q/1',
+				'https://example.test/util.txt',
+				'Copyright (C) 1999 Someone'
+			]
+		});
+		// Indentation between the two is part of what is carried.
+		expect(carried('\t// see https://example.test/a\n\t').comment).toBe(
+			`\t// see https://example.test/a\n\t${notice}`
+		);
+		// A block comment that gives an address, whole, with its addresses as the lines read.
+		expect(carried('/*\n * From the page at\n * https://example.test/b\n */\n')).toEqual({
+			comment: `/*\n * From the page at\n * https://example.test/b\n */\n${notice}`,
+			lines: ['https://example.test/b', 'Copyright (C) 1999 Someone']
+		});
+		// Not carried: no address in the last line, a line between, code between, another notice.
+		const alone = { comment: notice, lines: ['Copyright (C) 1999 Someone'] };
+		expect(carried('// https://example.test/a\n// what follows is a helper\n')).toEqual(alone);
+		expect(carried('// https://example.test/a\n\n')).toEqual(alone);
+		expect(carried('// https://example.test/a\nc();\n')).toEqual(alone);
+		expect(carried('/* no address here */\n')).toEqual(alone);
+		expect(carried('')).toEqual(alone);
+		expect(
+			noticesInCode(`/* Copyright 2001 First, https://example.test/first */\n${notice}\n`)
+		).toEqual([
+			{
+				comment: '/* Copyright 2001 First, https://example.test/first */',
+				lines: ['Copyright 2001 First, https://example.test/first']
+			},
+			alone
+		]);
+	});
+
+	it('are three in the installed hls.js, the ones that were read, the first with the two addresses before it', () => {
 		const found = noticesInCode(readFileSync(HLS_MODULE, 'utf-8'));
+		expect(found).toHaveLength(3);
 		expect(found.flatMap(({ lines }) => lines)).toEqual(NOTICES_READ['hls.js']);
+		expect(found[0].comment.split('\n').slice(0, 3)).toEqual([
+			'// http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
+			'// http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
+			'/* utf.js - UTF-8 <=> UTF-16 convertion'
+		]);
+		expect(found[1].comment.startsWith('/**\n * Copyright 2013 vtt.js Contributors\n')).toBe(true);
+		expect(found[2].comment.startsWith('/**\n *\n')).toBe(true);
 		expect(found[2].comment).toContain('Redistributions in binary form must reproduce');
 	});
 
@@ -814,6 +863,8 @@ describe('the notices file', () => {
 		});
 		expect(NOTICES_READ).toEqual({
 			'hls.js': [
+				'http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
+				'http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
 				'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>',
 				'Copyright 2013 vtt.js Contributors',
 				'Copyright (c) 2015-2016, DASH Industry Forum.'
