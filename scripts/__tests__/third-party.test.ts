@@ -25,6 +25,7 @@ import {
 	originsInCode,
 	originsOf,
 	packageDirectory,
+	textHash,
 	thirdPartyModules
 } from '../third-party.mjs';
 
@@ -44,10 +45,29 @@ const HLS_ORIGINS = [
 	'src/utils/ewma.ts',
 	'src/utils/ewma-bandwidth-estimator.ts',
 	'src/utils/codecs.ts',
+	'src/controller/abr-controller.ts',
 	'src/utils/attr-list.ts',
 	'src/utils/vttparser.ts',
 	'src/utils/hash.ts'
 ];
+/** The telling lines of what a list holds as read. */
+const linesOf = (read: { lines: string[] }[]) => read.map(({ lines }) => lines);
+/** A stand-in for hls.js with the six compiled in, whose bundled file is `code`. */
+const hlsWith = (code: string) =>
+	fakePackage(
+		{
+			name: 'hls.js',
+			version: '9.9.9',
+			license: 'Apache-2.0',
+			homepage: 'https://e.test/h',
+			devDependencies: Object.fromEntries(INSIDE.map((name) => [name, version(installed(name))]))
+		},
+		{
+			LICENSE: 'x',
+			'dist/hls.mjs': code,
+			'src/hls.ts': INSIDE.map((name) => `import x from '${name}';`).join('\n')
+		}
+	);
 /** The packages compiled into hls.js. */
 const INSIDE = [
 	'@svta/cml-cmcd',
@@ -473,10 +493,50 @@ describe('the notices that stand in code', () => {
 		]);
 	});
 
+	it.each([
+		['/** @license Some Library v1 */', ['@license Some Library v1']],
+		['/* @preserve this */', ['@preserve this']],
+		['// SPDX-License-Identifier: MIT', ['SPDX-License-Identifier: MIT']],
+		[
+			'/*\n * A thing.\n * Licensed under the BSD 3-Clause licence by Example Holder\n */',
+			['Licensed under the BSD 3-Clause licence by Example Holder']
+		],
+		['// Example Holder. All rights reserved.', ['Example Holder. All rights reserved.']],
+		[
+			'/*\n * Permission is hereby granted, free of charge, to any person\n */',
+			['Permission is hereby granted, free of charge, to any person']
+		],
+		[
+			'// Redistribution and use in source and binary forms',
+			['Redistribution and use in source and binary forms']
+		],
+		// Words that run over a line end: held by the comment's first line.
+		['/*\n * A library.\n * Permission is hereby\n * granted to anyone.\n */', ['A library.']],
+		// Kept through a minifier by its opening mark, whatever it says.
+		[
+			'/*! example-lib | (c) Example Holder | MIT licence */',
+			['! example-lib | (c) Example Holder | MIT licence']
+		]
+	])(
+		'are also the comments that speak of a licence without a holder and a year: %j',
+		(comment, lines) => {
+			expect(noticesInCode(`a();\n${comment}\nb();\n`)).toEqual([{ comment, lines }]);
+			// And such a comment is not a remark of origin as well, even with a line that says an origin.
+			const withOrigin = comment.startsWith('//')
+				? `${comment}\n// adapted from https://e.test/x`
+				: comment.replace(/\s*\*\/$/, '\n * adapted from https://e.test/x\n */');
+			expect(noticesInCode(`${withOrigin}\n`)).toHaveLength(1);
+			expect(originsInCode(`${withOrigin}\n`)).toEqual([]);
+		}
+	);
+
 	it('are three in the installed hls.js, the ones that were read, the first with the two addresses before it', () => {
 		const found = noticesInCode(readFileSync(HLS_MODULE, 'utf-8'));
 		expect(found).toHaveLength(3);
-		expect(found.flatMap(({ lines }) => lines)).toEqual(NOTICES_READ['hls.js']);
+		expect(found.map(({ lines }) => lines)).toEqual(linesOf(NOTICES_READ['hls.js']));
+		expect(found.map(({ comment }) => textHash(comment))).toEqual(
+			NOTICES_READ['hls.js'].map(({ sha256 }) => sha256)
+		);
 		expect(found[0].comment.split('\n').slice(0, 3)).toEqual([
 			'// http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
 			'// http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
@@ -543,14 +603,36 @@ describe('the remarks of origin that stand in code', () => {
 		['borrowed from a friend'],
 		['copied from a gist'],
 		['forked from upstream'],
+		['follow algorithm captured from another-player :'],
+		['captured by a tool of theirs'],
+		['this is a port of some-project, https://example.test/p'],
+		['based on https://example.test/x (MIT)'],
 		['source: http://example.test/x']
 	])('are told by the words: %s', (words) => {
 		expect(originsInCode(`// ${words}\n`).flatMap(({ lines }) => lines)).toEqual([words]);
 	});
 
-	it('are six in the installed hls.js, the ones that were read, each found again in its source', () => {
+	it.each([
+		['updated based on previous details'],
+		['based on the level, see the notes'],
+		['the viewport of the player'],
+		['with the support of the browser'],
+		['captured frames are dropped']
+	])('are not told by the words: %s', (words) => {
+		expect(originsInCode(`// ${words}\n`)).toEqual([]);
+	});
+
+	it('are seven in the installed hls.js, the ones that were read, each found again in its source', () => {
 		const found = originsOf(HLS, [HLS_MODULE]);
-		expect(found.flatMap(({ lines }) => lines)).toEqual(ORIGINS_READ['hls.js']);
+		expect(found.map(({ lines }) => lines)).toEqual(linesOf(ORIGINS_READ['hls.js']));
+		expect(found.map(({ comment }) => textHash(comment))).toEqual(
+			ORIGINS_READ['hls.js'].map(({ sha256 }) => sha256)
+		);
+		// The one that stands inside a function is carried with its indentation, all six lines.
+		expect(found[3].comment.split('\n')).toHaveLength(6);
+		expect(found[3].comment).toMatch(
+			/^ +\/\/ follow algorithm captured from stagefright :\n +\/\/ https:\/\/android\.googlesource\.com\//
+		);
 		expect(found.map(({ files }) => files)).toEqual(HLS_ORIGINS.map((file) => [file]));
 		found.forEach(({ lines }, at) => {
 			expect(readFileSync(join(HLS, HLS_ORIGINS[at]), 'utf-8')).toContain(lines[0]);
@@ -562,7 +644,7 @@ describe('the remarks of origin that stand in code', () => {
 			{
 				comment:
 					'// Adapted from https://github.com/then/is-promise/blob/master/index.js\n// Distributed under MIT License https://github.com/then/is-promise/blob/master/LICENSE',
-				lines: ORIGINS_READ.svelte,
+				lines: ORIGINS_READ.svelte[0].lines,
 				files: ['src/internal/shared/utils.js']
 			}
 		]);
@@ -714,7 +796,7 @@ describe('the notices file', () => {
 		const entries = originsOf(HLS, [HLS_MODULE]).map(
 			({ comment }, at) => `${hls}, ${HLS_ORIGINS[at]}:\n\n${comment}\n`
 		);
-		expect(entries).toHaveLength(6);
+		expect(entries).toHaveLength(7);
 		expect(last).toContain(
 			[
 				...entries,
@@ -793,7 +875,7 @@ describe('the notices file', () => {
 		expect(() =>
 			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(noticed, 'index.js')] })
 		).toThrow(
-			'third-party: the code of svelte carries these notices: ["Copyright (c) 2024 Someone Else"], and these were read: []. Read them, then update NOTICES_READ'
+			'third-party: the code of svelte carries these notices: [["Copyright (c) 2024 Someone Else"]], and these were read: []. Read them, then update NOTICES_READ'
 		);
 	});
 
@@ -817,18 +899,75 @@ describe('the notices file', () => {
 		).toThrow('third-party: the code of hls.js carries these notices: [], and these were read: [');
 	});
 
+	it('refuses a notice whose words have changed under the same copyright line', () => {
+		const code = readFileSync(HLS_MODULE, 'utf-8');
+		const condition = 'Neither the name of Dash Industry Forum nor the names of its';
+		expect(code.split(condition)).toHaveLength(2);
+		const changed = hlsWith(
+			code.replace(condition, 'Neither the name of the Forum nor the names of its')
+		);
+		const [, , read] = NOTICES_READ['hls.js'];
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/chunks/hls-AbCd1234.js': [join(changed, 'dist/hls.mjs')] })
+		).toThrow(
+			new RegExp(
+				`^third-party: in the code of hls\\.js, the comment with \\["Copyright \\(c\\) 2015-2016, DASH Industry Forum\\."\\] no longer reads as it did: its SHA-256 is now [0-9a-f]{64}, and was ${read.sha256}\\. Read it again, then update NOTICES_READ`
+			)
+		);
+		// The same file unchanged passes, so it is the one word that stops it.
+		expect(
+			notices({
+				...RECORD,
+				'dist/cdn/chunks/hls-AbCd1234.js': [join(hlsWith(code), 'dist/hls.mjs')]
+			})
+		).toContain(condition);
+	});
+
+	it('refuses a remark of origin whose other words have changed under the same line', () => {
+		const [read] = ORIGINS_READ.svelte;
+		const changed = fakePackage(
+			{ name: 'svelte', version: '9.0.0', license: 'MIT', homepage: 'https://e.test/s' },
+			{
+				LICENSE: 'x',
+				'index.js': `// ${read.lines[0]}\n// Distributed under another licence\nexport {};\n`
+			}
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(changed, 'index.js')] })
+		).toThrow(
+			new RegExp(
+				`no longer reads as it did: its SHA-256 is now [0-9a-f]{64}, and was ${read.sha256}\\. Read it again, then update ORIGINS_READ`
+			)
+		);
+	});
+
+	it('refuses a comment that speaks of a licence and was not read', () => {
+		const worded = fakePackage(
+			{ name: 'svelte', version: '9.0.0', license: 'MIT', homepage: 'https://e.test/s' },
+			{
+				LICENSE: 'x',
+				'index.js': `// ${ORIGINS_READ.svelte[0].lines[0]}\n// Distributed under MIT License https://github.com/then/is-promise/blob/master/LICENSE\n\n/** @license Example v1, licensed under the BSD 3-Clause licence */\nexport {};\n`
+			}
+		);
+		expect(() =>
+			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(worded, 'index.js')] })
+		).toThrow(
+			'third-party: the code of svelte carries these notices: [["@license Example v1, licensed under the BSD 3-Clause licence"]], and these were read: []. Read them, then update NOTICES_READ'
+		);
+	});
+
 	it('refuses a remark of origin in a package’s code that was not read', () => {
 		const remarked = fakePackage(
 			{ name: 'svelte', version: '9.0.0', license: 'MIT', homepage: 'https://e.test/s' },
 			{
 				LICENSE: 'x',
-				'index.js': `// ${ORIGINS_READ.svelte[0]}\n\n/* ported from https://example.test/new */\nexport {};\n`
+				'index.js': `// ${ORIGINS_READ.svelte[0].lines[0]}\n\n/* ported from https://example.test/new */\nexport {};\n`
 			}
 		);
 		expect(() =>
 			notices({ ...RECORD, 'dist/cdn/v1.js': [ESM_ENV_MODULE, join(remarked, 'index.js')] })
 		).toThrow(
-			`third-party: the code of svelte says where code came from in these lines: ["${ORIGINS_READ.svelte[0]}","ported from https://example.test/new"], and these were read: ["${ORIGINS_READ.svelte[0]}"]. Read them, then update ORIGINS_READ`
+			`third-party: the code of svelte says where code came from in these lines: [["${ORIGINS_READ.svelte[0].lines[0]}"],["ported from https://example.test/new"]], and these were read: [["${ORIGINS_READ.svelte[0].lines[0]}"]]. Read them, then update ORIGINS_READ`
 		);
 	});
 
@@ -850,25 +989,37 @@ describe('the notices file', () => {
 			svelte: 'MIT',
 			'url-toolkit': 'Apache-2.0'
 		});
-		expect(ORIGINS_READ).toEqual({
+		expect({
+			'hls.js': linesOf(ORIGINS_READ['hls.js']),
+			svelte: linesOf(ORIGINS_READ.svelte)
+		}).toEqual({
 			'hls.js': [
-				'heavily inspired from shaka-player',
-				'heavily inspired from shaka-player',
-				'from http://mp4ra.org/codecs.html',
-				'adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js',
-				'Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js',
-				'From https://github.com/darkskyapp/string-hash'
+				['heavily inspired from shaka-player'],
+				['heavily inspired from shaka-player'],
+				['from http://mp4ra.org/codecs.html'],
+				['follow algorithm captured from stagefright :'],
+				['adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js'],
+				['Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js'],
+				['From https://github.com/darkskyapp/string-hash']
 			],
-			svelte: ['Adapted from https://github.com/then/is-promise/blob/master/index.js']
+			svelte: [['Adapted from https://github.com/then/is-promise/blob/master/index.js']]
 		});
-		expect(NOTICES_READ).toEqual({
-			'hls.js': [
+		expect(Object.keys(ORIGINS_READ)).toEqual(['hls.js', 'svelte']);
+		expect(Object.keys(NOTICES_READ)).toEqual(['hls.js']);
+		expect(linesOf(NOTICES_READ['hls.js'])).toEqual([
+			[
 				'http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
 				'http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
-				'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>',
-				'Copyright 2013 vtt.js Contributors',
-				'Copyright (c) 2015-2016, DASH Industry Forum.'
-			]
-		});
+				'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>'
+			],
+			['Copyright 2013 vtt.js Contributors'],
+			['Copyright (c) 2015-2016, DASH Industry Forum.']
+		]);
+		for (const { sha256 } of [
+			...Object.values(NOTICES_READ),
+			...Object.values(ORIGINS_READ)
+		].flat()) {
+			expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+		}
 	});
 });

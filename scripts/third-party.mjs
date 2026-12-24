@@ -26,7 +26,8 @@
  * package that REVIEWED does not list, on a listed one whose licence has
  * changed or that is no longer bundled, on a notice in the bundled code that
  * NOTICES_READ does not list, and on a remark of origin there that
- * ORIGINS_READ does not list.
+ * ORIGINS_READ does not list. Both lists hold each comment by its telling
+ * lines and by the SHA-256 of its text.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -67,37 +68,77 @@ export const REVIEWED = {
 const PREBUILT = { 'hls.js': { source: 'src' } };
 
 /**
- * The lines read of the notices that stand as comments in each package's
- * bundled code: the copyright lines of each, after the addresses given in
- * the comment lines directly before it. The comments are carried whole,
- * with those lines.
- * @type {Record<string, string[]>}
+ * The notices that stand as comments in each package's bundled code, as
+ * read, in the order they stand in. Each is held by its telling lines (its
+ * copyright lines, after the addresses given in the comment lines directly
+ * before it) and by the SHA-256 of its text as carried, so that a word
+ * changed under an unchanged copyright line is seen as well.
+ * @type {Record<string, { lines: string[], sha256: string }[]>}
  */
 export const NOTICES_READ = {
 	'hls.js': [
-		'http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
-		'http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
-		'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>',
-		'Copyright 2013 vtt.js Contributors',
-		'Copyright (c) 2015-2016, DASH Industry Forum.'
+		{
+			lines: [
+				'http://stackoverflow.com/questions/8936984/uint8array-to-string-in-javascript/22373197',
+				'http://www.onicos.com/staff/iz/amuse/javascript/expert/utf.txt',
+				'Copyright (C) 1999 Masanao Izumo <iz@onicos.co.jp>'
+			],
+			sha256: '20318e840541018d1f1745eba82b3c1b806dc5be95c15adc24968b190eff94c9'
+		},
+		{
+			lines: ['Copyright 2013 vtt.js Contributors'],
+			sha256: '57764abcf6a36a9de0ed82d6a4b402e820109de5786e34e1b4de413b98953c76'
+		},
+		{
+			lines: ['Copyright (c) 2015-2016, DASH Industry Forum.'],
+			sha256: '44daeb740350b258da5c58e6b5bb0ba722a414a61a4f4d48f603aa529c569b17'
+		}
 	]
 };
 
 /**
- * The lines in which each package's bundled code says where part of it came
- * from, as read, in the order they stand in. The comments are carried whole.
- * @type {Record<string, string[]>}
+ * The comments in which each package's bundled code says where part of it
+ * came from, as read, in the order they stand in. Each is held by the lines
+ * that say it and by the SHA-256 of its text as carried.
+ * @type {Record<string, { lines: string[], sha256: string }[]>}
  */
 export const ORIGINS_READ = {
 	'hls.js': [
-		'heavily inspired from shaka-player',
-		'heavily inspired from shaka-player',
-		'from http://mp4ra.org/codecs.html',
-		'adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js',
-		'Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js',
-		'From https://github.com/darkskyapp/string-hash'
+		{
+			lines: ['heavily inspired from shaka-player'],
+			sha256: '6abad00a6a48deacff18d39215abcb4b158afc31f26067544db29755d6a4ef56'
+		},
+		{
+			lines: ['heavily inspired from shaka-player'],
+			sha256: 'ca4c022f4be631155548975756af56933eee5286ac9ca269004a3f71ff6ac0be'
+		},
+		{
+			lines: ['from http://mp4ra.org/codecs.html'],
+			sha256: '345225fdc02c87a4a5cb8dd8226daae748def23a1beaae349481e464c0bc3234'
+		},
+		{
+			lines: ['follow algorithm captured from stagefright :'],
+			sha256: '741cb454446f585f0984473748f606a00a873e42a0ca564b8ce3061cf05511ed'
+		},
+		{
+			lines: ['adapted from https://github.com/kanongil/node-m3u8parse/blob/master/attrlist.js'],
+			sha256: 'acfc245fcddfcf8d10ec00c7884db891d76bc57a42fde0889e77b4343e34595e'
+		},
+		{
+			lines: ['Source: https://github.com/mozilla/vtt.js/blob/master/dist/vtt.js'],
+			sha256: '1cd301aed2a0a31c87d2b1ef0d5dcc6ca36a5d232dbf99efb22149f3617f9cd0'
+		},
+		{
+			lines: ['From https://github.com/darkskyapp/string-hash'],
+			sha256: 'ea6d62aac5eaf194373f99aa7e190c7c890a21fe9c380a503de023e98920d186'
+		}
 	],
-	svelte: ['Adapted from https://github.com/then/is-promise/blob/master/index.js']
+	svelte: [
+		{
+			lines: ['Adapted from https://github.com/then/is-promise/blob/master/index.js'],
+			sha256: '0ef4ee9de7c11be5a06be8cb0fd4e64bb9fa553982728aa5628b1b2fd3526188'
+		}
+	]
 };
 
 /**
@@ -398,18 +439,41 @@ function carriedBefore(code, before, notice) {
 }
 
 /**
- * The comments in `code` that hold a copyright line, in order, each whole
- * and with the comment lines directly before it that give an address. With
- * each, its lines that were read: those addresses and its copyright lines.
+ * Words by which a comment speaks of a licence, whether or not it names a
+ * holder and a year.
+ */
+const LICENCE_WORDS =
+	/@license\b|@preserve\b|SPDX-License-Identifier|licensed under|all rights reserved|permission is hereby granted|redistribution/i;
+
+/**
+ * The lines by which a comment is a notice, or none: its copyright lines;
+ * failing those its lines with licence words; failing those, for a comment
+ * that has such words across lines or opens with the mark that keeps it
+ * through a minifier, its first line.
+ * @param {string} comment
+ */
+function tellingLines(comment) {
+	const lines = comment.split('\n');
+	const copyright = lines.filter((line) => COPYRIGHT_LINE.test(line));
+	if (copyright.length) return copyright.map(said);
+	const words = lines.filter((line) => LICENCE_WORDS.test(line));
+	if (words.length) return words.map(said);
+	const kept = comment.trimStart().startsWith('/*!');
+	const first = lines.map(said).find((line) => line);
+	return kept || LICENCE_WORDS.test(lines.map(said).join(' ')) ? [first ?? ''] : [];
+}
+
+/**
+ * The comments in `code` that are notices, in order: those with a copyright
+ * line, with licence words, or kept through a minifier. Each is whole, with
+ * the comment lines directly before it that give an address, and comes with
+ * its lines that were read: those addresses and its telling lines.
  * @param {string} code
  */
 export function noticesInCode(code) {
 	const comments = placedComments(code);
 	return comments.flatMap((comment, at) => {
-		const own = comment.text
-			.split('\n')
-			.filter((line) => COPYRIGHT_LINE.test(line))
-			.map(said);
+		const own = tellingLines(comment.text);
 		if (!own.length) return [];
 		const carried = carriedBefore(code, comments[at - 1], comment);
 		return [{ comment: code.slice(carried.start, comment.end), lines: [...carried.lines, ...own] }];
@@ -418,11 +482,11 @@ export function noticesInCode(code) {
 
 /**
  * A comment line that says where code came from: "adapted from", "ported
- * from", "inspired by" and the like, or a line that opens "From" or
- * "Source:" with an address.
+ * from", "inspired by", "captured from" and the like, "port of", "based on"
+ * with an address, or a line that opens "From" or "Source:" with an address.
  */
 const ORIGIN_LINE =
-	/\b(?:adapted|ported|inspired|derived|taken|borrowed|copied|forked)\s+(?:from|by)\b|^(?:from|source:)\s+https?:\/\//i;
+	/\b(?:adapted|ported|inspired|derived|taken|borrowed|copied|forked|captured)\s+(?:from|by)\b|\bport\s+of\b|\bbased\s+on\b.*https?:\/\/|^(?:from|source:)\s+https?:\/\//i;
 
 /**
  * The comments in `code` that say where code came from and are not notices
@@ -432,7 +496,7 @@ const ORIGIN_LINE =
  */
 export function originsInCode(code) {
 	return commentsIn(code)
-		.filter((comment) => !COPYRIGHT_LINE.test(comment))
+		.filter((comment) => !tellingLines(comment).length)
 		.map((comment) => ({
 			comment,
 			lines: comment
@@ -441,6 +505,37 @@ export function originsInCode(code) {
 				.filter((line) => ORIGIN_LINE.test(line))
 		}))
 		.filter(({ lines }) => lines.length);
+}
+
+/** The SHA-256 of a text, as the lists of what was read hold it. */
+export const textHash = (/** @type {string} */ text) =>
+	createHash('sha256').update(text).digest('hex');
+
+/**
+ * Throws unless the comments found in a package's code are the ones read:
+ * the same telling lines in the same order, then the same text.
+ * @param {string} name The package.
+ * @param {{ comment: string, lines: string[] }[]} found
+ * @param {{ lines: string[], sha256: string }[]} read
+ * @param {string} carries What the code does with them, for the message.
+ * @param {string} list The list that holds what was read.
+ */
+function heldToRead(name, found, read, carries, list) {
+	const lines = JSON.stringify(found.map((one) => one.lines));
+	const readLines = JSON.stringify(read.map((one) => one.lines));
+	if (lines !== readLines) {
+		throw new Error(
+			`third-party: the code of ${name} ${carries}: ${lines}, and these were read: ${readLines}. Read them, then update ${list} (scripts/third-party.mjs).`
+		);
+	}
+	found.forEach((one, at) => {
+		const now = textHash(one.comment);
+		if (now !== read[at].sha256) {
+			throw new Error(
+				`third-party: in the code of ${name}, the comment with ${JSON.stringify(one.lines)} no longer reads as it did: its SHA-256 is now ${now}, and was ${read[at].sha256}. Read it again, then update ${list} (scripts/third-party.mjs).`
+			);
+		}
+	});
 }
 
 /** A comment without its indentation, to find it again in another file. */
@@ -575,24 +670,15 @@ export function notices(record, root = process.cwd()) {
 			);
 		}
 	}
-	for (const { name, inCode } of packages) {
-		const lines = inCode.flatMap((notice) => notice.lines);
-		const read = NOTICES_READ[name] ?? [];
-		if (JSON.stringify(lines) !== JSON.stringify(read)) {
-			throw new Error(
-				`third-party: the code of ${name} carries these notices: ${JSON.stringify(lines)}, and these were read: ${JSON.stringify(read)}. Read them, then update NOTICES_READ (scripts/third-party.mjs).`
-			);
-		}
-	}
-
-	for (const { name, origins } of packages) {
-		const lines = origins.flatMap((origin) => origin.lines);
-		const read = ORIGINS_READ[name] ?? [];
-		if (JSON.stringify(lines) !== JSON.stringify(read)) {
-			throw new Error(
-				`third-party: the code of ${name} says where code came from in these lines: ${JSON.stringify(lines)}, and these were read: ${JSON.stringify(read)}. Read them, then update ORIGINS_READ (scripts/third-party.mjs).`
-			);
-		}
+	for (const { name, inCode, origins } of packages) {
+		heldToRead(name, inCode, NOTICES_READ[name] ?? [], 'carries these notices', 'NOTICES_READ');
+		heldToRead(
+			name,
+			origins,
+			ORIGINS_READ[name] ?? [],
+			'says where code came from in these lines',
+			'ORIGINS_READ'
+		);
 	}
 
 	const sections = packages.map(

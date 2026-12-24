@@ -21,7 +21,8 @@ import {
 	ORIGINS_READ,
 	REVIEWED,
 	noticesInCode,
-	originsInCode
+	originsInCode,
+	textHash
 } from '../../scripts/third-party.mjs';
 
 const ROOT = resolve(__dirname, '../..');
@@ -105,7 +106,13 @@ describe('the third-party notices', () => {
 
 	it('carry the notices that stand in the installed hls.js’s code, word for word', () => {
 		const found = noticesInCode(readFileSync(join(HLS, 'dist/hls.mjs'), 'utf-8'));
-		expect(found.flatMap(({ lines }) => lines)).toEqual(NOTICES_READ['hls.js']);
+		expect(found.map(({ lines }) => lines)).toEqual(
+			NOTICES_READ['hls.js'].map(({ lines }) => lines)
+		);
+		// Each is the text that was read, to the byte.
+		expect(found.map(({ comment }) => textHash(comment))).toEqual(
+			NOTICES_READ['hls.js'].map(({ sha256 }) => sha256)
+		);
 		for (const { comment } of found) expect(NOTICES).toContain(comment);
 		expect(NOTICES).toContain('Copyright (c) 2015-2016, DASH Industry Forum.');
 		expect(NOTICES).toContain(
@@ -134,11 +141,17 @@ describe('the third-party notices', () => {
 		// hls.js: each comment as its bundled file has it, under the file of its source that holds it.
 		const hls = `hls.js ${installed(HLS).version}`;
 		const found = originsInCode(readFileSync(join(HLS, 'dist/hls.mjs'), 'utf-8'));
-		expect(found.flatMap(({ lines }) => lines)).toEqual(ORIGINS_READ['hls.js']);
+		expect(found.map(({ lines }) => lines)).toEqual(
+			ORIGINS_READ['hls.js'].map(({ lines }) => lines)
+		);
+		expect(found.map(({ comment }) => textHash(comment))).toEqual(
+			ORIGINS_READ['hls.js'].map(({ sha256 }) => sha256)
+		);
 		const files = [
 			'src/utils/ewma.ts',
 			'src/utils/ewma-bandwidth-estimator.ts',
 			'src/utils/codecs.ts',
+			'src/controller/abr-controller.ts',
 			'src/utils/attr-list.ts',
 			'src/utils/vttparser.ts',
 			'src/utils/hash.ts'
@@ -152,7 +165,8 @@ describe('the third-party notices', () => {
 		const utils = 'src/internal/shared/utils.js';
 		const [remark, ...others] = originsInCode(readFileSync(join(SVELTE, utils), 'utf-8'));
 		expect(others).toEqual([]);
-		expect(remark.lines).toEqual(ORIGINS_READ.svelte);
+		expect(remark.lines).toEqual(ORIGINS_READ.svelte[0].lines);
+		expect(textHash(remark.comment)).toBe(ORIGINS_READ.svelte[0].sha256);
 		expect(last).toContain(`svelte ${installed(SVELTE).version}, ${utils}:\n\n${remark.comment}\n`);
 
 		// As many as were read, and no more.
