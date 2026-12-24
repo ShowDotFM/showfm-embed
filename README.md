@@ -396,7 +396,7 @@ How it behaves:
 
 - `link` is the booking page's address (`https://book.show.fm/your-show/guest-interview`) or its last two parts.
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
-- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 40 kB gzipped). A page with no booking element loads none of it.
+- The form's code loads the first time one is on the page (a chunk next to `v1.js`, about 41 kB gzipped). A page with no booking element loads none of it.
 - With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
 
 What the guest does:
@@ -433,7 +433,10 @@ Every state links to the booking page ("Open the booking page"), so a guest alwa
 - A request is sent once. If the answer does not arrive, the form asks again with the same request, three times over ten seconds, and says "Still checking that your request arrived". Nothing can be edited meanwhile. If it still does not know, it says so and the submit button becomes "Check again", which takes the keyboard focus and sends the same request again, exactly as it was first sent.
 - A form taken out of the page while a request is unanswered carries on: it asks again in the same way, and an accepted request with a page on the form's own site still takes the visitor there.
 - When the host refuses a request, the form says why, once, above the submit button, and keeps what the guest typed. When the refusal names fields, each is marked with its own message and the first takes focus.
-- A link that requires a check before a request shows "The security check could not load", with the link to the booking page.
+- A link can ask for a check before a request. At the press of submit the form then loads the booking host's check page in a frame, out of sight, and sends the request with what the check gives it. Each send of a request has a check of its own.
+- When the check needs the visitor, the frame is shown above the submit button (320 by 110 px, or as wide as a narrow form allows) and the form says "Please complete the security check to send your request."
+- When the check page has not started within 10 seconds, or reports that it failed: a link that requires the check sends nothing and shows "The security check could not load", with the link to the booking page and its address in full; a link that only asks for the check sends the request without it.
+- Inside a sandboxed frame the check needs `allow-same-origin` (with `allow-scripts` and `allow-forms`). Without it the check page cannot answer the form, and the 10 second rule above applies.
 - "This booking form is out of date" shows when the booking host no longer accepts this version of the form. A newer version of the package, or of a cached `v1.js`, clears it.
 
 | Attribute | Values                              | Default                | What it does                                             |
@@ -513,7 +516,7 @@ It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` o
 
 ### Content Security Policy
 
-A page with a Content Security Policy needs the booking host (`https://book.show.fm`) in `connect-src`, for the form's and the message's requests, and in `frame-src`, for a check that the booking host can show before a request. The show's cover loads from its own address, which `img-src` must allow; without it the form shows the show's initial.
+A page with a Content Security Policy needs the booking host (`https://book.show.fm`) in `connect-src`, for the form's and the message's requests, and in `frame-src`, for the check page a link can ask for before a request. Without `frame-src` the check page does not load, and the form does what it does when the check page has not started. The show's cover loads from its own address, which `img-src` must allow; without it the form shows the show's initial.
 
 ## Styling hooks
 
@@ -662,7 +665,7 @@ The constants are exported as `PLAYER_MIN_HEIGHTS` and `IFRAME_HEIGHTS`. CI meas
 
 The player, the list, the play button, the mini-player and the transcript set no cookies. They use no storage, with one exception: a video's Captions button remembers the viewer's choice, at their press, in the page's `localStorage` (`showfm.captions`, `on` or `off`). Inside the iframe, that is show.fm's origin. A video's poster loads with the player; its playlist and segments load only when the viewer presses play. The transcript fetches the episode's WebVTT from show.fm's media host. The transcript reader also loads the speakers' photos from the addresses in the episode's credits; with `speaker-photos="off"` it loads none. They request episode data from the show.fm API, and the audio only loads when the listener presses play (`preload="none"`). With `load="click"` an element requests nothing at all until the visitor presses it.
 
-The booking form and its thank-you message set no cookies either. The form stores one thing: the visitor's choice of the 12 or 24 hour clock, at their press on that switch, in the page's `localStorage` (`showfm:booking-time-format`, `12h` or `24h`). A visitor who never presses it stores nothing. The thank-you message reads that choice and stores nothing. The form requests the link, its days and its times from the booking host (`book.show.fm`), and the show's cover from its own address. What the visitor types stays in the page until they send the request; then it goes from their browser to the booking host, with the page's origin. The thank-you message sends the booking host the reference from the page's address, and takes it out of the address. Both send no referrer: not with a request to the booking host, not for the cover, and not from a link. Neither event carries anything about the visitor.
+The booking form and its thank-you message set no cookies either. The form stores one thing: the visitor's choice of the 12 or 24 hour clock, at their press on that switch, in the page's `localStorage` (`showfm:booking-time-format`, `12h` or `24h`). A visitor who never presses it stores nothing. The thank-you message reads that choice and stores nothing. The form requests the link, its days and its times from the booking host (`book.show.fm`), and the show's cover from its own address. What the visitor types stays in the page until they send the request; then it goes from their browser to the booking host, with the page's origin. The thank-you message sends the booking host the reference from the page's address, and takes it out of the address. When a link asks for a check before a request, the form loads the booking host's check page in a frame at the press of submit, and gives it the link and the page's origin; that page is the booking host's own and runs the check. Both send no referrer: not with a request to the booking host, not for the cover, not for the check page, and not from a link. Neither event carries anything about the visitor.
 
 ## Origin
 

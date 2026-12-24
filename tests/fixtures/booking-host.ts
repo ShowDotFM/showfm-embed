@@ -39,6 +39,21 @@ export const accepted = (redirect: string | null = null, failures = 0): Answer =
 	}
 });
 
+/**
+ * One thing the stand-in check page does (browser tests). `say` posts one of
+ * the check's messages to the page that framed it; `press` shows a button
+ * with that name and goes on when it is pressed; `post` posts anything, to
+ * any origin. `after` waits that many ms first.
+ */
+export type CheckStep =
+	| { say: 'ready' | 'interactive' | 'error' | 'expired'; after?: number }
+	| { say: 'token'; token?: string; after?: number }
+	| { press: string; after?: number }
+	| { post: unknown; to?: string; after?: number };
+
+/** The token the stand-in check page gives on its nth load: as long as a real one. */
+export const checkTokenOf = (load: number) => `check-${load}-`.padEnd(837, 'aZ09_-');
+
 export interface BookingMock {
 	/** The link read's data. */
 	data: BookingLinkData;
@@ -58,6 +73,10 @@ export interface BookingMock {
 	requests: string[];
 	/** The body of every request sent. */
 	sent: BookingRequestBody[];
+	/** What the stand-in check page does on each load. By default it says `ready`, then gives a token. */
+	check?: CheckStep[];
+	/** The address of every check page that was loaded (browser tests). */
+	checks: string[];
 	/** Requests to hosts the test did not mock (browser tests). */
 	unexpected: string[];
 	/** Every request to the booking host or for an image that named the page it came from (browser tests). */
@@ -85,6 +104,7 @@ export function bookingMock(overrides: Partial<BookingMock> = {}): BookingMock {
 		submit: [accepted()],
 		requests: [],
 		sent: [],
+		checks: [],
 		unexpected: [],
 		referrers: [],
 		...overrides

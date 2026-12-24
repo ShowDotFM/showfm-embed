@@ -24,6 +24,7 @@ import {
 	bookingFormPage,
 	bookingMock,
 	bookingTag,
+	checkTokenOf,
 	linkData,
 	openDays,
 	refusal,
@@ -778,6 +779,13 @@ interface State {
 	link?: string;
 }
 
+/** A link that asks for the check before a request (`observe`), or requires it (`enforce`). */
+function checking(required: boolean, overrides: Partial<BookingMock> = {}) {
+	const mock = bookingMock(overrides);
+	mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required } };
+	return mock;
+}
+
 const refusedWith = (submit: BookingMock['submit']) => async (form: Locator) => {
 	void submit;
 	await toDetails(form);
@@ -967,14 +975,26 @@ const STATES: Record<string, State> = {
 			).toBeVisible()
 	},
 	'check could not load': {
-		mock: () => {
-			const mock = bookingMock();
-			mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required: true } };
-			return mock;
-		},
+		mock: () => checking(true, { check: [{ say: 'error' }] }),
 		reach: async (form) => {
 			await refusedWith([])(form);
 			await expect(form.getByRole('alert')).toContainText('The security check could not load.');
+			await expect(form.getByText(PAGE_URL, { exact: true })).toBeVisible();
+		}
+	},
+	'the check needs the visitor': {
+		mock: () =>
+			checking(true, {
+				check: [{ say: 'ready' }, { say: 'interactive' }, { press: 'I am human' }, { say: 'token' }]
+			}),
+		reach: async (form) => {
+			await refusedWith([])(form);
+			await expect(
+				form.getByRole('status').filter({ hasText: 'Please complete the security check' })
+			).toBeVisible();
+			await expect(
+				form.frameLocator('iframe').getByRole('button', { name: 'I am human' })
+			).toBeVisible();
 		}
 	},
 	'upgrade required': {
@@ -1774,6 +1794,413 @@ test('a change of language asks for the legal tick again, in the new language, a
 	expect(mock.sent).toHaveLength(1);
 	expect(mock.sent[0].legal_acceptance.terms_accepted).toBe(true);
 	expect(mock.sent[0].start_time).toBe('2026-12-26T09:00:00.000Z');
+});
+
+// ── The check before a request ────────────────────────────────────────
+// The check page here is the harness's stand-in (booking-harness.ts): the
+// booking host's own page and its widget are never loaded.
+test.describe('the check before a request is sent', () => {
+	const COULD_NOT = 'The security check could not load. Please use the booking page instead.';
+	const PROMPT = 'Please complete the security check to send your request.';
+	const checkFrame = (form: Scope) => form.locator('iframe');
+	const inCheck = (form: Scope) => form.frameLocator('iframe');
+	/** Presses a button of the check page that is out of sight, as its own script would go on. */
+	const goOn = (form: Scope, name: string) =>
+		inCheck(form).getByRole('button', { name }).dispatchEvent('click');
+	const sentHeading = (form: Scope) => form.getByRole('heading', { name: 'Booking Request Sent!' });
+
+	async function pressed(page: Page, mock: BookingMock, options: Open = {}) {
+		const form = await open(page, { mock, ...options });
+		await toDetails(form);
+		await fill(form);
+		await send(form);
+		return form;
+	}
+
+	test('runs out of sight and its token goes with the request', async ({ page }) => {
+		const mock = checking(true, {
+			check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+		});
+		const form = await pressed(page, mock);
+		const frame = checkFrame(form);
+		await expect(frame).toHaveCount(1);
+		await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+
+		// The check page is the booking host's, for this link and this page.
+		expect(mock.checks).toHaveLength(1);
+		const asked = new URL(mock.checks[0]);
+		expect(asked.origin + asked.pathname).toBe(`${BOOKING_ORIGIN}/embed/check`);
+		expect(Object.fromEntries(asked.searchParams)).toEqual({
+			link: 'test-signal/guest-interview',
+			origin: PAGE_ORIGIN,
+			contract: '1'
+		});
+		await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
+		await expect(frame).toHaveAttribute('title', 'Security check');
+		await expect(frame).not.toHaveAttribute('sandbox');
+
+		// Out of the visitor's way: nothing to see, to press or to tab into.
+		await expect(frame).toHaveAttribute('inert', '');
+		const look = await frame.evaluate((element) => {
+			const style = getComputedStyle(element);
+			const box = element.getBoundingClientRect();
+			return {
+				width: box.width,
+				height: box.height,
+				opacity: style.opacity,
+				pointer: style.pointerEvents,
+				position: style.position
+			};
+		});
+		expect(look).toEqual({
+			width: 1,
+			height: 1,
+			opacity: '0',
+			pointer: 'none',
+			position: 'absolute'
+		});
+		// The form waits as for any send and says nothing new.
+		await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+		await expect(form.locator('.fd-error')).toHaveText('');
+		await expect(form.getByText(PROMPT)).toHaveCount(0);
+		expect(mock.sent).toEqual([]);
+		await expectNoAxeViolations(page);
+		await expectNoSidewaysScroll(page);
+
+		await goOn(form, 'Go on');
+		await expect(sentHeading(form)).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		expect(mock.sent[0].check_token).toHaveLength(837);
+		await expect(frame).toHaveCount(0);
+		expect(mock.checks).toHaveLength(1);
+	});
+
+	test('a link that does not ask for the check loads no check page', async ({ page }) => {
+		const mock = bookingMock();
+		const form = await pressed(page, mock);
+		await expect(sentHeading(form)).toBeVisible();
+		expect(mock.checks).toEqual([]);
+		expect('check_token' in mock.sent[0]).toBe(false);
+	});
+
+	for (const viewport of [1280, 360, 320]) {
+		test(`shows the check when it needs the visitor, and sends once they have passed it, ${viewport}px`, async ({
+			page
+		}) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { say: 'interactive' }, { press: 'I am human' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock, { viewport });
+			const frame = checkFrame(form);
+			const told = form.getByRole('status').filter({ hasText: PROMPT });
+			await expect(told).toHaveCount(1);
+			await expect(told).toBeVisible();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await expect(frame).toBeVisible();
+			await expect(frame).not.toHaveAttribute('inert');
+			await expect(frame).toHaveCSS('opacity', '1');
+			await expect(frame).toHaveCSS('pointer-events', 'auto');
+			const box = (await frame.boundingBox())!;
+			expect(box.height).toBe(110);
+			// 320 wide where there is room. On a narrow form it takes the form's
+			// side padding too, from one edge of the card to the other.
+			const card = await cardBox(form);
+			expect(box.width).toBe({ 1280: 320, 360: 320, 320: 288 }[viewport]);
+			expect(box.x).toBeGreaterThanOrEqual(card.x);
+			expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+			if (viewport !== 1280) {
+				expect(box.x - card.x).toBeCloseTo(card.x + card.width - box.x - box.width, 0);
+			}
+			// From 336px of page the stand-in check page (304px, as the real one asks) is all in view.
+			if (viewport !== 320) {
+				const inner = await inCheck(form)
+					.locator('html')
+					.evaluate((html) => html.scrollWidth - html.clientWidth);
+				expect(inner).toBe(0);
+			}
+			// The frame sits between the line that says so and the button.
+			const order = await form
+				.locator('.fd-foot')
+				.evaluate((foot) => [...foot.children].map((child) => child.className.split(' ')[0]));
+			expect(order).toEqual(['fd-error', 'fd-check', 'fd-submit']);
+			expect(mock.sent).toEqual([]);
+			await expectNoAxeViolations(page);
+			await expectNoSidewaysScroll(page);
+
+			await inCheck(form).getByRole('button', { name: 'I am human' }).click();
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent).toHaveLength(1);
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+			await expect(frame).toHaveCount(0);
+			// One check page, loaded once: showing it did not load it again.
+			expect(mock.checks).toHaveLength(1);
+		});
+	}
+
+	test('a visitor with a keyboard alone reaches the check and passes it', async ({
+		page,
+		browserName
+	}) => {
+		const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+		const mock = checking(true, {
+			check: [{ say: 'ready' }, { say: 'interactive' }, { press: 'I am human' }, { say: 'token' }]
+		});
+		const form = await open(page, { mock });
+		await toDetails(form);
+		await fill(form);
+		// Enter in a field sends the form; the focus stays where it was.
+		await form.getByRole('textbox', { name: 'Email' }).first().press('Enter');
+		const human = inCheck(form).getByRole('button', { name: 'I am human' });
+		await expect(human).toBeVisible();
+		let reached = false;
+		for (let presses = 0; presses < 40 && !reached; presses++) {
+			await page.keyboard.press(tab);
+			reached = await human.evaluate((button) => document.activeElement === button);
+		}
+		expect(reached).toBe(true);
+		await page.keyboard.press('Enter');
+		await expect(sentHeading(form)).toBeVisible();
+		expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+	});
+
+	test.describe('a link that only asks for the check', () => {
+		test('sends the request without a token when the check page reports an error', async ({
+			page
+		}) => {
+			const mock = checking(false, { check: [{ say: 'ready' }, { say: 'error' }] });
+			const form = await pressed(page, mock);
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.checks).toHaveLength(1);
+			expect(mock.sent).toHaveLength(1);
+			expect('check_token' in mock.sent[0]).toBe(false);
+		});
+
+		test('sends the request without a token when the check page is not ready in 10 seconds, and not before', async ({
+			page
+		}) => {
+			const mock = checking(false, { check: [] });
+			const form = await pressed(page, mock);
+			await expect(checkFrame(form)).toHaveCount(1);
+			await page.clock.fastForward(9_500);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			expect(mock.sent).toEqual([]);
+			await page.clock.fastForward(600);
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent).toHaveLength(1);
+			expect('check_token' in mock.sent[0]).toBe(false);
+		});
+	});
+
+	test.describe('a link that requires the check', () => {
+		async function couldNotLoad(form: Scope, mock: BookingMock) {
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			const link = form.getByRole('link', { name: 'Open the booking page' });
+			await expect(link).toBeVisible();
+			await expect(link).toHaveAttribute('href', PAGE_URL);
+			await expect(form.getByText(PAGE_URL, { exact: true })).toBeVisible();
+			await expect(checkFrame(form)).toHaveCount(0);
+			await expect(form.getByRole('textbox')).toHaveCount(0);
+			expect(mock.sent).toEqual([]);
+		}
+
+		test('sends nothing and shows the message and the link when the check page reports an error', async ({
+			page
+		}) => {
+			const mock = checking(true, { check: [{ say: 'ready' }, { say: 'error' }] });
+			const form = await pressed(page, mock);
+			await couldNotLoad(form, mock);
+			await expectNoAxeViolations(page);
+		});
+
+		test('sends nothing and shows the message and the link when the check page is not ready in 10 seconds, and not before', async ({
+			page
+		}) => {
+			const mock = checking(true, { check: [] });
+			const form = await pressed(page, mock);
+			await expect(checkFrame(form)).toHaveCount(1);
+			await page.clock.fastForward(9_500);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await page.clock.fastForward(600);
+			await couldNotLoad(form, mock);
+		});
+
+		test('waits past 10 seconds once the check page is ready', async ({ page }) => {
+			const mock = checking(true, {
+				check: [{ say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+			});
+			const form = await pressed(page, mock);
+			await expect(inCheck(form).getByRole('button', { name: 'Go on' })).toBeAttached();
+			await page.clock.fastForward(60_000);
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await goOn(form, 'Go on');
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+	});
+
+	test('a message that is not the check page’s changes nothing, before it is ready and after', async ({
+		page
+	}) => {
+		const noise: string[] = [];
+		page.on('console', (message) => {
+			if (message.type() === 'error' || message.type() === 'warning') noise.push(message.text());
+		});
+		page.on('pageerror', (error) => noise.push(String(error)));
+		const mock = checking(true, {
+			check: [{ press: 'Start' }, { say: 'ready' }, { press: 'Go on' }, { say: 'token' }]
+		});
+		const HEAR =
+			'<script>window.messages=[];addEventListener("message",(event)=>window.messages.push(event.origin+" "+JSON.stringify(event.data)))</script>';
+		const form = await pressed(page, mock, { head: LISTEN + HEAR });
+		const frame = checkFrame(form);
+		await expect(inCheck(form).getByRole('button', { name: 'Start' })).toBeAttached();
+
+		/** Messages from the page itself, and from another frame of the booking host's. */
+		const foreign = async (round: number) => {
+			await page.evaluate(
+				([origin, round]) => {
+					window.postMessage({ type: 'PassClientScriptReady' }, '*');
+					for (const type of ['ready', 'interactive', 'token', 'error']) {
+						window.postMessage(
+							{ source: 'showfm-check', contract: 1, type, token: 'from-the-page' },
+							'*'
+						);
+					}
+					const other = document.createElement('iframe');
+					other.title = 'Another frame';
+					other.referrerPolicy = 'no-referrer';
+					other.src = `${origin}/embed/other?round=${round}`;
+					document.body.append(other);
+				},
+				[BOOKING_ORIGIN, round] as const
+			);
+			// Wait until the page has heard all of them.
+			await page.waitForFunction(
+				(count) =>
+					(window as unknown as { messages: string[] }).messages.filter((message) =>
+						message.includes('from-another-frame')
+					).length >= count,
+				round * 4
+			);
+		};
+		const untouched = async () => {
+			await expect(frame).toHaveCount(1);
+			await expect(frame).toHaveAttribute('inert', '');
+			await expect(frame).toHaveCSS('opacity', '0');
+			await expect(form.getByRole('button', { name: 'Scheduling...' })).toBeDisabled();
+			await expect(form.getByRole('alert')).toHaveCount(0);
+			await expect(form.locator('.fd-error')).toHaveText('');
+			await expect(form.getByText(PROMPT)).toHaveCount(0);
+			expect(mock.sent).toEqual([]);
+		};
+
+		await foreign(1);
+		await untouched();
+		await goOn(form, 'Start');
+		await foreign(2);
+		await untouched();
+		// The check page did say it was ready: the wait for its token has no end.
+		await page.clock.fastForward(30_000);
+		await untouched();
+
+		await goOn(form, 'Go on');
+		await expect(sentHeading(form)).toBeVisible();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		expect(noise).toEqual([]);
+	});
+
+	test('"ready" from elsewhere does not count: the check page still has 10 seconds', async ({
+		page
+	}) => {
+		const mock = checking(true, { check: [] });
+		const form = await pressed(page, mock);
+		await expect(checkFrame(form)).toHaveCount(1);
+		await page.evaluate((origin) => {
+			window.postMessage({ source: 'showfm-check', contract: 1, type: 'ready' }, '*');
+			const other = document.createElement('iframe');
+			other.title = 'Another frame';
+			other.referrerPolicy = 'no-referrer';
+			other.src = `${origin}/embed/other`;
+			document.body.append(other);
+		}, BOOKING_ORIGIN);
+		await expect(page.frameLocator('iframe[title="Another frame"]').locator('body')).toBeAttached();
+		await page.clock.fastForward(10_100);
+		await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+		expect(mock.sent).toEqual([]);
+	});
+
+	test('each send of an unanswered request has a check of its own and a fresh token, under one key', async ({
+		page
+	}) => {
+		const mock = checking(true, { submit: ['drop', accepted()] });
+		const form = await pressed(page, mock);
+		await expect.poll(() => mock.sent.length).toBe(1);
+		await page.clock.fastForward(1_000);
+		await expect(sentHeading(form)).toBeVisible();
+		expect(mock.checks).toHaveLength(2);
+		expect(mock.sent.map((body) => body.check_token)).toEqual([checkTokenOf(1), checkTokenOf(2)]);
+		expect(mock.sent[1].idempotency_key).toBe(mock.sent[0].idempotency_key);
+	});
+
+	test.describe('a form in a frame of the page', () => {
+		async function framed(page: Page, mock: BookingMock, sandbox: string) {
+			mocks.push(mock);
+			await page.setViewportSize({ width: 1280, height: 1000 });
+			await serveBooking(
+				page,
+				`<iframe class="outer" src="/inner" title="Booking" sandbox="${sandbox}" style="width:100%;height:900px;border:0"></iframe>`,
+				mock,
+				{ pages: { '/inner': bookingTag() } }
+			);
+			const form = page.frameLocator('iframe.outer').locator('showfm-booking');
+			await toDetails(form);
+			await fill(form);
+			await send(form);
+			return form;
+		}
+
+		test('with an origin of its own, the check runs as on any page', async ({ page }) => {
+			const mock = checking(true);
+			const form = await framed(page, mock, 'allow-scripts allow-same-origin allow-forms');
+			await expect(sentHeading(form)).toBeVisible();
+			expect(new URL(mock.checks[0]).searchParams.get('origin')).toBe(PAGE_ORIGIN);
+			expect(mock.sent[0].check_token).toBe(checkTokenOf(1));
+		});
+
+		test('with no origin of its own, a link that requires the check shows the message, the link and the address', async ({
+			page
+		}) => {
+			const mock = checking(true);
+			const form = await framed(page, mock, 'allow-scripts allow-forms');
+			await expect(checkFrame(form)).toHaveCount(1);
+			await expect.poll(() => mock.checks.length).toBe(1);
+			expect(new URL(mock.checks[0]).searchParams.get('origin')).toBe('null');
+			await page.clock.fastForward(10_100);
+			await expect(form.getByRole('alert')).toHaveText(COULD_NOT);
+			await expect(form.getByRole('link', { name: 'Open the booking page' })).toHaveAttribute(
+				'href',
+				PAGE_URL
+			);
+			await expect(form.getByText(PAGE_URL, { exact: true })).toBeVisible();
+			expect(mock.sent).toEqual([]);
+		});
+
+		test('with no origin of its own, a link that only asks for the check takes the request without a token', async ({
+			page
+		}) => {
+			const mock = checking(false);
+			const form = await framed(page, mock, 'allow-scripts allow-forms');
+			await expect.poll(() => mock.checks.length).toBe(1);
+			await page.clock.fastForward(10_100);
+			await expect(sentHeading(form)).toBeVisible();
+			expect(mock.sent).toHaveLength(1);
+			expect('check_token' in mock.sent[0]).toBe(false);
+		});
+	});
 });
 
 test.describe('sends no referrer', () => {

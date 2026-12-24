@@ -103,6 +103,30 @@ const guestRow = () => {
 	return guestRows()[0];
 };
 
+/** A link that asks for the check before a request, or requires it. */
+function checking(required: boolean, submit: BookingMock['submit'] = [accepted()]) {
+	const mock = bookingMock({ submit });
+	mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required } };
+	return mock;
+}
+/** The frame the form puts the check page in, once it is drawn. */
+const checkFrame = () =>
+	waitFor(() => {
+		const frame = document.querySelector<HTMLIFrameElement>('iframe');
+		expect(frame).not.toBeNull();
+		return frame!;
+	});
+/** A message as the page hears it from the check page in `frame`. */
+function checkSays(frame: HTMLIFrameElement, type: string, more: object = {}) {
+	window.dispatchEvent(
+		new MessageEvent('message', {
+			data: { source: 'showfm-check', contract: 1, type, ...more },
+			origin: BOOKING_ORIGIN,
+			source: frame.contentWindow
+		})
+	);
+}
+
 /** Waits for the form's alert to say `sentence`: a state of the whole form, or a warning after a request. */
 const alertSays = (sentence: string) =>
 	waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(sentence));
@@ -1353,15 +1377,16 @@ describe('whole-form states', () => {
 		expect(await axe(container)).toHaveNoViolations();
 	});
 
-	it('shows the "check could not load" state for a link that requires a check the form cannot run', async () => {
-		const mock = bookingMock();
-		mock.data = { ...mock.data, check: { ...mock.data.check, request: true, required: true } };
-		const { container } = await toDetails(mock);
+	it('shows the "check could not load" state, with the booking page’s address in full, when a check the link requires fails', async () => {
+		const { container } = await toDetails(checking(true));
 		await fill();
 		await send();
+		checkSays(await checkFrame(), 'error');
 		await alertSays('The security check could not load. Please use the booking page instead.');
 		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
-		expect(mock.sent).toEqual([]);
+		expect(screen.getByText(PAGE_URL)).toBeInTheDocument();
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(document.querySelector('iframe')).toBeNull();
 		expect(await axe(container)).toHaveNoViolations();
 	});
 
@@ -1800,5 +1825,141 @@ describe('fresher data for the same link', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: '9:30 AM' }));
 		expect(screen.queryByText(TAKEN)).toBeNull();
 		expect(screen.getByRole('button', { name: 'Confirm 9:30 AM' })).toBeInTheDocument();
+	});
+});
+
+describe('the check before a request is sent', () => {
+	// jsdom loads no frame, so there is nothing in one to look at: the frame
+	// itself is checked here, and its page in tests/browser/booking.spec.ts.
+	const FRAMES_APART = { iframes: false };
+
+	it('draws no frame for a link that does not ask for the check', async () => {
+		const mock = bookingMock({ submit: ['pending'] });
+		await toDetails(mock);
+		await fill();
+		await send();
+		await waitFor(() => expect(mock.sent).toHaveLength(1));
+		expect(document.querySelector('iframe')).toBeNull();
+	});
+
+	it('puts the check page in a frame out of the visitor’s way, and sends the request with its token', async () => {
+		const mock = checking(true);
+		const { container } = await toDetails(mock);
+		await fill();
+		expect(document.querySelector('iframe')).toBeNull();
+		await send();
+		const frame = await checkFrame();
+		expect(document.querySelectorAll('iframe')).toHaveLength(1);
+		expect(frame).toHaveAttribute('title', 'Security check');
+		expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
+		expect(frame.inert).toBe(true);
+		expect(frame).not.toHaveAttribute('sandbox');
+		expect(frame.parentElement).not.toHaveAttribute('data-shown');
+		const src = new URL(frame.src);
+		expect(src.origin + src.pathname).toBe(`${BOOKING_ORIGIN}/embed/check`);
+		expect(Object.fromEntries(src.searchParams)).toEqual({
+			link: 'test-signal/guest-interview',
+			origin: location.origin,
+			contract: '1'
+		});
+		// The form waits, as for any send, and says nothing new.
+		expect(screen.getByRole('button', { name: BOOKING_EN.submitting })).toBeDisabled();
+		expect(requestLine().textContent?.trim()).toBe('');
+		expect(mock.sent).toEqual([]);
+		expect(await axe(container, FRAMES_APART)).toHaveNoViolations();
+
+		checkSays(frame, 'ready');
+		checkSays(frame, 'token', { token: 'tok-1' });
+		expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+		expect(mock.sent).toHaveLength(1);
+		expect(mock.sent[0].check_token).toBe('tok-1');
+		expect(document.querySelector('iframe')).toBeNull();
+	});
+
+	it('shows the frame and says so when the check needs the visitor', async () => {
+		const mock = checking(true);
+		const { container } = await toDetails(mock);
+		await fill();
+		await send();
+		const frame = await checkFrame();
+		checkSays(frame, 'ready');
+		checkSays(frame, 'interactive');
+		await formSays('Please complete the security check to send your request.');
+		expect(frame.inert).toBe(false);
+		expect(frame.parentElement).toHaveAttribute('data-shown');
+		expect(requestLine()).toHaveAttribute('data-wait');
+		// It is the same frame: the check page is not loaded again.
+		expect(document.querySelector('iframe')).toBe(frame);
+		// The frame sits between the line that says so and the button.
+		const foot = requestLine().parentElement!;
+		expect([...foot.children].map((child) => child.className.split(' ')[0])).toEqual([
+			'fd-error',
+			'fd-check',
+			'fd-submit'
+		]);
+		expect(mock.sent).toEqual([]);
+		expect(await axe(container, FRAMES_APART)).toHaveNoViolations();
+
+		checkSays(frame, 'token', { token: 'solved' });
+		expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+		expect(mock.sent[0].check_token).toBe('solved');
+	});
+
+	it.each([
+		['de', 'Sicherheitsprüfung', BOOKING_DE.checkPrompt],
+		['fr', 'Contrôle de sécurité', BOOKING_FR.checkPrompt]
+	])('names the frame and asks in the form’s language: %s', async (lang, title, prompt) => {
+		const { rerender } = await toDetails(checking(true));
+		await fill();
+		await send();
+		const frame = await checkFrame();
+		await rerender({ lang });
+		expect(frame).toHaveAttribute('title', title);
+		checkSays(frame, 'interactive');
+		await waitFor(() => expect(requestLine()).toHaveTextContent(prompt));
+		expect(document.querySelector('iframe')).toBe(frame);
+	});
+
+	it('sends the request without a token when a check the link only asks for fails', async () => {
+		const mock = checking(false);
+		await toDetails(mock);
+		await fill();
+		await send();
+		checkSays(await checkFrame(), 'error');
+		expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+		expect(mock.sent).toHaveLength(1);
+		expect('check_token' in mock.sent[0]).toBe(false);
+		expect(document.querySelector('iframe')).toBeNull();
+	});
+
+	it('draws a new frame for each send of an unanswered request', async () => {
+		const mock = checking(true, ['drop', accepted()]);
+		await toDetails(mock);
+		await fill();
+		await send();
+		const first = await checkFrame();
+		checkSays(first, 'token', { token: 'tok-1' });
+		await waitFor(() => expect(mock.sent).toHaveLength(1));
+		const second = await waitFor(() => {
+			const frame = document.querySelector<HTMLIFrameElement>('iframe');
+			expect(frame).not.toBeNull();
+			expect(frame).not.toBe(first);
+			return frame!;
+		});
+		checkSays(second, 'token', { token: 'tok-2' });
+		expect(await screen.findByText('Booking Request Sent!')).toBeInTheDocument();
+		expect(mock.sent.map((body) => body.check_token)).toEqual(['tok-1', 'tok-2']);
+	});
+
+	it('ends the check when the form is taken out of the page', async () => {
+		const mock = checking(false);
+		const { unmount } = await toDetails(mock);
+		await fill();
+		await send();
+		checkSays(await checkFrame(), 'ready');
+		unmount();
+		// A link that only asks for the check: the request goes without a token.
+		await waitFor(() => expect(mock.sent).toHaveLength(1));
+		expect('check_token' in mock.sent[0]).toBe(false);
 	});
 });

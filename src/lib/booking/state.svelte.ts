@@ -16,7 +16,9 @@
  */
 import { untrack } from 'svelte';
 import { formatString, type Language } from '../strings.js';
+import { checkAddress, watchCheck } from './check.js';
 import {
+	bookingOrigin,
 	bookingPageUrl,
 	createBookingClient,
 	createSubmitter,
@@ -113,8 +115,13 @@ export interface BookingOptions {
 	onRequested?: (detail: BookingRequestedDetail) => void;
 	/** Leaves the page for the host's own. Replaced in tests. */
 	navigate?: (url: string) => void;
-	/** A token for each send of a request. Null sends it without one. */
+	/**
+	 * A token for each send of a request, in place of the form's own check.
+	 * Null sends it without one.
+	 */
 	token?: () => Promise<string | null>;
+	/** How long the check page has to say it has started, for tests. */
+	checkWait?: number;
 	/** The waits before an unanswered request is sent again, for tests. */
 	resendDelays?: readonly number[];
 }
@@ -442,9 +449,42 @@ export function createBooking(options: BookingOptions) {
 		});
 	});
 
+	// ── The check ─────────────────────────────────────────────────────────
+	// A link can ask for a check before each send. The check is a page of
+	// the booking host's in a frame the form draws while `check` is set; it
+	// stays out of sight unless it needs the visitor. A link that requires
+	// the check sends nothing without its token; one that only asks for it
+	// sends the request all the same.
+	let check = $state<{ src: string; shown: boolean } | null>(null);
+	let checkFrame: HTMLIFrameElement | null = null;
+	let stopCheck = () => {};
+	async function checkToken(): Promise<string | null> {
+		const { check: about, show, link } = sent!.data;
+		if (!about.request && !about.required) return null;
+		const origin = bookingOrigin(hostOf());
+		const src = checkAddress(about.url, origin, `${show.slug}/${link.slug}`, window.origin);
+		let token: string | null = null;
+		if (src) {
+			const run = watchCheck({
+				origin,
+				frame: () => checkFrame?.contentWindow,
+				onInteractive: () => {
+					if (check) check.shown = true;
+				},
+				wait: options.checkWait
+			});
+			stopCheck = run.stop;
+			check = { src, shown: false };
+			token = await run.token;
+			check = null;
+		}
+		if (!token && about.required) throw new Error('check');
+		return token;
+	}
+
 	const submitter = createSubmitter({
 		send: (body) => client.submit(body),
-		token: options.token,
+		token: options.token ?? checkToken,
 		delays: options.resendDelays,
 		onResend: () => {
 			sending = 'resolving';
@@ -518,12 +558,6 @@ export function createBooking(options: BookingOptions) {
 				error = strings.legalRequired;
 				return;
 			}
-			// A link that requires the check cannot take a request from a form
-			// that has no way to run it: the guest is sent to the booking page.
-			if (data?.check.required && !options.token) {
-				failure = 'check';
-				return;
-			}
 			sent = { request, data: data!, date: selectedDate!, slot: selectedSlot!, zone, pageUrl };
 		}
 		const attempt = sent;
@@ -531,8 +565,16 @@ export function createBooking(options: BookingOptions) {
 		fieldErrors = {};
 		sending = 'sending';
 		announcement = strings.submitting;
-		const result = await submitter.submit(attempt.request);
+		const result = await submitter.submit(attempt.request).catch(() => null);
 		announcement = '';
+		if (!result) {
+			// The check this link requires gave no token: nothing was sent, and
+			// the guest is sent to the booking page.
+			sent = null;
+			sending = 'idle';
+			failure = 'check';
+			return;
+		}
 		if (!result.ok && result.error.uncertain) {
 			// Still unanswered: the form stays as it is until this request is
 			// settled, and the next press sends the same request again.
@@ -566,7 +608,11 @@ export function createBooking(options: BookingOptions) {
 			failure = 'upgrade';
 			return;
 		}
-		if (result.error.code === 'check_required' && !options.token) {
+		if (
+			result.error.code === 'check_required' &&
+			!attempt.data.check.request &&
+			!attempt.data.check.required
+		) {
 			failure = 'check';
 			return;
 		}
@@ -707,10 +753,18 @@ export function createBooking(options: BookingOptions) {
 		retryTimes() {
 			slotsRetry += 1;
 		},
-		/** The check could not run and the link requires it. */
-		checkFailed() {
-			sending = 'idle';
-			failure = 'check';
+		/** The check page's address and whether it is shown, while a check is running. */
+		get check() {
+			return check;
+		},
+		/** Takes the frame the check page is in; its check ends when the frame goes. */
+		checkFrame(frame: HTMLIFrameElement) {
+			checkFrame = frame;
+			const stop = stopCheck;
+			return () => {
+				if (checkFrame === frame) checkFrame = null;
+				stop();
+			};
 		},
 
 		selectDate(day: string) {

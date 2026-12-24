@@ -437,6 +437,65 @@ describe('createSubmitter', () => {
 		expect('check_token' in bodies[0]).toBe(false);
 	});
 
+	describe('when no token can be had', () => {
+		/** A submitter whose token fails on the sends numbered in `failing` (from 1). */
+		function failingOn(failing: number[], answers: BookingResult<BookingRequestResult>[]) {
+			const bodies: BookingRequestBody[] = [];
+			let asked = 0;
+			const submitter = createSubmitter({
+				send: async (body) => {
+					bodies.push(body);
+					return answers[Math.min(bodies.length, answers.length) - 1];
+				},
+				token: async () => {
+					asked += 1;
+					if (failing.includes(asked)) throw new Error('no token');
+					return `token-${asked}`;
+				},
+				delays: [1, 2],
+				wait: async () => {}
+			});
+			return { submitter, bodies };
+		}
+
+		it('does not send a request that has not gone yet, and says so', async () => {
+			const { submitter, bodies } = failingOn([1], [ok]);
+			await expect(submitter.submit(draft())).rejects.toThrow('no token');
+			expect(bodies).toEqual([]);
+			expect(submitter.unresolved).toBe(false);
+			// The next press is a new attempt.
+			await expect(submitter.submit(draft())).resolves.toBe(ok);
+			expect(bodies).toHaveLength(1);
+			expect(bodies[0].check_token).toBe('token-2');
+		});
+
+		it('sends a request that has gone already again without a token, under the same key', async () => {
+			const { submitter, bodies } = failingOn([2], [unanswered, unanswered, ok]);
+			await expect(submitter.submit(draft())).resolves.toBe(ok);
+			expect(bodies.map((body) => body.check_token)).toEqual(['token-1', undefined, 'token-3']);
+			expect('check_token' in bodies[1]).toBe(false);
+			expect(new Set(bodies.map((body) => body.idempotency_key)).size).toBe(1);
+		});
+
+		it('carries on with an unanswered request without a token, under the same key', async () => {
+			const { submitter, bodies } = failingOn([4], [unanswered, unanswered, unanswered, ok]);
+			await expect(submitter.submit(draft())).resolves.toBe(unanswered);
+			expect(submitter.unresolved).toBe(true);
+			await expect(submitter.submit(draft())).resolves.toBe(ok);
+			expect(bodies).toHaveLength(4);
+			expect('check_token' in bodies[3]).toBe(false);
+			expect(bodies[3].idempotency_key).toBe(bodies[0].idempotency_key);
+		});
+
+		it('does not send a changed request in place of an unanswered one', async () => {
+			const { submitter, bodies } = failingOn([4], [unanswered]);
+			await submitter.submit(draft('Ada Lovelace'));
+			await expect(submitter.submit(draft('Ada King'))).rejects.toThrow('no token');
+			expect(bodies).toHaveLength(3);
+			expect(submitter.unresolved).toBe(false);
+		});
+	});
+
 	it('stays unresolved when every send goes unanswered, and carries on with the same key', async () => {
 		const { submitter, bodies } = submitterWith([unanswered], [1, 2]);
 		const first = await submitter.submit(draft());

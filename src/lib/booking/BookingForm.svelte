@@ -212,6 +212,9 @@
 				</p>
 				{#if booking.phase === 'network' || booking.phase === 'rate_limited'}
 					<button type="button" class="bk-retry" onclick={() => booking.retry()}>{s.retry}</button>
+				{:else if booking.phase === 'check'}
+					<!-- The booking page's address in full, for a page that cannot open the link. -->
+					<p class="bk-state-address">{booking.pageUrl}</p>
 				{/if}
 			</div>
 		{:else}

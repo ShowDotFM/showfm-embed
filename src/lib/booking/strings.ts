@@ -227,6 +227,8 @@ export const BOOKING_EN = {
 	unresolved:
 		'We could not confirm that your request arrived. Check your connection and try again. Your request will not be sent twice.',
 	checkAgain: 'Check again',
+	checkTitle: 'Security check',
+	checkPrompt: 'Please complete the security check to send your request.',
 	errorGeneric: 'Something went wrong creating your booking. Please try again.',
 
 	// ── After a request ──────────────────────────────────────────────────
@@ -410,6 +412,8 @@ export const BOOKING_DE: BookingStrings = {
 	unresolved:
 		'Wir konnten nicht bestätigen, dass Ihre Anfrage angekommen ist. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut. Ihre Anfrage wird nicht doppelt gesendet.',
 	checkAgain: 'Erneut prüfen',
+	checkTitle: 'Sicherheitsprüfung',
+	checkPrompt: 'Bitte schließen Sie die Sicherheitsprüfung ab, um Ihre Anfrage zu senden.',
 	errorGeneric:
 		'Beim Anlegen Ihrer Buchung ist etwas schiefgelaufen. Bitte versuchen Sie es erneut.',
 
@@ -645,6 +649,8 @@ export const BOOKING_FR: BookingStrings = {
 	unresolved:
 		'Nous n’avons pas pu confirmer que votre demande est arrivée. Vérifiez votre connexion et réessayez. Votre demande ne sera pas envoyée deux fois.',
 	checkAgain: 'Vérifier à nouveau',
+	checkTitle: 'Contrôle de sécurité',
+	checkPrompt: 'Veuillez terminer le contrôle de sécurité pour envoyer votre demande.',
 	errorGeneric:
 		'Une erreur s’est produite lors de la création de votre réservation. Veuillez réessayer.',
 

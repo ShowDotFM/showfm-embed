@@ -100,6 +100,11 @@
 				})
 			: ''
 	);
+	/** The check needs the visitor: its frame is shown and the form says so. */
+	const asked = $derived(!!booking.check?.shown);
+	// The frame of the check page, given to the form's state while it is drawn.
+	let checkFrame = $state<HTMLIFrameElement | null>(null);
+	$effect(() => (checkFrame ? booking.checkFrame(checkFrame) : undefined));
 	const submitLabel = $derived(
 		booking.sending === 'unresolved'
 			? strings.checkAgain
@@ -671,13 +676,31 @@
 	<div class="fd-foot">
 		<!-- One line for all the form has to say about a request: it is
 		     announced when it changes. -->
-		<p class="fd-error" role="status" data-wait={booking.sending === 'resolving' || undefined}>
-			{booking.sending === 'resolving'
-				? strings.resolving
-				: booking.sending === 'unresolved'
-					? strings.unresolved
-					: booking.error}
+		<p
+			class="fd-error"
+			role="status"
+			data-wait={booking.sending === 'resolving' || asked || undefined}
+		>
+			{asked
+				? strings.checkPrompt
+				: booking.sending === 'resolving'
+					? strings.resolving
+					: booking.sending === 'unresolved'
+						? strings.unresolved
+						: booking.error}
 		</p>
+		{#if booking.check}
+			<!-- The check page: out of sight unless it needs the visitor. -->
+			<div class="fd-check" data-shown={asked || undefined}>
+				<iframe
+					bind:this={checkFrame}
+					title={strings.checkTitle}
+					src={booking.check.src}
+					referrerpolicy="no-referrer"
+					inert={!asked}
+				></iframe>
+			</div>
+		{/if}
 		<button
 			type="submit"
 			class="fd-submit"
@@ -1065,6 +1088,30 @@
 	}
 	.fd-error:empty {
 		display: none;
+	}
+	.fd-check {
+		position: relative;
+	}
+	.fd-check iframe {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		border: 0;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.fd-check[data-shown] {
+		margin: 0 0 0.75rem;
+	}
+	.fd-check[data-shown] iframe {
+		position: static;
+		display: block;
+		/* On a narrow form it takes the form's side padding too, centred. */
+		width: min(320px, 100% + 3rem);
+		margin-left: min(0px, (100% - min(320px, 100% + 3rem)) / 2);
+		height: 110px;
+		opacity: 1;
+		pointer-events: auto;
 	}
 	.fd-submit {
 		font: inherit;

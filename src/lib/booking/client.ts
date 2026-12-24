@@ -278,7 +278,9 @@ export interface SubmitterOptions {
 	send: (body: BookingRequestBody) => Promise<BookingResult<BookingRequestResult>>;
 	/**
 	 * Asked before every send, so a request that is sent again carries a new
-	 * token. Null sends the request without one.
+	 * token. Null sends the request without one. When it rejects, a request
+	 * that has not gone yet is not sent, and `submit` rejects with it; one
+	 * that has gone already goes again without a token.
 	 */
 	token?: () => Promise<string | null>;
 	/** How long to wait before each further send of an unanswered request, in ms. */
@@ -315,10 +317,19 @@ export function createSubmitter(options: SubmitterOptions): Submitter {
 		},
 		async submit(draft) {
 			const request = JSON.stringify(draft);
-			if (attempt?.request !== request) attempt = { key: newIdempotencyKey(), request };
-			const key = attempt.key;
+			const carried = attempt?.request === request;
+			if (!carried) attempt = { key: newIdempotencyKey(), request };
+			const key = attempt!.key;
 			for (let sent = 0; ; sent++) {
-				const token = (await options.token?.()) ?? null;
+				let token: string | null = null;
+				try {
+					token = (await options.token?.()) ?? null;
+				} catch (failed) {
+					if (!carried && !sent) {
+						attempt = null;
+						throw failed;
+					}
+				}
 				const result = await options.send({
 					...draft,
 					idempotency_key: key,
