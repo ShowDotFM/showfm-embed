@@ -143,6 +143,21 @@ describe.each(['click-loader.js', 'click-loader-local.js'])('%s', (file) => {
 		expect(added[0].hasAttribute('nonce')).toBe(false);
 		delete (window as unknown as { showfmEmbedSrc?: string }).showfmEmbedSrc;
 	});
+
+	it.each(['n0nce', ''])('gives its nonce (%j) to the v1.js it adds', (nonce) => {
+		(window as unknown as { showfmEmbedSrc?: string }).showfmEmbedSrc =
+			'https://embed.cdn.media/player/v1.js';
+		document.body.innerHTML = `<showfm-player episode="${EPISODE_ID}" load="click"></showfm-player>`;
+		run(read(file), Object.assign(document.createElement('script'), { nonce }));
+		(window as unknown as { showfm: { load(): void } }).showfm.load();
+		const added = [...document.querySelectorAll<HTMLScriptElement>('script[src]')];
+		expect(added.map((script) => script.src)).toEqual(['https://embed.cdn.media/player/v1.js']);
+		expect(added[0].nonce).toBe(nonce);
+		// Leave the page without the element and the script.
+		added[0].remove();
+		document.body.innerHTML = '';
+		delete (window as unknown as { showfmEmbedSrc?: string }).showfmEmbedSrc;
+	});
 });
 
 describe('the elements', () => {
@@ -291,10 +306,20 @@ describe('the README', () => {
 		);
 	});
 
-	it("quotes the player's own message", () => {
+	it("quotes the player's own message, here and wherever else the README quotes it", () => {
 		const quoted = [...SECTION.matchAll(/says "([^"]+)"/g)].map((match) => match[1]);
 		expect(quoted).toHaveLength(1);
 		expect(V1).toContain(quoted[0]);
+		const everywhere = [...README.matchAll(/"(This episode can[^"]*)"/g)].map((match) => match[1]);
+		expect(everywhere).toHaveLength(3);
+		for (const words of everywhere) expect(V1).toContain(words);
+	});
+
+	it('says what allows the load="click" loader, after the script', () => {
+		const bullets = SECTION.split('\n').filter((line) => line.startsWith('- '));
+		expect(bullets[1]).toBe(
+			'- **The `load="click"` loader** is an inline script, which a host in `script-src` does not allow. Give its tag a nonce, or put the hash of the copy you pasted in `script-src`. The loader gives its nonce to `v1.js`, which gives it to the script files it adds. With a hash there is no nonce to pass on, so `script-src` must also allow `v1.js` by its host.'
+		);
 	});
 
 	it('names the hosts the built files name, and no other', () => {
@@ -398,6 +423,9 @@ describe('the README', () => {
 		const line = LLMS.split('\n').find((text) => text.startsWith('- Content Security Policy: '))!;
 		expect(line).toContain(
 			'`script-src` needs the host of `v1.js` (its `chunks/` and `locales/` files come from beside it) or a nonce on its script tag, which `v1.js` gives to the script files it adds.'
+		);
+		expect(line).toContain(
+			'The `load="click"` loader is an inline script: it needs a nonce on its tag, which it gives to `v1.js`, or its hash in `script-src` beside the host of `v1.js`.'
 		);
 		expect(line).toContain(
 			"`connect-src` needs `https://api.show.fm` and, for the transcript, show.fm's media host (`m.cdn.media` or `media.podcasterplus.com`); `media-src` needs the audio's host and `img-src` the artwork's and the speaker photos'; the booking form needs `https://book.show.fm` in `connect-src` and `frame-src`."
