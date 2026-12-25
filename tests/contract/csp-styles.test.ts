@@ -253,6 +253,17 @@ describe('the README', () => {
 		);
 	});
 
+	it('offers a frame for the player and the list only', () => {
+		const frames = SECTION.split('\n').filter((line) => /frame/i.test(line));
+		// The booking form's own line is about its check page; the other is the way out for styles.
+		expect(frames).toHaveLength(2);
+		const [booking, instead] = frames;
+		expect(booking).toMatch(/^- \*\*The booking form and its thank-you message\*\*/);
+		expect(instead).toContain('the iframe pages of the player and the list');
+		expect(instead).toContain('embed.cdn.media, in `frame-src`');
+		expect(instead).not.toMatch(/book/i);
+	});
+
 	it('speaks of a nonce only for scripts, wherever else it speaks of one', () => {
 		const outside = README.replace(SECTION, '')
 			.split('\n')
