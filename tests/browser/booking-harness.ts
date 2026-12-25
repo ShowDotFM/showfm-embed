@@ -105,6 +105,8 @@ export interface BookingPage {
 	pages?: Record<string, string>;
 	/** Other origins that serve the same pages (a `www.` twin, say). */
 	origins?: string[];
+	/** The script tag(s) after the body; v1.js by default. */
+	script?: string;
 }
 
 /** Serves the page with `body` (the elements) and answers the booking host from `mock`. */
@@ -112,7 +114,15 @@ export async function serveBooking(
 	page: Page,
 	body: string,
 	mock: BookingMock = bookingMock(),
-	{ width, head = '', path = '/', lang = 'en', pages = {}, origins = [] }: BookingPage = {}
+	{
+		width,
+		head = '',
+		path = '/',
+		lang = 'en',
+		pages = {},
+		origins = [],
+		script = `<script src="${PAGE_ORIGIN}/player/v1.js"></script>`
+	}: BookingPage = {}
 ): Promise<BookingMock> {
 	await page.clock.install({ time: NOW });
 	// Anything not mocked below is refused, and the test hears of it.
@@ -156,7 +166,7 @@ export async function serveBooking(
 		}
 		return route.fulfill({
 			contentType: 'text/html',
-			body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;padding:16px;${width ? `width:${width}px;` : ''}box-sizing:border-box;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${pages[file] ?? body}<script src="${PAGE_ORIGIN}/player/v1.js"></script></body></html>`
+			body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;padding:16px;${width ? `width:${width}px;` : ''}box-sizing:border-box;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${pages[file] ?? body}${script}</body></html>`
 		});
 	};
 	for (const origin of [PAGE_ORIGIN, ...origins]) await page.route(`${origin}/**`, site);
@@ -203,6 +213,12 @@ export async function serveBooking(
 /** A page of a Svelte app: the Svelte entry's form with `props`, changed by `window.showfmBookingSet`. */
 export const bookingFormPage = (props: Record<string, unknown>) =>
 	`<div id="app"></div><script>window.showfmBooking=${JSON.stringify(props).replace(/</g, '\\u003c')}</script><script type="module" src="/harness/booking.js"></script>`;
+
+/** The built loaders, as a page pastes them inline, each taking v1.js from the page's own site. */
+export const CLICK_LOADERS: Record<string, string> = {
+	'click-loader.js': `<script data-src="${PAGE_ORIGIN}/player/v1.js">${readFileSync(dist('click-loader.js'), 'utf-8')}</script>`,
+	'click-loader-local.js': `<script>window.showfmEmbedSrc = '/player/v1.js';</script><script>${readFileSync(dist('click-loader-local.js'), 'utf-8')}</script>`
+};
 
 /** The booking element's markup. */
 export const bookingTag = (attributes = '') =>

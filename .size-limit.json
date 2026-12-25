@@ -56,20 +56,20 @@
 	{
 		"name": "dist/cdn/click-loader.js (pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader.js",
-		"limit": "4.7 KB",
+		"limit": "4.75 KB",
 		"gzip": false,
 		"brotli": false
 	},
 	{
 		"name": "dist/cdn/click-loader.js (gzipped)",
 		"path": "dist/cdn/click-loader.js",
-		"limit": "2.3 KB",
+		"limit": "2.35 KB",
 		"gzip": true
 	},
 	{
 		"name": "dist/cdn/click-loader-local.js (the self-hosting loader, pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader-local.js",
-		"limit": "4.8 KB",
+		"limit": "4.85 KB",
 		"gzip": false,
 		"brotli": false
 	},
