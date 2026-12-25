@@ -324,15 +324,24 @@ describe('the README', () => {
 		}
 	});
 
-	it('says what a refused image leaves: initials for a speaker, nothing for a cover', () => {
+	it("says a refused speaker's photo leaves the initials", () => {
 		// The reader swaps a photo that fails for the initials.
 		expect(bullet('The player, the list')).toContain(
 			"The reader's speaker photos load from the addresses in the episode's credits, which `img-src` must allow: without it the initials show."
 		);
 		expect(chunk('transcript-')).toMatch(/\.onerror=\(\)=>\w+\.replaceWith\(/);
-		// The booking form has no such swap for its cover.
+	});
+
+	it('says a refused cover is not shown, and the form keeps the image that failed', async () => {
 		expect(bullet('The booking form')).toContain('without it the cover is not shown.');
-		expect(chunk('booking-')).not.toContain('onerror');
+		const root = document.querySelector('showfm-booking')!.shadowRoot!;
+		const cover = root.querySelector<HTMLImageElement>('img.bk-cover')!;
+		expect(cover).not.toBeNull();
+		// What a browser fires on an image a policy refuses.
+		cover.dispatchEvent(new Event('error'));
+		await settle();
+		expect(root.querySelector('img.bk-cover')).toBe(cover);
+		expect(root.querySelector('.bk-initial')).toBeNull();
 	});
 
 	it('says first what allows the script', () => {
@@ -341,10 +350,10 @@ describe('the README', () => {
 			'by its host, which also serves the `chunks/` and `locales/` files `v1.js` adds from beside itself, or by a nonce on its script tag, which `v1.js` gives to the script files it adds'
 		);
 		expect(bullet('The script.')).toContain(
-			'`v1-fallback.css` is a stylesheet file, so its host goes in `style-src`'
+			'The optional `v1-fallback.css` is a stylesheet file, so its host goes in `style-src`, or in `style-src-elem` where the policy has one.'
 		);
 		// From beside itself: the paths v1.js holds are relative.
-		expect(V1).toMatch(/"\.\/chunks\/[\w-]+\.js"/);
+		expect(V1).toMatch(/["'`]\.\/chunks\/[\w-]+\.js["'`]/);
 		expect(V1).toContain('locales/');
 	});
 
@@ -383,5 +392,19 @@ describe('the README', () => {
 		);
 		expect(lines[0]).toContain("the player's and the list's iframes");
 		expect(lines[0]).not.toMatch(/book[^.]*iframe|framed booking/i);
+	});
+
+	it('llms.txt says what the section says of the script, the hosts and the images', () => {
+		const line = LLMS.split('\n').find((text) => text.startsWith('- Content Security Policy: '))!;
+		expect(line).toContain(
+			'`script-src` needs the host of `v1.js` (its `chunks/` and `locales/` files come from beside it) or a nonce on its script tag, which `v1.js` gives to the script files it adds.'
+		);
+		expect(line).toContain(
+			"`connect-src` needs `https://api.show.fm` and, for the transcript, show.fm's media host (`m.cdn.media` or `media.podcasterplus.com`); `media-src` needs the audio's host and `img-src` the artwork's and the speaker photos'; the booking form needs `https://book.show.fm` in `connect-src` and `frame-src`."
+		);
+		// It names no host the section does not.
+		const hosts = (text: string) =>
+			[...new Set(text.match(/\b(?:[a-z0-9-]+\.)+(?:fm|media|com)\b/g))].sort();
+		expect(hosts(line)).toEqual(hosts(SECTION));
 	});
 });
