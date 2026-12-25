@@ -505,7 +505,9 @@ describe('the booking form and its thank-you message', () => {
 
 	it('marks only the ones with load="click"', async () => {
 		document.body.innerHTML =
-			FORM + THANKS.replace(' load="click"', '') + '<p id="other" load="click"></p>';
+			FORM +
+			THANKS.replace(' load="click"', '') +
+			'<other-element id="other" load="click"></other-element>';
 		await runLoader();
 		load();
 		expect(mark('form')).toBe('load');
