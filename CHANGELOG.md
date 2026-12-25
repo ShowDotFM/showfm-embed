@@ -1,5 +1,11 @@
 # @showfm/embed
 
+## 1.9.1
+
+### Patch Changes
+
+- [#35](https://github.com/ShowDotFM/showfm-embed/pull/35) [`1fd2545`](https://github.com/ShowDotFM/showfm-embed/commit/1fd2545bea864f1badf523e735b6b5f5550d63a5) Thanks [@danmaby](https://github.com/danmaby)! - `showfm.load()` now loads every `load="click"` booking form and thank-you message, on a page with no player as well and before `v1.js` has arrived: both loaders (`click-loader.js` and `click-loader-local.js`) mark them and add `v1.js` for them. They still get no facade. A site that pasted an earlier loader inline must paste this one in its place. The loaders are 62 bytes larger as written.
+
 ## 1.9.0
 
 ### Minor Changes
