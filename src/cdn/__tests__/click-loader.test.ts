@@ -515,6 +515,43 @@ describe('the booking form and its thank-you message', () => {
 		expect(mark('other')).toBeNull();
 	});
 
+	it.each([
+		['without load="click"', false],
+		['whose load="click" is taken away before showfm.load()', true]
+	])(
+		'one %s, alone on the page, is left as it is: showfm.load() adds no v1.js',
+		async (_, takenAway) => {
+			const bare = FORM.replace(' load="click"', '');
+			document.body.innerHTML = takenAway ? FORM : bare;
+			await runLoader();
+			if (takenAway) document.getElementById('form')!.removeAttribute('load');
+			load();
+			load();
+			expect(scripts()).toHaveLength(0);
+			expect(mark('form')).toBeNull();
+			expect(document.body.innerHTML).toBe(bare);
+			expect(fetchSpy).not.toHaveBeenCalled();
+		}
+	);
+
+	it('when the page becomes ready after the loader ran, they are not marked and no script is added', async () => {
+		document.body.innerHTML = FORM + THANKS;
+		await runLoader();
+		// A player that arrived since gets its facade then; they get nothing.
+		document.body.insertAdjacentHTML('beforeend', PLAYER);
+		document.dispatchEvent(new Event('DOMContentLoaded'));
+		expect(
+			document.getElementById('player')!.querySelector('[data-showfm-facade-ui]')
+		).not.toBeNull();
+		expect(mark('form')).toBeNull();
+		expect(mark('thanks')).toBeNull();
+		expect(mark('player')).toBeNull();
+		expect(document.getElementById('form')!.outerHTML).toBe(FORM);
+		expect(document.getElementById('thanks')!.outerHTML).toBe(THANKS);
+		expect(scripts()).toHaveLength(0);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
 	it('one added after showfm.load() ran waits for the next showfm.load(), as a player does', async () => {
 		document.body.innerHTML = FORM;
 		await runLoader();
