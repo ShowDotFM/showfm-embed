@@ -438,3 +438,206 @@ describe('the self-hosting build (click-loader-local.js)', () => {
 		expectNothing();
 	});
 });
+
+describe('the booking form and its thank-you message', () => {
+	const LINK = 'https://book.show.fm/x/guest-interview';
+	const FORM = `<showfm-booking id="form" link="${LINK}" load="click"><a href="${LINK}">Book a time</a></showfm-booking>`;
+	const THANKS =
+		'<showfm-booking-receipt id="thanks" load="click"><p>Thanks. Your request has been sent.</p></showfm-booking-receipt>';
+	const PLAYER = `<showfm-player id="player" episode="${EPISODE}" load="click"></showfm-player>`;
+	const SELF_HOSTED = 'https://site.example/wp-content/plugins/showfm/v1.js';
+	const load = () => (window as ShowfmWindow).showfm!.load!();
+	const mark = (id: string) => document.getElementById(id)!.getAttribute('data-showfm-activated');
+
+	it('draws nothing in them and requests nothing', async () => {
+		document.body.innerHTML = FORM + THANKS;
+		await runLoader();
+		expect(document.body.innerHTML).toBe(FORM + THANKS);
+		expect(scripts()).toHaveLength(0);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['a form', FORM, ['form']],
+		['a thank-you message', THANKS, ['thanks']],
+		['both', FORM + THANKS, ['form', 'thanks']]
+	])('on a page with only %s, showfm.load() adds v1.js once and marks it', async (_, body, ids) => {
+		document.body.innerHTML = body;
+		await runLoader();
+		load();
+		expect(scripts().map((s) => s.src)).toEqual(['https://embed.cdn.media/player/v1.js']);
+		for (const id of ids) expect(mark(id)).toBe('load');
+		// Still no facade, and the fallback is as the page sent it.
+		expect(document.querySelectorAll('[data-showfm-facade], [data-showfm-facade-ui]')).toHaveLength(
+			0
+		);
+		expect(document.getElementById(ids[0])!.children).toHaveLength(1);
+
+		// Again, before v1.js has arrived: the same marks, still one script.
+		load();
+		expect(scripts()).toHaveLength(1);
+		for (const id of ids) expect(mark(id)).toBe('load');
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it('with a player on the page, one showfm.load() marks the player, the form and the message', async () => {
+		document.body.innerHTML = PLAYER + FORM + THANKS;
+		await runLoader();
+		load();
+		expect(scripts()).toHaveLength(1);
+		for (const id of ['player', 'form', 'thanks']) expect(mark(id)).toBe('load');
+	});
+
+	it('a press on a facade marks neither: they wait for showfm.load()', async () => {
+		document.body.innerHTML = PLAYER + FORM + THANKS;
+		await runLoader();
+		facadeButton(document.getElementById('player')!).click();
+		expect(scripts()).toHaveLength(1);
+		expect(mark('player')).toBe('play');
+		expect(mark('form')).toBeNull();
+		expect(mark('thanks')).toBeNull();
+		// showfm.load() then marks them, and adds no second script.
+		load();
+		expect(scripts()).toHaveLength(1);
+		expect(mark('form')).toBe('load');
+		expect(mark('thanks')).toBe('load');
+	});
+
+	it('marks only the ones with load="click"', async () => {
+		document.body.innerHTML =
+			FORM +
+			THANKS.replace(' load="click"', '') +
+			'<other-element id="other" load="click"></other-element>';
+		await runLoader();
+		load();
+		expect(mark('form')).toBe('load');
+		expect(mark('thanks')).toBeNull();
+		expect(mark('other')).toBeNull();
+	});
+
+	it.each([
+		['without load="click"', false],
+		['whose load="click" is taken away before showfm.load()', true]
+	])(
+		'one %s, alone on the page, is left as it is: showfm.load() adds no v1.js',
+		async (_, takenAway) => {
+			const bare = FORM.replace(' load="click"', '');
+			document.body.innerHTML = takenAway ? FORM : bare;
+			await runLoader();
+			if (takenAway) document.getElementById('form')!.removeAttribute('load');
+			load();
+			load();
+			expect(scripts()).toHaveLength(0);
+			expect(mark('form')).toBeNull();
+			expect(document.body.innerHTML).toBe(bare);
+			expect(fetchSpy).not.toHaveBeenCalled();
+		}
+	);
+
+	it('when the page becomes ready after the loader ran, they are not marked and no script is added', async () => {
+		document.body.innerHTML = FORM + THANKS;
+		await runLoader();
+		// A player that arrived since gets its facade then; they get nothing.
+		document.body.insertAdjacentHTML('beforeend', PLAYER);
+		document.dispatchEvent(new Event('DOMContentLoaded'));
+		expect(
+			document.getElementById('player')!.querySelector('[data-showfm-facade-ui]')
+		).not.toBeNull();
+		expect(mark('form')).toBeNull();
+		expect(mark('thanks')).toBeNull();
+		expect(mark('player')).toBeNull();
+		expect(document.getElementById('form')!.outerHTML).toBe(FORM);
+		expect(document.getElementById('thanks')!.outerHTML).toBe(THANKS);
+		expect(scripts()).toHaveLength(0);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it('one added after showfm.load() ran waits for the next showfm.load(), as a player does', async () => {
+		document.body.innerHTML = FORM;
+		await runLoader();
+		load();
+		document.body.insertAdjacentHTML('beforeend', THANKS + PLAYER);
+		expect(mark('thanks')).toBeNull();
+		expect(mark('player')).toBeNull();
+		load();
+		expect(mark('thanks')).toBe('load');
+		expect(mark('player')).toBe('load');
+		expect(scripts()).toHaveLength(1);
+	});
+
+	it('when v1.js fails to load, the marks come off and the next showfm.load() adds it afresh', async () => {
+		document.body.innerHTML = FORM + THANKS;
+		await runLoader();
+		load();
+		const [failed] = scripts();
+		failed.dispatchEvent(new Event('error'));
+		expect(scripts()).toHaveLength(0);
+		expect(mark('form')).toBeNull();
+		expect(mark('thanks')).toBeNull();
+		expect(document.body.innerHTML).toBe(FORM + THANKS);
+
+		load();
+		expect(scripts()).toHaveLength(1);
+		expect(scripts()[0]).not.toBe(failed);
+		expect(mark('form')).toBe('load');
+		expect(mark('thanks')).toBe('load');
+	});
+
+	it('adds v1.js when an older copy defined the player but not the booking elements', async () => {
+		document.body.innerHTML = FORM;
+		const real = customElements.get.bind(customElements);
+		const get = vi
+			.spyOn(customElements, 'get')
+			.mockImplementation((name) =>
+				name === 'showfm-player'
+					? (class extends HTMLElement {} as CustomElementConstructor)
+					: real(name)
+			);
+		try {
+			await runLoader();
+			load();
+			expect(scripts()).toHaveLength(1);
+			expect(mark('form')).toBe('load');
+		} finally {
+			get.mockRestore();
+		}
+	});
+
+	it('carries the nonce of the loader’s script', async () => {
+		document.body.innerHTML = FORM;
+		const self = document.createElement('script');
+		self.nonce = 'host-nonce';
+		await runLoader(self);
+		load();
+		expect(scripts()).toHaveLength(1);
+		expect(scripts()[0].nonce).toBe('host-nonce');
+	});
+
+	describe('in the self-hosting build', () => {
+		beforeEach(() => {
+			vi.stubGlobal('__SHOWFM_LOCAL__', true);
+		});
+
+		it('showfm.load() adds the site’s own v1.js once and marks them', async () => {
+			document.body.innerHTML = FORM + THANKS;
+			(window as ShowfmWindow).showfmEmbedSrc = SELF_HOSTED;
+			await runLoader(null);
+			expect(document.body.innerHTML).toBe(FORM + THANKS);
+			expect(scripts()).toHaveLength(0);
+			load();
+			load();
+			expect(scripts().map((s) => s.src)).toEqual([SELF_HOSTED]);
+			expect(mark('form')).toBe('load');
+			expect(mark('thanks')).toBe('load');
+			expect(fetchSpy).not.toHaveBeenCalled();
+		});
+
+		it('with no address for v1.js there is no showfm.load(), and they keep their fallback', async () => {
+			document.body.innerHTML = FORM + THANKS;
+			await runLoader(null);
+			expect((window as ShowfmWindow).showfm).toBeUndefined();
+			expect(document.body.innerHTML).toBe(FORM + THANKS);
+			expect(document.head.children).toHaveLength(0);
+		});
+	});
+});

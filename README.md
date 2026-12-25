@@ -482,7 +482,7 @@ Put `<showfm-booking-receipt>` on the page a show sends its guests to:
 
 The address of that page arrives with `?showfm_receipt=…`. The element reads it, takes it out of the address with `history.replaceState` (so it is not bookmarked or shared; your other parameters stay), and asks the booking host what it stands for. It then shows "Thanks, Ada." with the link, the show and the time. With no reference, or one that is over 10 minutes old, it shows "Thanks. Your request has been sent." It fires `showfm:booking-receipt` once, with `detail: { state: 'shown' }` or `{ state: 'generic' }` and nothing about the guest.
 
-Its attributes are `lang`, `accent`, `theme` and `host`, as on the form. Its parts are `receipt` and `card`. It shares the form's code and has no `load="click"` mode.
+Its attributes are `lang`, `accent`, `theme` and `host`, as on the form. Its parts are `receipt` and `card`. It shares the form's code, and with `load="click"` it waits as the form does, until `showfm.load()` runs: until then the address keeps the reference. See [Load on click](#load-on-click).
 
 ### Reading a request on your server
 
@@ -600,13 +600,14 @@ For sites that need consent before any third-party request, `load="click"` makes
 - Until a press, the loader draws a facade that knows only the accent, the element type and the reserved height. Nothing is requested from show.fm or embed.cdn.media.
 - The first press adds `v1.js` once. A player loads and plays; focus stays on its play button. If the browser no longer treats the press as permission to play, the player shows its blocked message with Play ready.
 - Other facades stay facades until they are pressed.
-- `showfm.load()` loads every facade at once, for consent tools, including elements added after the loader ran. It may run before `v1.js` has arrived: each element is marked, and loads when `v1.js` upgrades it.
+- `showfm.load()` loads every facade at once, and every `load="click"` booking form and thank-you message, for consent tools, including elements added after the loader ran. It may run before `v1.js` has arrived: each element is marked, and loads when `v1.js` upgrades it.
 - A list's facade loads the list and moves focus to its first episode. Without the loader, a `load="click"` list shows its fallback links until `showfm.load()` runs.
 - A play button's facade is its button alone, in its 40px line. One press loads and plays, and opens the mini-player; focus stays on the button. Without the loader, it shows its fallback until `showfm.load()` runs.
 - A transcript's facade, "Load transcript", keeps the height the element reserves (`--showfm-height`, else 377px) and hides the fallback text behind it. One press loads the transcript. On a page with only a transcript, `showfm.load()` adds `v1.js` too.
-- The booking form and its thank-you message have no facade: the loader draws nothing for them and there is nothing to press. With `load="click"` one of them loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs or the attribute is taken away. Without `load="click"`, on a page that uses the loader, they show their fallback until `v1.js` loads, which a press on any facade or `showfm.load()` brings.
+- The booking form and its thank-you message have no facade: the loader draws nothing for them and there is nothing to press. With `load="click"` one of them loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. If the attribute is taken away it loads as soon as `v1.js` is on the page. `showfm.load()` marks them as it marks a facade and adds `v1.js` for them too, so it loads them on a page with no player as well. One added to the page after `showfm.load()` ran waits for the next `showfm.load()`. Without `load="click"`, on a page that uses the loader, they show their fallback until `v1.js` loads, which a press on any facade brings, and so does `showfm.load()` on a page with a facade or a `load="click"` booking element.
 - Set `data-src` on the loader's `<script>` to load a self-hosted copy of `v1.js`. Without it, the loader loads `v1.js` from embed.cdn.media.
 - The loader is about 4.7 kB as written (2.3 kB gzipped). iframes cannot be facades.
+- The loader is pasted into the page, so a page keeps the copy it was given. A site that pasted the loader of 1.9.0 or earlier must paste this one in its place for `showfm.load()` to load a booking form or a thank-you message.
 
 ### The self-hosting loader
 

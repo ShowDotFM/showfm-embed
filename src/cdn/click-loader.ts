@@ -11,6 +11,10 @@
  * upgrades. Other facades stay facades until they are pressed.
  * `showfm.load()` upgrades every facade at once, for consent tools.
  *
+ * The booking form and its thank-you message get no facade: the loader draws
+ * nothing in them and there is nothing to press, so they keep their fallback.
+ * `showfm.load()` marks them like the rest, and adds v1.js for them too.
+ *
  *   <script data-src="https://embed.cdn.media/player/v1.js">…this file…</script>
  *
  * `data-src` points at a self-hosted copy of v1.js. The facade is drawn in
@@ -182,14 +186,17 @@ declare const __SHOWFM_LOCAL__: boolean;
 	};
 
 	const scan = () => each(`:is(${TAGS})[load="click"]`, draw);
+	// The elements with no facade, which only `showfm.load()` loads.
+	const BOOKING = ':is(showfm-booking,showfm-booking-receipt)[load="click"]';
 
 	const showfm = (w.showfm ||= {});
 	showfm.load = () => {
-		// Facades for elements added since, then every facade is marked. The
-		// mark is an attribute, so it waits for v1.js: an element reads it when
-		// it upgrades, however late v1.js arrives, and marking twice is the same.
+		// Facades for elements added since, then every facade is marked, and
+		// every booking element. The mark is an attribute, so it waits for
+		// v1.js: an element reads it when it upgrades, however late v1.js
+		// arrives, and marking twice is the same.
 		scan();
-		each(`[${FACADE}]:not(:defined)`, (el) =>
+		each(`:is([${FACADE}],${BOOKING}):not(:defined)`, (el) =>
 			activate(el, 'load', el.querySelector(`[${UI}] button`))
 		);
 		// Elements that upgraded already listen for this.

@@ -16,8 +16,10 @@
  */
 import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
+import { episodePayload } from '../fixtures/episode';
 import {
 	BOOKING_ORIGIN,
+	CLICK_LOADERS,
 	DAY,
 	PAGE_ORIGIN,
 	accepted,
@@ -3313,3 +3315,202 @@ test('shows its fallback link until the form draws, and when the script never lo
 	await expect(page.locator('showfm-booking').getByText('Choose an available date.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Book a time' })).toBeHidden();
 });
+
+// ── Load on click ─────────────────────────────────────────────────────
+for (const [loader, script] of Object.entries(CLICK_LOADERS)) {
+	test.describe(`load="click" with ${loader}`, () => {
+		const FORM = `<showfm-booking link="test-signal/guest-interview" host="${BOOKING_ORIGIN}" load="click"><a href="${PAGE_URL}">Book a time</a></showfm-booking>`;
+		const THANKS = `<showfm-booking-receipt host="${BOOKING_ORIGIN}" load="click"><p>Thanks. Your request has been sent.</p></showfm-booking-receipt>`;
+		const API_ORIGIN = 'https://api.example.test';
+		const PLAYER = `<showfm-player episode="11111111-2222-4333-8444-555555555555" api="${API_ORIGIN}" load="click" style="display:block;min-height:291px"><a href="https://show.fm/test-signal/e/episode-one">Episode One</a></showfm-player>`;
+		const LINK_READS = [
+			'GET /api/embed/v1/links/test-signal/guest-interview?contract=1',
+			'GET /api/embed/v1/links/test-signal/guest-interview/availability/month?year=2026&month=12&timezone=Europe%2FLondon&contract=1'
+		];
+		const load = (page: Page) =>
+			page.evaluate(() => (window as unknown as { showfm: { load: () => void } }).showfm.load());
+
+		/** The files asked of the page's own `/player/`, in order. Start it before the page opens. */
+		function playerFiles(page: Page): string[] {
+			const files: string[] = [];
+			page.on('request', (request) => {
+				const url = new URL(request.url());
+				if (url.origin === PAGE_ORIGIN && url.pathname.startsWith('/player/'))
+					files.push(url.pathname.slice('/player/'.length).replace(/-[\w-]{8}\.js$/, '-*.js'));
+			});
+			return files;
+		}
+
+		/** Holds v1.js back until the returned function is called. */
+		async function holdV1(page: Page): Promise<() => void> {
+			let release = () => {};
+			const held = new Promise<void>((resolve) => (release = resolve));
+			await page.route(`${PAGE_ORIGIN}/player/v1.js`, async (route) => {
+				await held;
+				await route.fallback();
+			});
+			return release;
+		}
+
+		test('a form alone shows its fallback and asks for nothing until showfm.load(), which loads it once', async ({
+			page
+		}) => {
+			const mock = bookingMock();
+			mocks.push(mock);
+			const files = playerFiles(page);
+			await serveBooking(page, FORM, mock, { head: LISTEN, script });
+			const form = page.locator('showfm-booking').first();
+			const fallback = page.getByRole('link', { name: 'Book a time' });
+			await page.waitForLoadState('networkidle');
+			await expect(fallback).toBeVisible();
+			// No facade, no code, and nothing asked of the booking host or its check.
+			await expect(page.locator('[data-showfm-facade], [data-showfm-facade-ui]')).toHaveCount(0);
+			expect(await form.evaluate((element) => element.shadowRoot === null)).toBe(true);
+			expect(files).toEqual([]);
+			expect(mock.requests).toEqual([]);
+			expect(mock.checks).toEqual([]);
+
+			// Twice before v1.js has arrived: one v1.js, and the fallback stays for now.
+			const release = await holdV1(page);
+			await load(page);
+			await load(page);
+			await expect.poll(() => files).toEqual(['v1.js']);
+			await expect(fallback).toBeVisible();
+			expect(mock.requests).toEqual([]);
+			release();
+			await expect(form.getByText('Choose an available date.')).toBeVisible();
+			await expect(fallback).toBeHidden();
+			await page.waitForLoadState('networkidle');
+			expect(files).toEqual(['v1.js', 'chunks/booking-*.js']);
+			expect(mock.requests).toEqual(LINK_READS);
+
+			// Again, now that v1.js is here: nothing more is loaded or asked.
+			await load(page);
+			await page.waitForLoadState('networkidle');
+			await expect(form.getByText('Choose an available date.')).toBeVisible();
+			expect(
+				await form.evaluate((element) => element.shadowRoot!.querySelectorAll('.bk').length)
+			).toBe(1);
+			expect(files).toEqual(['v1.js', 'chunks/booking-*.js']);
+			expect(mock.requests).toEqual(LINK_READS);
+
+			// One added afterwards waits for the next showfm.load().
+			await page.evaluate((markup) => document.body.insertAdjacentHTML('beforeend', markup), FORM);
+			const late = page.locator('showfm-booking').nth(1);
+			await page.waitForLoadState('networkidle');
+			await expect(late.getByRole('link', { name: 'Book a time' })).toBeVisible();
+			expect(mock.requests).toEqual(LINK_READS);
+			await load(page);
+			await expect(late.getByText('Choose an available date.')).toBeVisible();
+			await page.waitForLoadState('networkidle');
+			expect(files).toEqual(['v1.js', 'chunks/booking-*.js']);
+			expect(mock.requests).toEqual([...LINK_READS, ...LINK_READS]);
+			expect(mock.checks).toEqual([]);
+		});
+
+		test('a thank-you message alone leaves the address alone until showfm.load(), then reads it once', async ({
+			page
+		}) => {
+			const mock = bookingMock({ receipt: { status: 200, body: { data: RECEIPT } } });
+			mocks.push(mock);
+			const files = playerFiles(page);
+			const path = '/thanks?utm=mail&showfm_receipt=rcpt_abc#top';
+			await serveBooking(page, THANKS, mock, { head: LISTEN, path, script });
+			const message = page.locator('showfm-booking-receipt');
+			await page.waitForLoadState('networkidle');
+			await expect(page.getByText('Thanks. Your request has been sent.')).toBeVisible();
+			expect(page.url()).toBe(`${PAGE_ORIGIN}${path}`);
+			expect(files).toEqual([]);
+			expect(mock.requests).toEqual([]);
+			expect(await page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual(
+				[]
+			);
+
+			await load(page);
+			await expect(message.getByText('Thanks, Ada.')).toBeVisible();
+			await expect(page.getByText('Thanks. Your request has been sent.')).toBeHidden();
+			expect(page.url()).toBe(`${PAGE_ORIGIN}/thanks?utm=mail#top`);
+
+			await load(page);
+			await page.waitForLoadState('networkidle');
+			await expect(message.getByText('Thanks, Ada.')).toBeVisible();
+			expect(files).toEqual(['v1.js', 'chunks/booking-*.js']);
+			expect(mock.requests).toEqual(['GET /api/embed/v1/receipts/rcpt_abc?contract=1']);
+			expect(await page.evaluate(() => (window as unknown as { heard: unknown[] }).heard)).toEqual([
+				{
+					name: 'showfm:booking-receipt',
+					detail: { state: 'shown' },
+					target: 'showfm-booking-receipt'
+				}
+			]);
+		});
+
+		test('with a player on the page, one showfm.load() loads the player, the form and the message', async ({
+			page
+		}) => {
+			const mock = bookingMock();
+			mocks.push(mock);
+			const files = playerFiles(page);
+			const episodes: string[] = [];
+			await serveBooking(page, PLAYER + FORM + THANKS, mock, { head: LISTEN, script });
+			await page.route(`${API_ORIGIN}/**`, (route) => {
+				episodes.push(new URL(route.request().url()).pathname);
+				return route.fulfill({
+					contentType: 'application/json',
+					headers: { 'access-control-allow-origin': '*' },
+					body: JSON.stringify({ data: episodePayload() })
+				});
+			});
+			// The cover and the audio are the player's own; this file's rules for
+			// the booking host's requests do not cover them.
+			await page.route('https://media.example.test/**', (route) => route.fulfill({ status: 204 }));
+			const player = page.locator('showfm-player');
+			const form = page.locator('showfm-booking');
+			const message = page.locator('showfm-booking-receipt');
+			await page.waitForLoadState('networkidle');
+			// The player has its facade; the booking elements have none.
+			await expect(player.getByRole('button', { name: 'Play podcast episode' })).toBeVisible();
+			await expect(page.locator('[data-showfm-facade]')).toHaveCount(1);
+			await expect(page.getByRole('link', { name: 'Book a time' })).toBeVisible();
+			await expect(page.getByText('Thanks. Your request has been sent.')).toBeVisible();
+			expect(files).toEqual([]);
+			expect(episodes).toEqual([]);
+			expect(mock.requests).toEqual([]);
+
+			await load(page);
+			await expect(form.getByText('Choose an available date.')).toBeVisible();
+			await expect(message.getByRole('status')).toHaveText('Thanks. Your request has been sent.');
+			await expect(player.locator('[part="play"]')).toHaveAccessibleName('Play');
+			await expect(page.locator('[data-showfm-facade-ui]')).toHaveCount(0);
+			await page.waitForLoadState('networkidle');
+			expect(files.filter((file) => file === 'v1.js')).toEqual(['v1.js']);
+			expect(files.filter((file) => file.startsWith('chunks/booking-'))).toHaveLength(1);
+			expect(episodes).toHaveLength(1);
+			expect(mock.requests).toEqual(LINK_READS);
+		});
+
+		test('with v1.js on the page already, showfm.load() loads the form and adds no second copy', async ({
+			page
+		}) => {
+			const mock = bookingMock();
+			mocks.push(mock);
+			const files = playerFiles(page);
+			await serveBooking(page, FORM, mock, {
+				head: LISTEN,
+				script: `<script src="${PAGE_ORIGIN}/player/v1.js"></script>${script}`
+			});
+			const form = page.locator('showfm-booking');
+			await page.waitForLoadState('networkidle');
+			await expect(page.getByRole('link', { name: 'Book a time' })).toBeVisible();
+			expect(files).toEqual(['v1.js']);
+			expect(mock.requests).toEqual([]);
+
+			await load(page);
+			await load(page);
+			await expect(form.getByText('Choose an available date.')).toBeVisible();
+			await page.waitForLoadState('networkidle');
+			expect(files).toEqual(['v1.js', 'chunks/booking-*.js']);
+			expect(mock.requests).toEqual(LINK_READS);
+		});
+	});
+}
