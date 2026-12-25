@@ -1,17 +1,21 @@
 /**
- * The README's "Content Security Policy" section on styles, held to the
- * built files.
+ * The README's "Content Security Policy" section, held to the built files.
  *
- * jsdom applies no policy, so this does not show a browser refusing a
- * style. It holds the facts the section's sentences rest on:
+ * jsdom applies no policy, so this does not show a browser refusing
+ * anything. It holds the facts the section's sentences rest on:
  *
  * - each built loader adds one <style> element to the page's head, without
  *   the nonce its own script has;
  * - every element keeps its CSS in <style> elements inside its shadow root
  *   (no stylesheet file, no adopted sheet), and none of them carries the
- *   nonce v1.js ran with, although every script v1.js adds does;
- * - the elements' own style attributes are the two the section names;
- * - the section names every element, and says what to allow.
+ *   nonce v1.js ran with, although every script v1.js adds does, a chunk
+ *   or a language;
+ * - the elements' own style attributes are the three the section names,
+ *   and no built file sets one from script by name;
+ * - the hosts, the quoted message and the fallbacks the section speaks of
+ *   are the built files' own;
+ * - the section names every element, says what to allow, and says of a
+ *   nonce what is true. llms.txt says nothing else of one.
  *
  * A change that breaks one of these changes what a page's policy must
  * allow: change the README's section with it.
@@ -34,7 +38,12 @@ const CDN = resolve(ROOT, 'dist/cdn');
 const read = (file: string) => readFileSync(resolve(CDN, file), 'utf-8');
 const V1 = read('v1.js');
 const CHUNKS = readdirSync(resolve(CDN, 'chunks')).filter((file) => file.endsWith('.js'));
+const BUILT = ['v1.js', 'click-loader.js', 'click-loader-local.js'].concat(
+	CHUNKS.map((chunk) => `chunks/${chunk}`)
+);
+const chunk = (name: string) => read(`chunks/${CHUNKS.find((file) => file.startsWith(name))!}`);
 const README = readFileSync(resolve(ROOT, 'README.md'), 'utf-8');
+const LLMS = readFileSync(resolve(ROOT, 'llms.txt'), 'utf-8');
 const MANIFEST = JSON.parse(readFileSync(resolve(ROOT, 'custom-elements.json'), 'utf-8')) as {
 	modules: { declarations: { tagName?: string }[] }[];
 };
@@ -78,9 +87,13 @@ function shadowRoots(root: Document | ShadowRoot): ShadowRoot[] {
 	);
 }
 
-/** The style attributes written into a built file's markup. */
+/** The style attributes written into a built file's markup, in either kind of quote. */
 const styleAttributes = (source: string) =>
-	[...source.matchAll(/ style=\\?"([^"\\]*)\\?"/g)].map((match) => match[1]).sort();
+	[...source.matchAll(/ style=\\?(["'])([^"'\\]*)\\?\1/g)].map((match) => match[2]).sort();
+
+/** The section's bullet that starts with `title`, whole. */
+const bullet = (title: string) =>
+	SECTION.split('\n').find((line) => line.startsWith(`- **${title}`)) ?? '';
 
 const booking = liveMock();
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
@@ -149,13 +162,13 @@ describe('the elements', () => {
 			`<showfm-play episode="${EPISODE_ID}"></showfm-play>` +
 			`<showfm-transcript episode="${TRANSCRIPT_EPISODE_ID}"></showfm-transcript>` +
 			`<showfm-booking link="${LINK}"></showfm-booking>` +
-			`<showfm-booking-receipt></showfm-booking-receipt>`;
+			`<showfm-booking-receipt></showfm-booking-receipt>` +
+			// In German, so that v1.js adds a language file too.
+			`<showfm-player episode="${EPISODE_ID}" lang="de"></showfm-player>`;
 		await settle();
-		// Each chunk v1.js asked for arrives and runs, as its script would.
-		for (const script of document.head.querySelectorAll<HTMLScriptElement>(
-			'script[src*="/chunks/"]'
-		)) {
-			(0, eval)(read(`chunks/${script.src.split('/chunks/')[1]}`));
+		// Each file v1.js asked for arrives and runs, as its script would.
+		for (const script of document.head.querySelectorAll<HTMLScriptElement>('script[src]')) {
+			(0, eval)(read(script.src.split('/player/')[1]));
 			script.dispatchEvent(new Event('load'));
 			await settle();
 		}
@@ -198,9 +211,13 @@ describe('the elements', () => {
 	it('every script v1.js added carries the nonce', () => {
 		const scripts = [...document.head.querySelectorAll<HTMLScriptElement>('script[src]')];
 		expect(scripts.map((script) => script.src.replace(/-[\w-]+\.js$/, '')).sort()).toEqual(
-			['booking', 'episodes', 'play', 'transcript'].map(
-				(name) => `https://embed.cdn.media/player/chunks/${name}`
-			)
+			[
+				'chunks/booking',
+				'chunks/episodes',
+				'chunks/play',
+				'chunks/transcript',
+				'locales/de.js'
+			].map((name) => `https://embed.cdn.media/player/${name}`)
 		);
 		for (const script of scripts) expect(script.nonce).toBe('n0nce');
 	});
@@ -214,19 +231,29 @@ describe('the elements', () => {
 	});
 });
 
-describe('the style attributes in the built markup', () => {
-	it("are the play icon's 2px in v1.js and the skeleton's two widths in the list's chunk", () => {
+describe('the style attributes in the built files', () => {
+	it("are three: the play icon's 2px in v1.js and the skeleton's two widths in the list's chunk", () => {
 		expect(styleAttributes(V1)).toEqual(['margin-left:2px']);
-		for (const chunk of CHUNKS) {
-			expect([chunk.replace(/-[\w-]+\.js$/, ''), styleAttributes(read(`chunks/${chunk}`))]).toEqual(
-				[
-					chunk.replace(/-[\w-]+\.js$/, ''),
-					chunk.startsWith('episodes-') ? ['width:30%', 'width:85%'] : []
-				]
-			);
+		for (const file of CHUNKS) {
+			expect([file.replace(/-[\w-]+\.js$/, ''), styleAttributes(read(`chunks/${file}`))]).toEqual([
+				file.replace(/-[\w-]+\.js$/, ''),
+				file.startsWith('episodes-') ? ['width:30%', 'width:85%'] : []
+			]);
 		}
 		for (const file of ['click-loader.js', 'click-loader-local.js']) {
 			expect(styleAttributes(read(file))).toEqual([]);
+		}
+	});
+
+	it("the list's stylesheet sets the skeleton's two widths too, on the first and the last line", () => {
+		expect(chunk('episodes-')).toContain('.sk-lines .sk:nth-child(1){width:30%}');
+		expect(chunk('episodes-')).toContain('.sk-lines .sk:nth-child(3){width:85%}');
+	});
+
+	it('no built file sets a style attribute from script by name', () => {
+		// A write through a name held in a variable cannot be seen here.
+		for (const file of BUILT) {
+			expect([file, /setAttribute\(\s*["'`]style["'`]/.test(read(file))]).toEqual([file, false]);
 		}
 	});
 });
@@ -244,13 +271,81 @@ describe('the README', () => {
 		expect(styles).toContain("one `<style>` element to the page's `<head>`");
 	});
 
-	it('says what to allow, and that a nonce is not it', () => {
-		expect(SECTION).toContain("`'unsafe-inline'` in `style-src`, or in `style-src-elem` alone");
-		expect(SECTION).toContain('**A nonce does not cover the styles.**');
-		expect(SECTION).toContain("the 2px that centres the player's play icon");
-		expect(SECTION).toContain(
-			"the width of the last line of each row in the list's loading skeleton"
+	it('says what to allow for the styles', () => {
+		expect(bullet('Styles.')).toContain(
+			"Allow them with `'unsafe-inline'` in `style-src`, or in `style-src-elem` alone."
 		);
+	});
+
+	it('says of a nonce what is true, in these words', () => {
+		expect(bullet('A nonce')).toBe(
+			"- **A nonce does not cover the styles.** `v1.js` gives the page's nonce to the script files it adds, and the loader gives its own to `v1.js`. The `<style>` elements carry none, so a nonce in `style-src` does not allow them. A browser also ignores `'unsafe-inline'` in a `style-src` that holds a nonce, so adding it there does not bring the styles back."
+		);
+	});
+
+	it('counts the style attributes the built files have, and says where they are', () => {
+		const count = BUILT.flatMap((file) => styleAttributes(read(file))).length;
+		const word = ['no', 'one', 'two', 'three', 'four', 'five'][count];
+		expect(bullet('Style attributes.')).toContain(
+			`The elements have ${word} style attributes of their own that can then be refused: the 2px that centres the player's play icon, and the widths of the first and the last line of each row in the list's loading skeleton, which the list's stylesheet sets too.`
+		);
+	});
+
+	it("quotes the player's own message", () => {
+		const quoted = [...SECTION.matchAll(/says "([^"]+)"/g)].map((match) => match[1]);
+		expect(quoted).toHaveLength(1);
+		expect(V1).toContain(quoted[0]);
+	});
+
+	it('names the hosts the built files name, and no other', () => {
+		const hosts: Record<string, string> = {
+			'api.show.fm': V1,
+			'book.show.fm': chunk('booking-'),
+			'm.cdn.media': V1,
+			'media.podcasterplus.com': V1,
+			'embed.cdn.media': read('click-loader.js')
+		};
+		const named = new Set(SECTION.match(/\b(?:[a-z0-9-]+\.)+(?:fm|media|com)\b/g));
+		// The product's name, not a host to allow.
+		named.delete('show.fm');
+		expect([...named].sort()).toEqual(Object.keys(hosts).sort());
+		for (const [host, built] of Object.entries(hosts)) expect(built).toContain(host);
+		expect(SECTION).toContain('the show.fm API (`https://api.show.fm`)');
+		expect(V1).toContain('https://api.show.fm');
+		expect(SECTION).toContain('the booking host (`https://book.show.fm`)');
+		expect(chunk('booking-')).toContain('https://book.show.fm');
+		expect(SECTION).toContain('a show.fm media host (`m.cdn.media` or `media.podcasterplus.com`)');
+	});
+
+	it('says the elements load no fonts, and the built files have none', () => {
+		expect(bullet('The player, the list')).toContain('The elements load no fonts.');
+		for (const file of [...BUILT, 'v1-fallback.css']) {
+			expect([file, /@font-face|\.woff/.test(read(file))]).toEqual([file, false]);
+		}
+	});
+
+	it('says what a refused image leaves: initials for a speaker, nothing for a cover', () => {
+		// The reader swaps a photo that fails for the initials.
+		expect(bullet('The player, the list')).toContain(
+			"The reader's speaker photos load from the addresses in the episode's credits, which `img-src` must allow: without it the initials show."
+		);
+		expect(chunk('transcript-')).toMatch(/\.onerror=\(\)=>\w+\.replaceWith\(/);
+		// The booking form has no such swap for its cover.
+		expect(bullet('The booking form')).toContain('without it the cover is not shown.');
+		expect(chunk('booking-')).not.toContain('onerror');
+	});
+
+	it('says first what allows the script', () => {
+		expect(SECTION.split('\n').find((line) => line.startsWith('- '))).toBe(bullet('The script.'));
+		expect(bullet('The script.')).toContain(
+			'by its host, which also serves the `chunks/` and `locales/` files `v1.js` adds from beside itself, or by a nonce on its script tag, which `v1.js` gives to the script files it adds'
+		);
+		expect(bullet('The script.')).toContain(
+			'`v1-fallback.css` is a stylesheet file, so its host goes in `style-src`'
+		);
+		// From beside itself: the paths v1.js holds are relative.
+		expect(V1).toMatch(/"\.\/chunks\/[\w-]+\.js"/);
+		expect(V1).toContain('locales/');
 	});
 
 	it('offers a frame for the player and the list only', () => {
@@ -259,7 +354,9 @@ describe('the README', () => {
 		expect(frames).toHaveLength(2);
 		const [booking, instead] = frames;
 		expect(booking).toMatch(/^- \*\*The booking form and its thank-you message\*\*/);
-		expect(instead).toContain('the iframe pages of the player and the list');
+		expect(instead).toContain(
+			'the iframe pages of the player and the list: the embed code builder in show.fm writes their code'
+		);
 		expect(instead).toContain('embed.cdn.media, in `frame-src`');
 		expect(instead).not.toMatch(/book/i);
 	});
@@ -275,5 +372,16 @@ describe('the README', () => {
 				'styles need what [Content Security Policy](#content-security-policy) says'
 			);
 		}
+	});
+
+	it('llms.txt says the same of a nonce, in its one line on a policy', () => {
+		const lines = LLMS.split('\n').filter((line) => /nonce/i.test(line));
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatch(/^- Content Security Policy: /);
+		expect(lines[0]).toContain(
+			"A nonce does not cover them: `v1.js` gives the page's nonce to the script files it adds, not to its styles."
+		);
+		expect(lines[0]).toContain("the player's and the list's iframes");
+		expect(lines[0]).not.toMatch(/book[^.]*iframe|framed booking/i);
 	});
 });
