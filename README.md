@@ -195,7 +195,7 @@ When an episode has a video, the standard player plays it. Nothing changes on th
 - **When the video cannot play** (its playlist does not load, or the browser can play neither HLS nor hls.js), the player plays the episode's audio instead, from the same point, and says so where the show's name and date were, and to screen readers: "The video can't play right now. Here's the audio." The play counts as before.
 - **The transcript.** Captions take the place of the transcript under the player, so `transcript="on"` and `"open"` offer no panel with a video. `transcript="reader"` still opens the reader, from the Transcript button on the picture.
 - **In an iframe**, Full screen and Picture in picture need `allow="fullscreen; picture-in-picture"` on the `<iframe>`. Without it the buttons are not offered.
-- **A Content Security Policy** must allow the video's host in `connect-src` and `media-src` (hls.js fetches the playlist and its segments), `blob:` in `media-src` (hls.js feeds the video through one), and the video's poster host in `img-src`. hls.js runs without a worker, so `worker-src` needs nothing.
+- **A Content Security Policy** must allow the video's host in `connect-src` and `media-src` (hls.js fetches the playlist and its segments), `blob:` in `media-src` (hls.js feeds the video through one), and the video's poster host in `img-src`. hls.js runs without a worker, so `worker-src` needs nothing. The rest is in [Content Security Policy](#content-security-policy).
 - From Svelte: `<PlayerCore {episode} videoLayout="fluid" />` lets the picture take the player's whole width at the video's own shape, with the controls under it, for a page of your own. The default, `fixed`, is the embed's layout.
 
 ### Report this episode
@@ -233,7 +233,7 @@ A URL that is not `http` or `https` is ignored, as with the audio.
 
 - The list of links is the fallback (`renderEpisodeListHTML`). It shows until the list loads and without JavaScript, and search engines follow its links.
 - `--showfm-height` reserves the list's height. The list keeps it as its minimum height and grows downwards only, so nothing below it moves when it loads. The embed code builder measures the list and writes the value.
-- The list's code is a separate file that `v1.js` adds from `chunks/` next to itself the first time a list is on the page, with the page's CSP nonce. A page without a list never downloads it. From npm it is bundled.
+- The list's code is a separate file that `v1.js` adds from `chunks/` next to itself the first time a list is on the page, with the page's CSP nonce. The nonce is for that script: the list's styles need what [Content Security Policy](#content-security-policy) says. A page without a list never downloads it. From npm it is bundled.
 
 | Attribute              | Values                              | Default               | What it does                                                                                                          |
 | ---------------------- | ----------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -287,7 +287,7 @@ The playing or paused row has a Transcript button when the episode has a transcr
 
 - The link and the audio control are the fallback (`renderEpisodeHTML`, the same markup as the player's). They show until the button loads and without JavaScript; with `v1-fallback.css` the link is visually hidden and the line keeps the button's height.
 - The button keeps one line of the same height in every state, so only its width changes: 40px for the small size, 48px (label) or 56px (icon) for the large one.
-- Its code is a separate file that `v1.js` adds from `chunks/` next to itself the first time a button is on the page, with the page's CSP nonce. The page's mini-player is in the same file. From npm it is bundled.
+- Its code is a separate file that `v1.js` adds from `chunks/` next to itself the first time a button is on the page, with the page's CSP nonce. The nonce is for that script: the button's styles need what [Content Security Policy](#content-security-policy) says. The page's mini-player is in the same file. From npm it is bundled.
 
 | Attribute              | Values                  | Default               | What it does                                                                                                                       |
 | ---------------------- | ----------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -398,6 +398,7 @@ How it behaves:
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
 - The form's code loads the first time one is on the page (a chunk next to `v1.js`, under 42 kB gzipped). A page with no booking element loads none of it.
 - With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
+- On a page with a Content Security Policy, the form needs its styles and the booking host allowed: see [Content Security Policy](#content-security-policy).
 
 What the guest does:
 
@@ -517,9 +518,16 @@ It never throws: `status` is `ok`, `not-found`, `unauthorized`, `rate-limited` o
 - `bookAnotherHref` is where "Book Another Time" leads. Without it the link goes to the link's booking page, written from the root (`/your-show/guest-interview`) when the page is on the booking host itself. `successFooter` is a snippet drawn at the foot of the confirmation, inside its card.
 - `BOOKING_ERROR_CODES` lists every refusal the booking host can send, and `BOOKING_DEFAULT_HOST` is `https://book.show.fm`.
 
-### Content Security Policy
+## Content Security Policy
 
-A page with a Content Security Policy needs the booking host (`https://book.show.fm`) in `connect-src`, for the form's and the message's requests, and in `frame-src`, for the check page a link can ask for before a request. Without `frame-src` the check page does not load, and the form does what it does when the check page has not started. The show's cover loads from its own address, which `img-src` must allow; without it the form shows the show's initial.
+A page with a Content Security Policy must allow what the elements draw with and what they load.
+
+- **Styles.** Every element keeps its CSS in `<style>` elements inside its shadow root: the player, the list, the play button and its mini-player, the transcript, the booking form and the thank-you message. The `load="click"` loader adds one `<style>` element to the page's `<head>` for its facades. A policy that does not allow inline style elements refuses them all: the element still loads and works, but it has no styles. Allow them with `'unsafe-inline'` in `style-src`, or in `style-src-elem` alone.
+- **A nonce does not cover the styles.** `v1.js` gives the page's nonce to the script files it adds, and the loader gives its own to `v1.js`. The `<style>` elements carry none, so a nonce in `style-src` does not allow them. A browser also ignores `'unsafe-inline'` in a `style-src` that holds a nonce, so adding it there does not bring the styles back.
+- **Style attributes.** A policy can allow style elements and still refuse style attributes, as `style-src-elem 'unsafe-inline'` beside a strict `style-src` does. The elements have two style attributes of their own that can then be refused: the 2px that centres the player's play icon, and the width of the last line of each row in the list's loading skeleton. Everything else they set from script, which a policy does not refuse. The `style` attribute in the snippets on this page is your page's own markup: where it is refused, give the element its `display: block` and its `min-height` in your stylesheet.
+- **The player, the list, the play button and the transcript** ask the show.fm API (`https://api.show.fm`) for their data, which `connect-src` must allow. The audio's host goes in `media-src`: without it the player says "This episode can't be played right now." The artwork's host goes in `img-src`: without it the artwork is not shown. The transcript fetches the episode's WebVTT from show.fm's media host, which `connect-src` must allow too. The elements load no fonts. A video needs more: see [Video](#video).
+- **The booking form and its thank-you message** need the booking host (`https://book.show.fm`) in `connect-src`, for the form's and the message's requests, and in `frame-src`, for the check page a link can ask for before a request. Without `frame-src` the check page does not load, and the form does what it does when the check page has not started. The show's cover loads from its own address, which `img-src` must allow; without it the form shows the show's initial.
+- **A site that cannot allow inline styles** can use a frame. A framed page is styled under its own host's policy, not the site's, and the site's policy needs only that host in `frame-src`: embed.cdn.media for the iframe pages of the player and the list, and the booking host for a framed booking page.
 
 ## Styling hooks
 
