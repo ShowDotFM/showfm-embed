@@ -247,32 +247,130 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		expect(mini.style.height).toBe('');
 	});
 
-	it('scrolls a focused element of the page clear of the bar, and leaves its own controls be', async () => {
-		const { root, section, control } = await open();
-		const scrolled = vi.fn();
-		vi.stubGlobal('scrollBy', scrolled);
+	describe('an element of the page that takes the focus under the bar', () => {
 		const box = (top: number, bottom: number) =>
 			({ top, bottom, left: 0, right: 800, width: 800, height: bottom - top }) as DOMRect;
-		section()!.getBoundingClientRect = () => box(620, 700);
-		// A link of the page whose foot is under the bar's head.
-		const link = document.createElement('a');
-		link.href = '#';
-		link.getBoundingClientRect = () => box(640, 660);
-		document.body.append(link);
-		link.focus();
-		expect(scrolled).toHaveBeenCalledWith(0, 48);
-		// One that is clear of it: nothing moves.
-		scrolled.mockClear();
-		link.getBoundingClientRect = () => box(500, 520);
-		link.blur();
-		link.focus();
-		expect(scrolled).not.toHaveBeenCalled();
-		// The bar's own controls are on it, not under it.
-		control('Collapse player')!.getBoundingClientRect = () => box(640, 680);
-		control('Collapse player')!.focus();
-		expect(scrolled).not.toHaveBeenCalled();
-		expect(root.activeElement).toBe(control('Collapse player'));
-		link.remove();
+		/** The bar from 620 to the window's foot at 700, and what the page was scrolled by. */
+		const under = async () => {
+			const opened = await open();
+			const scrolled = vi.fn();
+			vi.stubGlobal('scrollBy', scrolled);
+			opened.section()!.getBoundingClientRect = () => box(620, 700);
+			return { ...opened, scrolled };
+		};
+		/**
+		 * Says for `element` what a browser answers for `:focus-visible`: jsdom
+		 * does not know which focus the keyboard brought.
+		 */
+		const broughtBy = (element: Element, keyboard: boolean | 'unknown') => {
+			const matches = element.matches.bind(element);
+			element.matches = (selector: string) => {
+				if (selector !== ':focus-visible') return matches(selector);
+				if (keyboard === 'unknown') throw new SyntaxError('not a selector here');
+				return keyboard;
+			};
+			return element;
+		};
+		/** A link of the page with its box at `top` to `bottom`, inside `parent`, for the keyboard's focus. */
+		const link = (top: number, bottom: number, parent: Element = document.body) => {
+			const element = document.createElement('a');
+			element.href = '#';
+			element.getBoundingClientRect = () => box(top, bottom);
+			parent.append(element);
+			return broughtBy(element, true);
+		};
+
+		it('is scrolled clear of the bar when the keyboard brought the focus, and the bar’s own controls are left be', async () => {
+			const { root, control, scrolled } = await under();
+			// Its foot is under the bar's head.
+			const low = link(640, 660);
+			low.focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			// One that is clear of it: nothing moves.
+			scrolled.mockClear();
+			link(500, 520).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The bar's own controls are on it, not under it.
+			control('Collapse player')!.getBoundingClientRect = () => box(640, 680);
+			broughtBy(control('Collapse player')!, true).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			expect(root.activeElement).toBe(control('Collapse player'));
+		});
+
+		it('is left where it is when a pointer or a script gave it the focus', async () => {
+			const { scrolled } = await under();
+			broughtBy(link(640, 660), false).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is left where it is in a browser that does not know :focus-visible', async () => {
+			const { scrolled } = await under();
+			const low = broughtBy(link(640, 660), 'unknown');
+			expect(() => low.focus()).not.toThrow();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is left where it is when it is taller than the room above the bar: its top stays in the window', async () => {
+			const { scrolled } = await under();
+			// 612 pixels of room above the bar, less the 8 kept clear.
+			link(0, 4894).focus();
+			link(100, 900).focus();
+			// Its top would go 1 pixel above the window.
+			link(47, 660).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The tallest that still fits ends with its top at the window's own.
+			link(48, 660).focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48);
+		});
+
+		it.each(['fixed', 'sticky'])(
+			'is left where it is when it is %s, or inside an element that is',
+			async (position) => {
+				const { scrolled } = await under();
+				const own = link(640, 660);
+				own.style.position = position;
+				own.focus();
+				const foot = document.createElement('div');
+				foot.style.position = position;
+				const group = document.createElement('p');
+				foot.append(group);
+				document.body.append(foot);
+				link(640, 660, group).focus();
+				// Inside a shadow root inside it, too.
+				const inner = document.createElement('div');
+				group.append(inner);
+				const shadow = inner.attachShadow({ mode: 'open' });
+				const deep = document.createElement('button');
+				deep.getBoundingClientRect = () => box(640, 660);
+				shadow.append(deep);
+				broughtBy(deep, true).focus();
+				expect(scrolled).not.toHaveBeenCalled();
+				// The same three with nothing fixed or sticky about them are scrolled.
+				own.style.position = foot.style.position = '';
+				for (const element of [own, group.querySelector('a')!, deep]) {
+					scrolled.mockClear();
+					element.blur();
+					element.focus();
+					expect(scrolled).toHaveBeenCalledWith(0, 48);
+				}
+			}
+		);
+
+		it('is left where it is while the phone sheet is open, which keeps no room either', async () => {
+			viewport({ phone: true });
+			const { mini, control, scrolled } = await under();
+			await press(control('Expand player')!);
+			expect(mini.style.display).toBe('');
+			expect(mini.style.height).toBe('');
+			link(640, 660).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// Collapsed to the pill again, the room and the scroll are back.
+			await press(control('Collapse player')!);
+			expect(mini.style.display).toBe('block');
+			const low = link(640, 660);
+			low.focus();
+			expect(scrolled).toHaveBeenCalled();
+		});
 	});
 
 	it('Close stops playback, hides it and gives focus back; the next play brings back the bar', async () => {

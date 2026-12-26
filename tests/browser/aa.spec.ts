@@ -495,6 +495,154 @@ for (const [name, width, height] of [
 	});
 }
 
+// ── What the mini-player's scroll leaves alone ────────────────────────
+// The bar scrolls a short element clear when the keyboard brings the focus
+// under it (the test above). Everything here it must not move.
+
+/** A page with a play button first, then `body`; the bar opened by a press. Returns the bar's box. */
+async function withBar(page: Page, browserName: string, body: string) {
+	await page.setViewportSize({ width: 1100, height: 700 });
+	// Headless Firefox plays only a muted stream (see the test above).
+	if (browserName === 'firefox') {
+		await page.addInitScript(() => {
+			const play = HTMLMediaElement.prototype.play;
+			HTMLMediaElement.prototype.play = function () {
+				this.muted = true;
+				return play.call(this);
+			};
+		});
+	}
+	const filler = '<p>Words of the page.</p>'.repeat(40);
+	await serveList(page, `<p>${play()}</p>${body}${filler}`, {}, { width: 1068 });
+	await page.waitForFunction(
+		() => !!document.querySelector('showfm-play')?.shadowRoot?.querySelector('[data-play]')
+	);
+	await playableAudio(page);
+	await page.locator('showfm-play [data-play]').click();
+	const bar = page.locator('showfm-mini-player section');
+	await expect(bar).toBeVisible();
+	return (await bar.boundingBox())!;
+}
+const scrolledTo = (page: Page) => page.evaluate(() => scrollY);
+/** The page has had time to move, had anything asked it to. */
+const settled = (page: Page) => page.waitForTimeout(250);
+
+const TALL_MAIN =
+	'<p><a id="skip" href="#main">Skip to the content</a></p><main id="main" tabindex="-1" style="height:4894px;outline:0">The content.</main>';
+const topOfMain = (page: Page) =>
+	page.locator('#main').evaluate((main) => main.getBoundingClientRect().top);
+
+test('a skip link to a tall main lands at its top with the mini-player open', async ({
+	page,
+	browserName
+}) => {
+	await withBar(page, browserName, TALL_MAIN);
+	// By the keyboard: the browser's own jump to the fragment.
+	await page.locator('#skip').focus();
+	await page.keyboard.press('Enter');
+	await expect.poll(() => page.evaluate(() => location.hash)).toBe('#main');
+	await settled(page);
+	expect(Math.abs(await topOfMain(page))).toBeLessThanOrEqual(1);
+});
+
+test('a script that gives a tall main the focus leaves the page where it is with the mini-player open', async ({
+	page,
+	browserName
+}) => {
+	// What a theme's skip link does: main takes the focus, the page stays.
+	await withBar(page, browserName, TALL_MAIN);
+	const before = await topOfMain(page);
+	await page.locator('#main').evaluate((main: HTMLElement) => main.focus());
+	await expect(page.locator('#main')).toBeFocused();
+	await settled(page);
+	// A browser may bring the top of what it focuses to the top of the window: no further.
+	const after = await topOfMain(page);
+	expect(after).toBeGreaterThanOrEqual(-1);
+	expect(after).toBeLessThanOrEqual(before);
+});
+
+test('a pointer press in a tall field leaves the page where it is with the mini-player open', async ({
+	page,
+	browserName
+}) => {
+	await withBar(
+		page,
+		browserName,
+		'<p><textarea id="tall" aria-label="Your message" style="display:block;width:400px;height:900px"></textarea></p>'
+	);
+	const field = (await page.locator('#tall').boundingBox())!;
+	expect(field.y + field.height).toBeGreaterThan(700);
+	await page.mouse.click(field.x + 50, 300);
+	await expect(page.locator('#tall')).toBeFocused();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(0);
+});
+
+for (const under of [8, 20, 30]) {
+	test(`a pointer press on a page button that runs ${under} pixels under the mini-player lands`, async ({
+		page,
+		browserName
+	}) => {
+		const bar = await withBar(page, browserName, '');
+		// A button of the page across the bar's head, pressed 3 pixels above the bar.
+		await page.evaluate(
+			([top, left]) => {
+				const button = document.createElement('button');
+				button.id = 'low';
+				button.textContent = 'Send';
+				button.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:120px;height:40px`;
+				button.addEventListener('click', () => (button.dataset.pressed = 'yes'));
+				document.body.append(button);
+			},
+			[bar.y + under - 40, bar.x + bar.width / 2 - 60]
+		);
+		await page.mouse.move(bar.x + bar.width / 2, bar.y - 3);
+		await page.mouse.down();
+		await settled(page);
+		await page.mouse.up();
+		await expect(page.locator('#low')).toHaveAttribute('data-pressed', 'yes');
+		expect(await scrolledTo(page)).toBe(0);
+	});
+}
+
+test('a fixed foot of the page’s own is not scrolled for as Tab goes through it with the mini-player open', async ({
+	page,
+	browserName
+}) => {
+	await withBar(
+		page,
+		browserName,
+		'<div style="position:fixed;left:0;right:0;bottom:0;padding:8px"><button id="one">One</button> <button id="two">Two</button> <button id="three">Three</button></div>'
+	);
+	await page.locator('showfm-play [data-play]').focus();
+	for (const id of ['one', 'two', 'three']) {
+		await page.keyboard.press('Tab');
+		await expect(page.locator(`#${id}`)).toBeFocused();
+		await settled(page);
+		expect(await scrolledTo(page), id).toBe(0);
+	}
+});
+
+test('a focusable region taller than the window keeps its top in view when Tab reaches it with the mini-player open', async ({
+	page,
+	browserName
+}) => {
+	await withBar(
+		page,
+		browserName,
+		'<div id="region" tabindex="0" role="region" aria-label="A long table" style="height:1500px">A long table.</div>'
+	);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#region')).toBeFocused();
+	await settled(page);
+	const top = await page
+		.locator('#region')
+		.evaluate((region) => region.getBoundingClientRect().top);
+	expect(top).toBeGreaterThanOrEqual(0);
+	expect(top).toBeLessThan(700);
+});
+
 // ── The fall back markup, before the script loads or without it ───────
 for (const [name, title] of [
 	['the episode’s title', EPISODE.title],

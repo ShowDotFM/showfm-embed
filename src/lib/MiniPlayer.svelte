@@ -381,9 +381,13 @@
 	// The bar and the pill are fixed over the foot of the window. While one
 	// is there the host, at the end of the body, is as tall as it stands
 	// from the window's foot, so the end of the page can be scrolled clear
-	// of it; and an element of the page that takes the focus under it is
-	// scrolled clear (WCAG 2.4.11). The sheet is modal: nothing behind it
-	// holds the focus.
+	// of it; and an element of the page that takes the keyboard's focus
+	// under it is scrolled clear (WCAG 2.4.11). Only the keyboard's focus
+	// (:focus-visible; a pointer press and a script's focus() move nothing),
+	// only an element that fits in the room above the bar, so its top never
+	// leaves the window, and never one that is fixed or sticky or inside
+	// such an element, which a scroll does not move. The sheet is modal:
+	// nothing behind it holds the focus.
 	let surface = $state<HTMLElement | null>(null);
 	$effect(() => {
 		const bar = surface;
@@ -398,10 +402,29 @@
 		const clear = (event: FocusEvent) => {
 			const target = event.composedPath()[0];
 			if (!(target instanceof Element) || bar.contains(target)) return;
+			try {
+				if (!target.matches(':focus-visible')) return;
+			} catch {
+				// A browser without the selector: the room at the end is enough.
+				return;
+			}
 			const box = target.getBoundingClientRect();
 			const over = bar.getBoundingClientRect();
-			if (box.bottom > over.top && box.right > over.left && box.left < over.right)
-				scrollBy(0, box.bottom - over.top + 8);
+			const by = box.bottom - over.top + 8;
+			if (
+				box.bottom <= over.top ||
+				box.right <= over.left ||
+				box.left >= over.right ||
+				box.top < by
+			)
+				return;
+			for (
+				let node: Element | null = target;
+				node;
+				node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
+			)
+				if (/fixed|sticky/.test(getComputedStyle(node).position)) return;
+			scrollBy(0, by);
 		};
 		document.addEventListener('focusin', clear);
 		return () => {
