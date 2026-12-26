@@ -380,6 +380,21 @@ describe('the README', () => {
 		}
 	});
 
+	it('says what the Svelte source does with a refused <style> element, and keeps that out of v1.js', () => {
+		expect(bullet('In Svelte')).toContain(
+			'Where your policy refuses that element, the document (or that shadow root) adopts the same rules as a constructed style sheet instead, after its own stylesheets, and gives them up when the last player that needs them has gone; the browser still reports the refused element.'
+		);
+		// The elements' build defines the name the helper asks for, so what an
+		// app's build does with a refused element is not in v1.js at all (the
+		// helper is there and in no chunk): nothing in v1.js asks whether a
+		// <style> element has its sheet.
+		const source = readFileSync(resolve(ROOT, 'dist/svelte/sheets.js'), 'utf-8');
+		expect(source).toContain("typeof __SHOWFM_ELEMENTS__ !== 'undefined'");
+		expect(source).toMatch(/style\.sheet\b/);
+		for (const file of BUILT) expect(read(file), file).not.toContain('__SHOWFM_ELEMENTS__');
+		expect(V1).not.toMatch(/\.sheet\b/);
+	});
+
 	it("quotes the player's own message, here and wherever else the README quotes it", () => {
 		const quoted = [...SECTION.matchAll(/says "([^"]+)"/g)].map((match) => match[1]);
 		expect(quoted).toHaveLength(1);

@@ -154,18 +154,25 @@ function makePackage(dir: string) {
 }
 
 /** A page bundle of one harness, as `<folder>/harness.js`. */
-async function bundleHarness(dir: string, entry: string, folder: string) {
+async function bundleHarness(
+	dir: string,
+	entry: string,
+	folder: string,
+	css: 'injected' | 'external' = 'injected'
+) {
 	const { build } = await import('vite');
 	const { svelte } = await import('@sveltejs/vite-plugin-svelte');
 	await build({
 		configFile: false,
 		logLevel: 'warn',
 		root: ROOT,
-		// The components carry their CSS, as an app's bundler would add it.
+		// The components carry their CSS, as an app's bundler would add it; or
+		// it goes in a file beside the script (harness.css), as in an app whose
+		// pages allow no inline styles.
 		plugins: [
 			svelte({
 				configFile: resolve(ROOT, 'svelte.config.js'),
-				compilerOptions: { css: 'injected' }
+				compilerOptions: { css }
 			})
 		],
 		resolve: { conditions: ['browser'] },
@@ -176,7 +183,8 @@ async function bundleHarness(dir: string, entry: string, folder: string) {
 			lib: {
 				entry: resolve(ROOT, 'tests/browser', entry),
 				formats: ['es'],
-				fileName: () => 'harness.js'
+				fileName: () => 'harness.js',
+				cssFileName: 'harness'
 			}
 		}
 	});
@@ -193,4 +201,5 @@ export default async function globalSetup() {
 	// The harnesses follow the source, so they are built on every run.
 	await bundleHarness(VIDEO_FIXTURE, 'video-harness.svelte.ts', 'harness');
 	await bundleHarness(VIDEO_FIXTURE, 'booking-form-harness.svelte.ts', 'booking-harness');
+	await bundleHarness(VIDEO_FIXTURE, 'styles-harness.svelte.ts', 'styles-harness', 'external');
 }

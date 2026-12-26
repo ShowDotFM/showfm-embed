@@ -325,6 +325,9 @@ const classicChunks: Plugin = {
  * minifying, and Rollup may share modules between chunks there.
  */
 const cdnBuild = (inV1: Set<string> | null): UserConfig => ({
+	// Tells sheets.ts that this is the elements' build: every component is in
+	// an element's own shadow root, whose CSS is all adopted.
+	define: { __SHOWFM_ELEMENTS__: 'true' },
 	plugins: [
 		lazyLocales,
 		...(inV1 ? [bookingOwnCopies(inV1), classicChunks, recordBundled('cdn', 'dist/cdn')] : []),

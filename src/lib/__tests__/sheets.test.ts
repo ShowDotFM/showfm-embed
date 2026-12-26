@@ -2,9 +2,13 @@
  * Where an element's CSS goes (sheets.ts): a constructed sheet in a browser
  * that has them, else a <style> element with the page's nonce.
  *
- * jsdom has no constructed sheets, so the first half runs as an older
- * browser does. The second half gives jsdom a small stand-in for them, to
- * hold the order of the adopted sheets and that one sheet serves every root.
+ * jsdom has no constructed sheets, so the first part runs as an older
+ * browser does. The second gives jsdom a small stand-in for them, to hold
+ * the order of the adopted sheets and that one sheet serves every root, as
+ * the elements' build does it (the name that build defines is set here).
+ * The third is an app's own build of the Svelte source, where the name is
+ * not defined: CSS in the app's tree is a <style> element, and the root
+ * adopts it only when the page's policy refused the element.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,7 +26,45 @@ afterEach(() => {
 	document.head.innerHTML = '';
 	document.body.innerHTML = '';
 	delete (Document.prototype as unknown as { adoptedStyleSheets?: unknown }).adoptedStyleSheets;
+	delete (document as unknown as { adoptedStyleSheets?: unknown }).adoptedStyleSheets;
 });
+
+/** A stand-in: what sheets.ts uses of a constructed sheet, and no more. */
+class FakeSheet {
+	css = '';
+	replaceSync(css: string) {
+		this.css = css;
+	}
+}
+const made: FakeSheet[] = [];
+/** Gives jsdom constructed sheets, then loads the module: as the elements' build, or as an app's. */
+const withSheets = async (elements: boolean): Promise<Sheets> => {
+	made.length = 0;
+	vi.stubGlobal(
+		'CSSStyleSheet',
+		class extends FakeSheet {
+			constructor() {
+				super();
+				made.push(this);
+			}
+		}
+	);
+	if (elements) vi.stubGlobal('__SHOWFM_ELEMENTS__', true);
+	Object.defineProperty(Document.prototype, 'adoptedStyleSheets', {
+		configurable: true,
+		writable: true,
+		value: []
+	});
+	vi.resetModules();
+	return import('../sheets');
+};
+const adopting = () => {
+	const shadow = root() as ShadowRoot & { adoptedStyleSheets: FakeSheet[] };
+	shadow.adoptedStyleSheets = [];
+	return shadow;
+};
+const css = (shadow: { adoptedStyleSheets: unknown[] }) =>
+	(shadow.adoptedStyleSheets as FakeSheet[]).map((sheet) => sheet.css);
 
 describe('in a browser without constructed sheets', () => {
 	const load = async (): Promise<Sheets> => {
@@ -86,41 +128,8 @@ describe('in a browser without constructed sheets', () => {
 	});
 });
 
-describe('in a browser with constructed sheets', () => {
-	/** A stand-in: what sheets.ts uses of a constructed sheet, and no more. */
-	class FakeSheet {
-		css = '';
-		replaceSync(css: string) {
-			this.css = css;
-		}
-	}
-	const made: FakeSheet[] = [];
-	const load = async (): Promise<Sheets> => {
-		made.length = 0;
-		vi.stubGlobal(
-			'CSSStyleSheet',
-			class extends FakeSheet {
-				constructor() {
-					super();
-					made.push(this);
-				}
-			}
-		);
-		Object.defineProperty(Document.prototype, 'adoptedStyleSheets', {
-			configurable: true,
-			writable: true,
-			value: []
-		});
-		vi.resetModules();
-		return import('../sheets');
-	};
-	const adopting = () => {
-		const shadow = root() as ShadowRoot & { adoptedStyleSheets: FakeSheet[] };
-		shadow.adoptedStyleSheets = [];
-		return shadow;
-	};
-	const css = (shadow: { adoptedStyleSheets: unknown[] }) =>
-		(shadow.adoptedStyleSheets as FakeSheet[]).map((sheet) => sheet.css);
+describe('in the elements’ build, in a browser with constructed sheets', () => {
+	const load = () => withSheets(true);
 
 	it('adopts a sheet and adds no <style> element', async () => {
 		const { addStyles } = await load();
@@ -175,5 +184,137 @@ describe('in a browser with constructed sheets', () => {
 		expect(document.head.querySelector('style#svelte-abc')?.textContent).toBe('p{color:red}');
 		expect(document.adoptedStyleSheets).toEqual([]);
 		expect(made).toHaveLength(0);
+	});
+});
+
+describe('in an app’s build of the Svelte source, in a browser with constructed sheets', () => {
+	const load = () => withSheets(false);
+	/** What a browser answers for a <style> element the page's policy refused: it has no sheet. */
+	const refusing = () => vi.spyOn(HTMLStyleElement.prototype, 'sheet', 'get').mockReturnValue(null);
+	/** An element of the app's tree, in the page or in `parent`. */
+	const inTree = (parent: ParentNode = document.body) => {
+		const element = document.createElement('div');
+		parent.append(element);
+		return element;
+	};
+
+	afterEach(() => vi.restoreAllMocks());
+
+	it('adopts at once the CSS of a shadow root a component made for itself', async () => {
+		const { addStyles } = await load();
+		const shadow = adopting();
+		const remove = addStyles(shadow, 'p{color:red}');
+		expect(css(shadow)).toEqual(['p{color:red}']);
+		expect(shadow.querySelector('style')).toBeNull();
+		remove();
+		expect(css(shadow)).toEqual([]);
+	});
+
+	it('puts CSS for the app’s tree in a <style> element, with the nonce, and adopts nothing when the element has its sheet', async () => {
+		const { addStyles } = await load();
+		const meta = document.createElement('meta');
+		meta.setAttribute('property', 'csp-nonce');
+		meta.nonce = 'fromMeta';
+		document.head.append(meta);
+		const stage = inTree();
+		stage.append(document.createElement('video'));
+		const remove = addStyles(stage, 'video{width:100%}', -2, true);
+		const style = stage.firstElementChild as HTMLStyleElement;
+		expect(style.localName).toBe('style');
+		expect(style.nonce).toBe('fromMeta');
+		expect(style.sheet).not.toBeNull();
+		expect(css(document)).toEqual([]);
+		expect(made).toHaveLength(0);
+		remove();
+		expect(stage.querySelector('style')).toBeNull();
+		// In a shadow root the app made: the same, and that root adopts nothing.
+		// (jsdom gives a <style> element in a shadow root no sheet; a browser does.)
+		vi.spyOn(HTMLStyleElement.prototype, 'sheet', 'get').mockReturnValue({} as CSSStyleSheet);
+		const shadow = adopting();
+		addStyles(inTree(shadow), 'video{width:100%}', -2, true);
+		expect(shadow.querySelectorAll('style')).toHaveLength(1);
+		expect(css(shadow)).toEqual([]);
+		expect(made).toHaveLength(0);
+	});
+
+	it('has the document adopt the CSS of a <style> element the page’s policy refused, after the page’s own sheets', async () => {
+		const { addStyles } = await load();
+		const own = new FakeSheet();
+		own.css = 'the page’s own';
+		(document as unknown as { adoptedStyleSheets: FakeSheet[] }).adoptedStyleSheets = [own];
+		refusing();
+		const stage = inTree();
+		const remove = addStyles(stage, 'stage', -2, true);
+		// The element stays where it was put: refused, it does nothing.
+		expect(stage.querySelectorAll('style')).toHaveLength(1);
+		expect(css(document)).toEqual(['the page’s own', 'stage']);
+		remove();
+		expect(stage.querySelector('style')).toBeNull();
+		expect(css(document)).toEqual(['the page’s own']);
+	});
+
+	it('keeps the adopted CSS until the last component that needs it has gone', async () => {
+		const { addStyles } = await load();
+		refusing();
+		const first = addStyles(inTree(), 'stage', -2, true);
+		const second = addStyles(inTree(), 'stage', -2, true);
+		expect(made).toHaveLength(1);
+		expect(css(document)).toEqual(['stage']);
+		first();
+		expect(css(document)).toEqual(['stage']);
+		// Taking the same one away twice takes nothing from the other.
+		first();
+		expect(css(document)).toEqual(['stage']);
+		second();
+		expect(css(document)).toEqual([]);
+		// And it comes back for the next component.
+		const third = addStyles(inTree(), 'stage', -2, true);
+		expect(css(document)).toEqual(['stage']);
+		third();
+		expect(css(document)).toEqual([]);
+	});
+
+	it('keeps the stage’s CSS before the reader frame’s, whichever was refused first', async () => {
+		const { addStyles } = await load();
+		refusing();
+		addStyles(inTree(), 'reader', -1);
+		addStyles(inTree(), 'stage', -2, true);
+		expect(css(document)).toEqual(['stage', 'reader']);
+	});
+
+	it('has a shadow root the app made adopt it, not the document', async () => {
+		const { addStyles } = await load();
+		refusing();
+		const shadow = adopting();
+		const remove = addStyles(inTree(shadow), 'stage', -2, true);
+		expect(css(shadow)).toEqual(['stage']);
+		expect(css(document)).toEqual([]);
+		remove();
+		expect(css(shadow)).toEqual([]);
+	});
+
+	it('adopts nothing for an element that is not in a document yet: it has no sheet there either', async () => {
+		const { addStyles } = await load();
+		const loose = document.createElement('div');
+		addStyles(loose, 'stage', -2, true);
+		expect(loose.querySelectorAll('style')).toHaveLength(1);
+		expect(css(document)).toEqual([]);
+		expect(made).toHaveLength(0);
+	});
+});
+
+describe('in an app’s build of the Svelte source, in a browser without constructed sheets', () => {
+	it('leaves a refused <style> element as it is: there is nothing to adopt', async () => {
+		vi.resetModules();
+		const { addStyles } = await import('../sheets');
+		const refused = vi.spyOn(HTMLStyleElement.prototype, 'sheet', 'get').mockReturnValue(null);
+		const stage = document.createElement('div');
+		document.body.append(stage);
+		const remove = addStyles(stage, 'stage', -2, true);
+		expect(stage.querySelectorAll('style')).toHaveLength(1);
+		expect('adoptedStyleSheets' in document).toBe(false);
+		remove();
+		expect(stage.querySelector('style')).toBeNull();
+		refused.mockRestore();
 	});
 });
