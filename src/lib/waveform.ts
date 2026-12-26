@@ -94,15 +94,18 @@ export function drawWave(canvas: HTMLCanvasElement, options: WaveDrawOptions): v
 	ctx.clearRect(0, 0, w, h);
 
 	const progress = Math.max(0, Math.min(1, options.progress));
-	// Drawn last, over the bars: on a whole pixel, in the middle, where every
-	// bar crosses it.
+	// Drawn last, over the bars, in the middle, where every bar crosses it.
+	// On whole device pixels, at least one tall: where a CSS pixel is not a
+	// whole number of them (a 125% display), a line laid on CSS pixels falls
+	// across two rows and is drawn fainter in each.
 	const line = () => {
 		if (!options.line) return;
-		const y = Math.floor((h - 1) / 2);
+		const y = Math.round(Math.floor((h - 1) / 2) * dpr) / dpr;
+		const tall = Math.max(1, Math.round(dpr)) / dpr;
 		ctx.fillStyle = options.line;
-		ctx.fillRect(0, y, w, 1);
+		ctx.fillRect(0, y, w, tall);
 		ctx.fillStyle = options.played;
-		ctx.fillRect(0, y, w * progress, 1);
+		ctx.fillRect(0, y, w * progress, tall);
 	};
 
 	if (options.wave && options.peaks.length > 0) {

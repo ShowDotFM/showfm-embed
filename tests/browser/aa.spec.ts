@@ -532,6 +532,64 @@ for (const theme of ['light', 'dark'] as const) {
 	}
 }
 
+// A display that draws a CSS pixel on a part of a device pixel (125% is the
+// scaling of many laptops): the line is still one whole row that stands 3 to
+// 1 against the card, from end to end.
+for (const ratio of [1.1, 1.25, 1.5, 1.75]) {
+	for (const theme of ['light', 'dark'] as const) {
+		test(`the standard player’s track line is a whole row at 3 to 1 at ${ratio} device pixels a pixel, ${theme}`, async ({
+			browser
+		}) => {
+			const context = await browser.newContext({ deviceScaleFactor: ratio });
+			const page = await context.newPage();
+			await serveList(
+				page,
+				player(`theme="${theme}"`),
+				{},
+				{ head: theme === 'dark' ? '<style>body{background:#0e0d13;color:#ecebf0}</style>' : '' }
+			);
+			const host = page.locator('showfm-player');
+			await expect(host.getByRole('slider', { name: 'Seek' })).toBeVisible();
+			expect(await page.evaluate(() => devicePixelRatio)).toBeCloseTo(ratio, 5);
+			const best = await host.evaluate((element) => {
+				const root = element.shadowRoot!;
+				const canvas = root.querySelector('canvas')!;
+				const card = getComputedStyle(root.querySelector('[part="container"]')!).backgroundColor;
+				const [r0, g0, b0] = card.match(/[\d.]+/g)!.map(Number);
+				const light = (r: number, g: number, b: number) => {
+					const [x, y, z] = [r, g, b].map((part) => {
+						const value = part / 255;
+						return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+					});
+					return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+				};
+				const under = light(r0, g0, b0);
+				const { width, height } = canvas;
+				const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+				// The row of device pixels with the most of its length at 3 to 1.
+				let best = 0;
+				for (let y = 0; y < height; y++) {
+					let columns = 0;
+					for (let x = 0; x < width; x++) {
+						const at = (y * width + x) * 4;
+						const alpha = pixels[at + 3] / 255;
+						const over = [0, 1, 2].map(
+							(part) => pixels[at + part] * alpha + [r0, g0, b0][part] * (1 - alpha)
+						);
+						const drawn = light(over[0], over[1], over[2]);
+						if ((Math.max(drawn, under) + 0.05) / (Math.min(drawn, under) + 0.05) >= 3)
+							columns += 1;
+					}
+					best = Math.max(best, columns / width);
+				}
+				return best;
+			});
+			expect(best).toBeGreaterThan(0.98);
+			await context.close();
+		});
+	}
+}
+
 // ── The mini-player bar and the page under it ─────────────────────────
 for (const [name, width, height] of [
 	['a desktop window', 1100, 700],

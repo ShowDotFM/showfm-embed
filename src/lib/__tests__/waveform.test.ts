@@ -3,7 +3,7 @@
  * waveform on every load) and a crash-free draw path where canvas 2D contexts
  * don't exist (jsdom) — the visual layer must never break seeking.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { drawWave, genPeaks } from '../waveform';
 
 describe('genPeaks', () => {
@@ -95,6 +95,31 @@ describe('drawWave', () => {
 		expect(rects[0]).toEqual({ colour: '#8f8d96', x: 0, y: 12, w: 300, h: 1 });
 		expect(rects[1].w).toBe(0);
 	});
+
+	it.each([1.1, 1.25, 1.5, 1.75, 2, 3])(
+		'lays the line on whole device pixels, at least one tall, at %s device pixels a pixel',
+		(ratio) => {
+			vi.stubGlobal('devicePixelRatio', ratio);
+			for (const [width, height] of [
+				[560, 46],
+				[300, 26],
+				[288, 31]
+			]) {
+				const { canvas, rects } = recorded(width, height);
+				drawWave(canvas, { ...options, line: '#8f8d96' });
+				expect(rects).toHaveLength(2);
+				for (const rect of rects) {
+					// In device pixels: a whole row to start on, a whole number of rows tall.
+					expect(Math.abs(rect.y * ratio - Math.round(rect.y * ratio))).toBeLessThan(1e-9);
+					expect(Math.abs(rect.h * ratio - Math.round(rect.h * ratio))).toBeLessThan(1e-9);
+					expect(Math.round(rect.h * ratio)).toBe(Math.max(1, Math.round(ratio)));
+					// Still in the middle: within a pixel of where it was.
+					expect(Math.abs(rect.y - Math.floor((height - 1) / 2))).toBeLessThan(1);
+				}
+			}
+			vi.unstubAllGlobals();
+		}
+	);
 
 	it('draws no line without the option', () => {
 		const { canvas, rects } = recorded(560, 46);
