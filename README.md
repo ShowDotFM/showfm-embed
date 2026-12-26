@@ -324,7 +324,7 @@ The page has one mini-player. It appears after the first play from a play button
 - **"Powered by show.fm"** shows in the mini-player when no embed above it on the page shows it, so a page with only play buttons still carries it once. Buttons with `mini-player="off"` open no mini-player, so the first of them shows the credit beside itself, in the button's muted text. It never wraps, so the button keeps its 40px line (48px for the large label): where "Powered by show.fm" does not fit, it shows "show.fm", never less, in any font. Where even that leaves too little room, the button's label gives way and ends in an ellipsis ("Pause · 52 min left" is long); the button keeps its full name. The credit is always a link named "Powered by show.fm". Give a button that carries the credit at least about 90px of width with `size="sm"`, or about 130px with `size="lg"` (its icon alone is 56px, its label keeps 60px of padding and icon): below that, the button and "show.fm" can't share one line, so the credit runs past the container's edge rather than wrapping or disappearing.
 - `--showfm-bottom-offset` lifts it above a cookie bar or a chat bubble. Set it on the page (`:root`) or on the element that opens the mini-player. The other [styling hooks](#styling-hooks) work the same way: the mini-player takes those of the element that opened it.
 - Opening it never moves focus. It says "Now playing: {title}" through a polite live region, and announces pausing, playing, a speed change and a suspended show. Under reduced motion nothing animates.
-- While the bar or the pill is there, the `showfm-mini-player` element at the end of the body is as tall as the bar stands from the foot of the window, so the last lines of the page can be scrolled clear of it, and an element of the page that takes the keyboard focus under the bar is scrolled clear of it. Closing it gives the room back.
+- While the bar or the pill is there, the `showfm-mini-player` element at the end of the body is as tall as the bar stands from the foot of the window, so the last lines of the page can be scrolled clear of it. An element of the page that the keyboard brings the focus to under the bar is scrolled clear of it, when it fits in the room above the bar and is neither fixed or sticky nor inside an element that is. A focus that a pointer or a script brings moves nothing. Closing the mini-player gives the room back.
 - From outside, style it with `showfm-mini-player::part(mini-player)`.
 - The mini-player keeps playing while the visitor scrolls, not across page loads (unless the site is a single-page app).
 
@@ -537,7 +537,7 @@ A page with a Content Security Policy must allow what the elements draw with and
 
 ## Accessibility
 
-The elements are built and tested to WCAG 2.2 level AA: in Chromium, Firefox and WebKit, in the light and dark appearances, at 320 CSS pixels wide and at 200% text, with axe-core and with tests of the keyboard, the focus and what is announced.
+The elements are built and tested to WCAG 2.2 level AA: in Chromium, Firefox and WebKit, in the light and dark appearances, at 320 CSS pixels wide and at 200% zoom, with axe-core and with tests of the keyboard, the focus and what is announced.
 
 What the elements do:
 
@@ -545,8 +545,8 @@ What the elements do:
 - Text reaches 4.5:1 on the surface it is on, whatever the [styling hooks](#styling-hooks) are set to. What marks a control reaches 3:1: the fill of a button, the edge of a field in the booking form, the played waveform, and the scrubber's track line before anything has played.
 - What changes without the focus moving is announced once, in a polite status line: playing, pausing, a speed change, an episode that cannot be played, the count a search finds, a chosen day, a list or a transcript that a press loaded.
 - Focus never falls to the page. When a pressed control goes, focus moves to its neighbour: "Try again" when the audio fails, the other month button at the end of the calendar's range, the heading over what a retry reloads, "Add another link" when a link is removed, and the first control of a list or a transcript that a `load="click"` press loaded.
-- A focused control is never under something else: the booking form scrolls a time clear of its Confirm bar, and the [mini-player](#the-mini-player) keeps room for itself at the end of the page and scrolls a focused element of the page clear of its bar.
-- Nothing is cut or pushed out of the card at 320 pixels except an episode's title and its show and date line, which stay on one line and end in an ellipsis (the [height contract](#the-height-contract) leaves them one line); the whole title is in the link's name and on the page it opens.
+- A focused control is never wholly under something else: the booking form scrolls a time clear of its Confirm bar, and the [mini-player](#the-mini-player) keeps room for itself at the end of the page and scrolls clear of its bar an element of the page that the keyboard brings the focus to there.
+- Nothing is pushed out of a card at 320 pixels, and the sentences the elements say for themselves wrap there: the `load="click"` facade's, and a player's that could not load or whose show is not available. What stays on one line and ends in an ellipsis is what a show wrote, where the [height contract](#the-height-contract) leaves it one line: an episode's title and its show and date line in the player (the video fall back's message stands in that line), the title in the mini-player, and the reader's line of context. The whole title is in the link's name and on the page it opens. A list's descriptions are clamped to the lines its layout gives them.
 - Targets are 24 by 24 pixels or more, or 24 pixels clear of each other. Under reduced motion nothing animates but the loading spinners, slowly. In forced colours the chosen day and the filled buttons keep a mark.
 
 What the page must provide:
@@ -555,7 +555,7 @@ What the page must provide:
 - **Contrast for elements with no card.** The play button, its messages and the Minimal list are drawn on the page: set `--showfm-background` to the page's colour when it is not white (see [Styling hooks](#styling-hooks)). The link under the booking form needs nothing: it stands on a patch of the form's own surface.
 - **A heading above the booking form.** Its headings start at the second level.
 - **Captions and transcripts.** The elements show a show's captions and transcript when it has them. Whether it has them is the show's.
-- A page's own styles do not reach inside the elements. A style that hides the focus ring of every button on the page (`outline: none`) does reach the `load="click"` facade, which is drawn in the page until it is pressed: the facade's own ring is more specific than a rule for `button` or `:focus`, and loses only to `!important`.
+- A page's own styles do not reach inside the elements. A style that hides the focus ring of every button on the page (`outline: none`) does reach the `load="click"` facade, which is drawn in the page until it is pressed: the facade's own ring is more specific than a rule for `button` or `:focus`, and loses to a more specific rule (one with an id in it, say) or to `!important`.
 
 ## Styling hooks
 
@@ -689,7 +689,7 @@ The shared test cases are in the package at `@showfm/embed/fixtures/fallback/*.j
 - From npm, German and French are bundled. The CDN script carries English only: when an element's language resolves to German or French, it adds `locales/de.js` or `locales/fr.js` (under 0.6 kB gzipped) from next to itself, once per page, and the element re-renders in that language. An English page downloads nothing more.
 - The booking form's strings, in the same three languages, are part of its own code, so it loads no locale file. Its German is formal ("Sie"). In English it shows a refusal in the booking host's own words; in German and French it shows its own sentence for the refusal's code.
 - Override any string for every element with `window.showfmStrings = { error: '...' }` before the script runs, or for one element with `element.strings = { play: '...' }`. The element's own overrides win. The keys are in `STRING_TABLES.en`; the booking form's are the `BookingStringKey` type, listed in `BOOKING_STRING_TABLES.en` from `@showfm/embed/svelte`.
-- Keep overrides short. The compact player has 1px of spare height, so error, blocked and suspended messages must fit one line (40 characters is the limit the shipped strings keep). A longer one is cut with an ellipsis rather than adding a line.
+- Keep overrides short. The compact player has 1px of spare height, so error, blocked and suspended messages must fit one line (40 characters is the limit the shipped strings keep). A longer one in a loaded player is cut with an ellipsis rather than adding a line. The sentence of a player that could not load, or whose show is not available, wraps instead: a second line fits in the standard card and makes the compact one taller.
 
 ## The height contract
 
