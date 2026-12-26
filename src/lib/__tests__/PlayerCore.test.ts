@@ -5,7 +5,7 @@
  * playback interactions against jsdom's stubbed media element, and the
  * ?src= attribution on the audio URL.
  */
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { axe, toHaveNoViolations } from 'jest-axe';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import PlayerCore from '../PlayerCore.svelte';
@@ -134,6 +134,9 @@ describe('playback interactions', () => {
 	});
 });
 
+/** The card's sentence, with its full stop: the status line says it without one. */
+const SAID_ON_THE_CARD = 'This episode can’t be played right now.';
+
 describe('playback error resilience', () => {
 	/** Temporarily make play() reject, restoring the resolving stub afterwards. */
 	async function withRejectingPlay(error: Error, run: () => Promise<void>) {
@@ -247,7 +250,7 @@ describe('playback error resilience', () => {
 			}
 		);
 		await fireEvent(container.querySelector('audio')!, new Event('error'));
-		expect(await screen.findByText(/can’t be played right now/)).toBeInTheDocument();
+		expect(await screen.findByText(SAID_ON_THE_CARD)).toBeInTheDocument();
 		expect(screen.queryByText(NOTICE)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 		expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument();
@@ -260,7 +263,7 @@ describe('playback error resilience', () => {
 			async () => {
 				render(PlayerCore, { props: { episode: makeEpisode() } });
 				await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-				expect(await screen.findByText(/can’t be played right now/)).toBeInTheDocument();
+				expect(await screen.findByText(SAID_ON_THE_CARD)).toBeInTheDocument();
 				expect(screen.getByRole('link', { name: /listen on show\.fm/i })).toBeInTheDocument();
 				await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 				expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument();
@@ -285,7 +288,7 @@ describe('playback error resilience', () => {
 				expect(container.querySelector('audio')!.playbackRate).toBe(1.25);
 
 				await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-				expect(await screen.findByText(/can’t be played right now/)).toBeInTheDocument();
+				expect(await screen.findByText(SAID_ON_THE_CARD)).toBeInTheDocument();
 				await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
 				const remounted = container.querySelector('audio')!;
@@ -352,9 +355,40 @@ describe('playback error resilience', () => {
 		outside.focus();
 
 		await fireEvent(container.querySelector('audio')!, new Event('error'));
-		expect(await screen.findByText(/can’t be played right now/)).toBeInTheDocument();
+		expect(await screen.findByText(SAID_ON_THE_CARD)).toBeInTheDocument();
 		expect(document.activeElement).toBe(outside);
+		// It is said all the same: the status line is polite, and takes no focus.
+		expect(screen.getByRole('status')).toHaveTextContent(
+			/^This episode can’t be played right now$/
+		);
 		outside.remove();
+	});
+
+	it('a media error with the focus on one of the player’s controls gives it to Try again', async () => {
+		// The message replaces the controls: the focus one of them held would
+		// fall to the page.
+		const { container } = render(PlayerCore, { props: { episode: makeEpisode() } });
+		screen.getByRole('button', { name: 'Mute' }).focus();
+		await fireEvent(container.querySelector('audio')!, new Event('error'));
+		const retry = await screen.findByRole('button', { name: 'Try again' });
+		await waitFor(() => expect(retry).toHaveFocus());
+		expect(screen.getByRole('status')).toHaveTextContent(
+			/^This episode can’t be played right now$/
+		);
+	});
+
+	it('says that the episode cannot be played when Play is refused for good', async () => {
+		await withRejectingPlay(
+			new DOMException('no supported source', 'NotSupportedError'),
+			async () => {
+				render(PlayerCore, { props: { episode: makeEpisode() } });
+				await fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+				expect(await screen.findByText(SAID_ON_THE_CARD)).toBeInTheDocument();
+				expect(screen.getByRole('status')).toHaveTextContent(
+					/^This episode can’t be played right now$/
+				);
+			}
+		);
 	});
 
 	it('never steals focus when a size change remounts the player after a plain play', async () => {

@@ -102,6 +102,7 @@ const DE: Strings &
 	nextMatch: 'Nächster Treffer',
 	clearSearch: 'Suche löschen',
 	loadingTranscript: 'Transkript wird geladen',
+	transcriptLoaded: 'Transkript geladen',
 	transcriptError: 'Das Transkript kann gerade nicht geladen werden. Die Folge läuft weiter.',
 	transcriptIdle: 'Spielen Sie eine Folge ab, um hier mitzulesen.',
 	transcriptNone: 'Für diese Folge gibt es kein Transkript.',

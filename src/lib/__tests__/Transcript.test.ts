@@ -398,6 +398,55 @@ describe('search', () => {
 		expect(shadow(host).activeElement).toBe(search(host));
 	});
 
+	it('after a pressed facade: says "Transcript loaded" once and gives the search field the focus', async () => {
+		playerAudio();
+		const host = document.createElement('showfm-transcript');
+		host.setAttribute('api', API);
+		host.setAttribute('for', 'player');
+		host.setAttribute('load', 'click');
+		// What the inline loader leaves on a pressed facade that held the focus.
+		host.setAttribute('data-showfm-facade', '');
+		host.setAttribute('data-showfm-activated', 'load');
+		host.setAttribute('data-showfm-focus', '');
+		host.innerHTML =
+			'<div data-showfm-facade-ui><button type="button">Load transcript</button></div>';
+		document.body.append(host);
+		hosts.push(host);
+		host.querySelector('button')!.focus();
+		const connection = mountTranscript(host);
+		cleanups.push(() => connection(false));
+		await settle();
+		// The facade has gone, with its marks.
+		expect(host.querySelector('[data-showfm-facade-ui]')).toBeNull();
+		expect(host.hasAttribute('data-showfm-activated')).toBe(false);
+		expect(host.hasAttribute('data-showfm-focus')).toBe(false);
+		const status = $(host, '[role="status"]')!;
+		expect(status.textContent).toBe('Transcript loaded');
+		expect(status.className).toBe('vh');
+		expect(shadow(host).activeElement).toBe(search(host));
+		expect(document.activeElement).toBe(host);
+		expect(await axe(host)).toHaveNoViolations();
+	});
+
+	it('after a pressed facade that did not hold the focus: says it, and moves no focus', async () => {
+		playerAudio();
+		const outside = document.createElement('button');
+		document.body.append(outside);
+		outside.focus();
+		const host = document.createElement('showfm-transcript');
+		host.setAttribute('api', API);
+		host.setAttribute('for', 'player');
+		host.setAttribute('data-showfm-activated', 'load');
+		document.body.append(host);
+		hosts.push(host);
+		const connection = mountTranscript(host);
+		cleanups.push(() => connection(false));
+		await settle();
+		expect($(host, '[role="status"]')!.textContent).toBe('Transcript loaded');
+		expect(document.activeElement).toBe(outside);
+		outside.remove();
+	});
+
 	it('has one live region, the count, always there and empty until a search', async () => {
 		const { at } = playerAudio();
 		const host = await transcript({ for: 'player' });

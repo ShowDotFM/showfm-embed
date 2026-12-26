@@ -377,6 +377,41 @@
 		creditClaim?.set(open && !!episode && episode.credit !== false);
 	});
 
+	// ── room for the page under the bar ────────────────────────────────
+	// The bar and the pill are fixed over the foot of the window. While one
+	// is there the host, at the end of the body, is as tall as it stands
+	// from the window's foot, so the end of the page can be scrolled clear
+	// of it; and an element of the page that takes the focus under it is
+	// scrolled clear (WCAG 2.4.11). The sheet is modal: nothing behind it
+	// holds the focus.
+	let surface = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const bar = surface;
+		if (!bar || sheet) return;
+		const keep = () => {
+			host.style.display = 'block';
+			host.style.height = `${Math.max(0, Math.ceil(innerHeight - bar.getBoundingClientRect().top))}px`;
+		};
+		keep();
+		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keep);
+		observer?.observe(bar);
+		const clear = (event: FocusEvent) => {
+			const target = event.composedPath()[0];
+			if (!(target instanceof Element) || bar.contains(target)) return;
+			const box = target.getBoundingClientRect();
+			const over = bar.getBoundingClientRect();
+			if (box.bottom > over.top && box.right > over.left && box.left < over.right)
+				scrollBy(0, box.bottom - over.top + 8);
+		};
+		document.addEventListener('focusin', clear);
+		return () => {
+			observer?.disconnect();
+			document.removeEventListener('focusin', clear);
+			host.style.removeProperty('display');
+			host.style.removeProperty('height');
+		};
+	});
+
 	// ── waveform ───────────────────────────────────────────────────────
 	// Bar count from the real width, 3px bars with 2px gaps (compact), never
 	// stretched (drawWave). One canvas: the sheet is the bar, restyled.
@@ -387,6 +422,7 @@
 			progress: total > 0 ? time / total : 0,
 			played: palette.wave,
 			track: palette.waveTrack,
+			line: palette.waveLine,
 			knobRing: palette.bg,
 			compact: true,
 			wave: true,
@@ -451,6 +487,7 @@
 			aria-label={sheet ? formatString(s.playerLabel, { title: episode.title }) : p.nowPlaying}
 			onkeydown={sheet ? onSheetKey : undefined}
 			part="mini-player"
+			bind:this={surface}
 		>
 			<span class="line" aria-hidden="true"
 				><span style="width:{total > 0 ? Math.min(100, (time / total) * 100) : 0}%"></span></span

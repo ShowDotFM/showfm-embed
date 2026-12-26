@@ -583,8 +583,13 @@
 	}
 
 	/* ── suspended show ──────────────────────── */
+	/* One line, as the height the page keeps for the player needs. It gives
+	   way inside the card: a visitor's wider text spacing never widens the
+	   page. */
 	.notice p {
 		margin: 0;
+		min-width: 0;
+		max-width: 100%;
 		color: var(--pp-muted);
 		white-space: nowrap;
 		overflow: hidden;
@@ -597,14 +602,23 @@
 		justify-content: center;
 		gap: 4px;
 	}
-	/* With no payload the credit shows (creditWanted), in the muted colour. */
+	/* With no payload the credit shows (creditWanted), in the muted colour.
+	   It and the page's link are each 24px tall to press (WCAG 2.5.8), one
+	   straight under the other. */
 	.credit {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
+		margin-top: -4px;
 		font-size: 11px;
 		color: var(--pp-muted);
 		text-decoration: none;
 	}
 	/* The page's own link styles win over these, as they should. */
 	::slotted(a) {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 		color: var(--pp-accent-text);
 		font-weight: 600;
 	}

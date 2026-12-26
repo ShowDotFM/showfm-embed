@@ -82,6 +82,12 @@ export interface PlayerPalette {
 	/** The played part of the waveform: 3:1 on the card and the tint. */
 	wave: string;
 	waveTrack: string;
+	/**
+	 * The scrubber's track line, from one end of the waveform to the other:
+	 * the track's colour, moved until it stands 3:1 on the card and the tint,
+	 * so the scrubber can be seen before anything has played.
+	 */
+	waveLine: string;
 	playShadow: string;
 }
 
@@ -164,6 +170,11 @@ export function resolvePalette(
 			: '0 1px 2px rgba(16,16,20,.05), 0 8px 26px rgba(16,16,20,.06)',
 		wave: legible(hooks['wave-played'] ?? fill, 3),
 		waveTrack: hooks.wave ?? neutral('#DBD8E3', 0.145, 0.17),
+		// On the card and on the tint of a playing row: it is drawn on no control.
+		waveLine: [tintSolid, bg].reduce(
+			(colour, on) => accessibleAccent(colour, on, 3),
+			hooks.wave ?? (dark ? mixHex(bg, WHITE, 0.17) : surface ? mixHex(bg, INK, 0.145) : '#DBD8E3')
+		),
 		playShadow: `0 5px 14px ${hexToRgba(fill, 0.3)}`
 	};
 }

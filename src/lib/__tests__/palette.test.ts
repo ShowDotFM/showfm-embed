@@ -108,7 +108,8 @@ describe('paletteVars', () => {
 			'--pp-focus',
 			'--pp-error',
 			'--pp-wave',
-			'--pp-wave-track'
+			'--pp-wave-track',
+			'--pp-wave-line'
 		]) {
 			expect(vars).toContain(`${name}:`);
 		}
@@ -226,6 +227,45 @@ describe('every derivation is WCAG AA', () => {
 		// Decorative: taken as written.
 		expect(p.waveTrack).toBe('#eeeeee');
 		expect(p.border).toBe('#cccccc');
+	});
+});
+
+describe('the scrubber’s track line', () => {
+	const solid = (p: ReturnType<typeof resolvePalette>, veiled: string) => {
+		const alpha = /rgba\(255,255,255,([\d.]+)\)/.exec(veiled);
+		return alpha ? mixHex(p.bg, '#ffffff', Number(alpha[1])) : veiled;
+	};
+
+	it.each([
+		['light', '#7E22CE', {}],
+		['dark', '#7E22CE', {}],
+		['light', '#D37764', {}],
+		['dark', '#D37764', {}],
+		['light', '#7E22CE', { surface: '#FBF7EF' }],
+		['dark', '#7E22CE', { surface: '#1d2733' }],
+		['light', '#7E22CE', { wave: '#eeeeee' }],
+		['dark', '#7E22CE', { wave: '#333333' }]
+	] as const)('stands 3:1 on the card and on the tint (%s, %s, %o)', (theme, accent, hooks) => {
+		const p = resolvePalette(accent, theme, hooks);
+		expect(contrastRatio(p.waveLine, p.bg)).toBeGreaterThanOrEqual(3);
+		expect(contrastRatio(p.waveLine, solid(p, p.tint))).toBeGreaterThanOrEqual(3);
+		// A solid colour: a canvas draws it as it is written.
+		expect(p.waveLine).toMatch(/^#[0-9a-f]{6}$/i);
+	});
+
+	it.each(['light', 'dark'] as const)(
+		'is the least that reaches it: lighter than the muted text (%s)',
+		(theme) => {
+			const p = resolvePalette('#7E22CE', theme);
+			expect(contrastRatio(p.waveLine, p.bg)).toBeLessThan(4.5);
+			expect(contrastRatio(p.waveLine, p.bg)).toBeLessThan(contrastRatio(p.muted, p.bg));
+		}
+	);
+
+	it('leaves the bars as they were: the track is not moved', () => {
+		expect(resolvePalette('#7E22CE', 'light').waveTrack).toBe('#DBD8E3');
+		expect(resolvePalette('#7E22CE', 'dark').waveTrack).toBe('rgba(255,255,255,0.17)');
+		expect(resolvePalette('#7E22CE', 'light', { wave: '#eeeeee' }).waveTrack).toBe('#eeeeee');
 	});
 });
 

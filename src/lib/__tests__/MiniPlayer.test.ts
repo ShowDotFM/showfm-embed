@@ -233,6 +233,48 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		expect(deepActive()).toBe(control('Collapse player'));
 	});
 
+	it('keeps room for itself at the end of the page while it is open, and gives it back', async () => {
+		const { mini, control } = await open();
+		// At the end of the body, as tall as the bar stands from the window's
+		// foot (jsdom measures nothing, so here that is the window's height).
+		expect(mini.style.display).toBe('block');
+		expect(mini.style.height).toBe(`${innerHeight}px`);
+		expect(document.documentElement.style.scrollPaddingBottom).toBe('');
+		await press(control('Collapse player')!);
+		expect(mini.style.display).toBe('block');
+		await press(control('Close player and stop playback')!);
+		expect(mini.style.display).toBe('');
+		expect(mini.style.height).toBe('');
+	});
+
+	it('scrolls a focused element of the page clear of the bar, and leaves its own controls be', async () => {
+		const { root, section, control } = await open();
+		const scrolled = vi.fn();
+		vi.stubGlobal('scrollBy', scrolled);
+		const box = (top: number, bottom: number) =>
+			({ top, bottom, left: 0, right: 800, width: 800, height: bottom - top }) as DOMRect;
+		section()!.getBoundingClientRect = () => box(620, 700);
+		// A link of the page whose foot is under the bar's head.
+		const link = document.createElement('a');
+		link.href = '#';
+		link.getBoundingClientRect = () => box(640, 660);
+		document.body.append(link);
+		link.focus();
+		expect(scrolled).toHaveBeenCalledWith(0, 48);
+		// One that is clear of it: nothing moves.
+		scrolled.mockClear();
+		link.getBoundingClientRect = () => box(500, 520);
+		link.blur();
+		link.focus();
+		expect(scrolled).not.toHaveBeenCalled();
+		// The bar's own controls are on it, not under it.
+		control('Collapse player')!.getBoundingClientRect = () => box(640, 680);
+		control('Collapse player')!.focus();
+		expect(scrolled).not.toHaveBeenCalled();
+		expect(root.activeElement).toBe(control('Collapse player'));
+		link.remove();
+	});
+
 	it('Close stops playback, hides it and gives focus back; the next play brings back the bar', async () => {
 		const { play, section, control } = await open();
 		await press(control('Collapse player')!);

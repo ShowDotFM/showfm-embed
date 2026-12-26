@@ -45,6 +45,63 @@ describe('drawWave', () => {
 		expect(() => drawWave(canvasStub(560, 46), options)).not.toThrow();
 	});
 
+	/** A canvas whose context records each filled rectangle with its colour. */
+	function recorded(width: number, height: number) {
+		const canvas = canvasStub(width, height);
+		const rects: { colour: string; x: number; y: number; w: number; h: number }[] = [];
+		const context = {
+			fillStyle: '',
+			strokeStyle: '',
+			lineWidth: 0,
+			fillRect(x: number, y: number, w: number, h: number) {
+				rects.push({ colour: String(this.fillStyle), x, y, w, h });
+			},
+			setTransform() {},
+			clearRect() {},
+			beginPath() {},
+			moveTo() {},
+			lineTo() {},
+			arcTo() {},
+			arc() {},
+			quadraticCurveTo() {},
+			roundRect() {},
+			closePath() {},
+			fill() {},
+			stroke() {}
+		};
+		canvas.getContext = (() => context) as unknown as HTMLCanvasElement['getContext'];
+		return { canvas, rects };
+	}
+
+	it.each([
+		['the waveform', true],
+		['the plain bar', false]
+	])(
+		'draws the track line from end to end of %s, its played part in the played colour',
+		(_, wave) => {
+			const { canvas, rects } = recorded(560, 46);
+			drawWave(canvas, { ...options, wave, line: '#8f8d96' });
+			// One pixel tall, on a whole pixel, in the middle.
+			expect(rects).toEqual([
+				{ colour: '#8f8d96', x: 0, y: 22, w: 560, h: 1 },
+				{ colour: '#7E22CE', x: 0, y: 22, w: 280, h: 1 }
+			]);
+		}
+	);
+
+	it('draws the whole line in its own colour before anything has played', () => {
+		const { canvas, rects } = recorded(300, 26);
+		drawWave(canvas, { ...options, progress: 0, line: '#8f8d96' });
+		expect(rects[0]).toEqual({ colour: '#8f8d96', x: 0, y: 12, w: 300, h: 1 });
+		expect(rects[1].w).toBe(0);
+	});
+
+	it('draws no line without the option', () => {
+		const { canvas, rects } = recorded(560, 46);
+		drawWave(canvas, options);
+		expect(rects).toEqual([]);
+	});
+
 	it('does not throw for zero-size canvases or the bar fallback', () => {
 		expect(() => drawWave(canvasStub(0, 0), options)).not.toThrow();
 		expect(() => drawWave(canvasStub(300, 26), { ...options, wave: false })).not.toThrow();

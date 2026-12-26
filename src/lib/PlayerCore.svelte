@@ -421,6 +421,7 @@
 			progress: duration > 0 ? sliderValue / duration : 0,
 			played: palette.wave,
 			track: palette.waveTrack,
+			line: palette.waveLine,
 			knobRing: palette.bg,
 			compact: isCompact,
 			wave,
@@ -575,10 +576,20 @@
 				announcement = s.blocked.replace(/\.$/, '');
 				return;
 			}
-			swapFocus = true;
-			blocked = false;
-			hasError = true;
+			failed(true);
 		}
+	}
+
+	/**
+	 * The media failed: the card replaces the controls, and the status line
+	 * says why, as it does a refused play (its last word is not "Playing").
+	 */
+	function failed(focus: boolean) {
+		swapFocus = focus;
+		blocked = false;
+		hasError = true;
+		isPlaying = false;
+		announcement = s.error.replace(/\.$/, '');
 	}
 
 	// The media element's events, the same for the <audio> and the <video>
@@ -627,11 +638,10 @@
 		error: () => {
 			// Arrives on its own (a failed load, a dropped connection), with
 			// no press behind it — moving focus here would yank it from
-			// wherever the visitor actually is on the host page.
-			swapFocus = false;
-			blocked = false;
-			hasError = true;
-			isPlaying = false;
+			// wherever the visitor actually is on the host page. Focus that
+			// is on one of this player's own controls is another matter: the
+			// message replaces them, so it goes to Try again, not to the page.
+			failed(!!rootEl?.contains((rootEl.getRootNode() as ShadowRoot).activeElement));
 		}
 	};
 
@@ -1584,6 +1594,19 @@
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
+	}
+	/* A narrow compact player keeps Mute inside the card: the row tightens
+	   and the scrubber gives way. */
+	.body-compact {
+		container-type: inline-size;
+	}
+	@container (max-width: 289px) {
+		.compact-controls {
+			gap: 2px;
+		}
+		.wave-compact {
+			min-width: 24px;
+		}
 	}
 
 	/* ── attribution ──────────────────────────── */

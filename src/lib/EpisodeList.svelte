@@ -613,6 +613,7 @@
 			progress: playback.duration > 0 ? playback.time / playback.duration : 0,
 			played: palette.wave,
 			track: palette.waveTrack,
+			line: palette.waveLine,
 			knobRing: palette.bg,
 			compact: false,
 			wave: true,

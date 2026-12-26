@@ -1,0 +1,555 @@
+/**
+ * WCAG 2.2 level AA for the players, the list, the play button, the
+ * transcript, the mini-player and the click-to-load facade, in Chromium,
+ * Firefox and WebKit against the built files. (The booking form's own are in
+ * booking.spec.ts, which runs in the three engines too.)
+ *
+ * Each test holds one thing a visitor must be able to see, reach or hear:
+ * what is in a narrow window stays inside its card, a focused control is
+ * never under something else, a message that appears is said, the focus
+ * never falls to the page, and what marks a control stands 3 to 1 against
+ * what is around it.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { renderEpisodeHTML, renderTranscriptHTML } from '../../src/lib/fallback';
+import { sampleEpisodes } from '../fixtures/episodes';
+import { TRANSCRIPT_EPISODE_ID, conversationVtt } from '../fixtures/transcript';
+import { expectNoAxeViolations } from './axe';
+import { API_ORIGIN, CLICK_LOADER, PAGE_ORIGIN, serveList } from './episodes-harness';
+import { serveTranscript, transcriptReady } from './transcript-harness';
+import { VIDEO_FIXTURE } from './video-fixture';
+
+const EPISODE = sampleEpisodes()[0];
+const PODCAST = '99999999-8888-4777-8666-555555555555';
+
+const player = (attributes = '', inner = '') =>
+	`<showfm-player episode="${EPISODE.id}" api="${API_ORIGIN}" ${attributes}>${inner}</showfm-player>`;
+const list = (attributes = '') =>
+	`<showfm-episodes podcast="${PODCAST}" count="3" api="${API_ORIGIN}" ${attributes}></showfm-episodes>`;
+const play = (attributes = '') =>
+	`<showfm-play episode="${EPISODE.id}" api="${API_ORIGIN}" ${attributes}></showfm-play>`;
+const transcript = (attributes = '', inner = '') =>
+	`<showfm-transcript episode="${TRANSCRIPT_EPISODE_ID}" api="${API_ORIGIN}" ${attributes}>${inner}</showfm-transcript>`;
+const LOADER = `<script data-src="${PAGE_ORIGIN}/player/v1.js">${CLICK_LOADER}</script>`;
+
+/** From now on the audio is one every engine plays (the playback spec's own). */
+const playableAudio = (page: Page) =>
+	page.route(/^https:\/\/(m\.cdn\.media|media\.example\.test)\/.*\.mp3/, (route) =>
+		route.fulfill({
+			contentType: 'audio/mpeg',
+			headers: { 'access-control-allow-origin': '*', 'accept-ranges': 'none' },
+			body: readFileSync(resolve(VIDEO_FIXTURE, 'audio.mp3'))
+		})
+	);
+
+/** The contrast of two `rgb()` colours, from 1 to 21. */
+function contrast(one: string, other: string) {
+	const light = (colour: string) => {
+		const [r, g, b] = colour
+			.match(/[\d.]+/g)!
+			.slice(0, 3)
+			.map((part) => {
+				const value = Number(part) / 255;
+				return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+			});
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const [high, low] = [light(one), light(other)].sort((a, b) => b - a);
+	return (high + 0.05) / (low + 0.05);
+}
+
+/** The share of `target` that is on top of everything else, at a grid of points. */
+const shareOnTop = (target: Locator) =>
+	target.evaluate((element) => {
+		const box = element.getBoundingClientRect();
+		const topAt = (x: number, y: number) => {
+			let top: Element | null = document.elementFromPoint(x, y);
+			// Into the shadow trees, down to what is really drawn there.
+			for (;;) {
+				const inner: Element | null = top?.shadowRoot?.elementFromPoint(x, y) ?? null;
+				if (!inner || inner === top) break;
+				top = inner;
+			}
+			return top;
+		};
+		let seen = 0;
+		let asked = 0;
+		for (let x = 1; x <= 5; x++) {
+			for (let y = 1; y <= 5; y++) {
+				asked += 1;
+				const top = topAt(box.left + (box.width * x) / 6, box.top + (box.height * y) / 6);
+				if (top && (element === top || element.contains(top))) seen += 1;
+			}
+		}
+		return seen / asked;
+	});
+
+/** What the page has said: each status line's words, in the order they changed. */
+async function listen(page: Page) {
+	await page.evaluate(() => {
+		const said: string[] = ((window as unknown as { said: string[] }).said = []);
+		const watch = (root: Document | ShadowRoot) => {
+			new MutationObserver((records) => {
+				for (const record of records) {
+					for (const node of record.addedNodes) {
+						if (node instanceof Element) {
+							if (node.shadowRoot) watch(node.shadowRoot);
+							for (const inner of node.querySelectorAll('*')) {
+								if (inner.shadowRoot) watch(inner.shadowRoot);
+							}
+						}
+					}
+					const at = record.target instanceof Element ? record.target : record.target.parentElement;
+					const line = at?.closest('[role="status"], [role="alert"], [aria-live]');
+					const words = line?.textContent?.trim();
+					if (words && said[said.length - 1] !== words) said.push(words);
+				}
+			}).observe(root, { subtree: true, childList: true, characterData: true });
+			for (const element of root.querySelectorAll('*')) {
+				if (element.shadowRoot) watch(element.shadowRoot);
+			}
+		};
+		watch(document);
+	});
+	return () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+}
+
+/** The element that holds the keyboard, through the shadow trees: its tag, class and name. */
+const focused = (page: Page) =>
+	page.evaluate(() => {
+		let at: Element | null = document.activeElement;
+		while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+		if (!at || at === document.body) return 'the page';
+		return (
+			at.getAttribute('aria-label') ||
+			at.textContent?.trim().replace(/\s+/g, ' ').slice(0, 60) ||
+			at.localName
+		);
+	});
+
+// ── The transcript ────────────────────────────────────────────────────
+test('the transcript’s search field keeps its room in a 320 window when a search has matches', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await serveTranscript(page, transcript(), { width: 288 });
+	await transcriptReady(page);
+	const host = page.locator('showfm-transcript');
+	const field = host.getByRole('searchbox', { name: 'Search transcript' });
+	await field.fill('ovens');
+	await expect(host.getByRole('button', { name: 'Next match' })).toBeVisible();
+	await expect(host.getByText(/^1 of \d+$/)).toBeVisible();
+	const room = await field.evaluate((input: HTMLInputElement) => ({
+		shown: input.clientWidth,
+		needed: input.scrollWidth
+	}));
+	// The typed word is seen whole, with room to edit it.
+	expect(room.needed).toBeLessThanOrEqual(room.shown);
+	expect(room.shown).toBeGreaterThanOrEqual(100);
+	// The count and the three buttons are still inside the card.
+	const card = (await host.boundingBox())!;
+	for (const name of ['Previous match', 'Next match', 'Clear search']) {
+		const box = (await host.getByRole('button', { name }).boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(card.x);
+		expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+		expect(box.width).toBeGreaterThanOrEqual(24);
+		expect(box.height).toBeGreaterThanOrEqual(24);
+	}
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+		)
+	).toBe(true);
+	await expectNoAxeViolations(page);
+});
+
+// ── The player in a narrow window ─────────────────────────────────────
+for (const size of ['standard', 'compact'] as const) {
+	test(`every control of the ${size} player is inside its card in a 320 window`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await serveList(page, player(`size="${size}"`), {}, { width: 288 });
+		const host = page.locator('showfm-player');
+		await expect(host.getByRole('button', { name: 'Mute' })).toBeVisible();
+		const out = await host.evaluate((element) => {
+			const card = element.shadowRoot!.querySelector('[part="container"]')!.getBoundingClientRect();
+			const found: string[] = [];
+			for (const control of element.shadowRoot!.querySelectorAll<HTMLElement>(
+				'button, a, input, summary'
+			)) {
+				const box = control.getBoundingClientRect();
+				if (!box.width) continue;
+				if (box.left < card.left - 0.5 || box.right > card.right + 0.5) {
+					found.push(
+						`${control.getAttribute('aria-label') ?? control.textContent?.trim()}: ${Math.round(box.left)} to ${Math.round(box.right)}, card ${Math.round(card.left)} to ${Math.round(card.right)}`
+					);
+				}
+			}
+			return found;
+		});
+		expect(out).toEqual([]);
+		// Each one can be pressed: none is under another.
+		for (const name of ['Back 15 seconds', 'Play', 'Forward 30 seconds', 'Mute']) {
+			expect(await shareOnTop(host.getByRole('button', { name, exact: true }))).toBe(1);
+		}
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+			)
+		).toBe(true);
+		await expectNoAxeViolations(page);
+	});
+}
+
+// ── The player that could not load, with the page's own link ──────────
+for (const size of ['standard', 'compact'] as const) {
+	test(`the ${size} player that could not load: its link and its credit are 24 pixels tall`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		const link = `<a href="${EPISODE.links.listen}">Listen on show.fm</a>`;
+		await serveList(page, player(`size="${size}"`, link), { status: 'fail' }, { width: 288 });
+		const host = page.locator('showfm-player');
+		await expect(host.getByText('This episode can’t be played right now.')).toBeVisible();
+		const boxes = [
+			(await page.getByRole('link', { name: 'Listen on show.fm' }).boundingBox())!,
+			(await host.getByRole('link', { name: /Powered by/ }).boundingBox())!
+		];
+		for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(24);
+		// One under the other, not over it.
+		expect(boxes[1].y).toBeGreaterThanOrEqual(boxes[0].y + boxes[0].height - 0.5);
+		// The card is no taller than the height a page keeps for it.
+		const card = (await host.boundingBox())!;
+		expect(card.height).toBeLessThanOrEqual(size === 'compact' ? 101 : 291);
+		await expectNoAxeViolations(page);
+	});
+}
+
+for (const size of ['standard', 'compact'] as const) {
+	test(`the ${size} player of a show that is not available stays inside a 320 window with wider text spacing`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await serveList(page, player(`size="${size}"`), { status: 'suspended' }, { width: 288 });
+		const host = page.locator('showfm-player');
+		const message = host.getByText('This show isn’t available right now.');
+		await expect(message).toBeVisible();
+		// The spacing of WCAG 1.4.12, inside the element, where a page's rule does not reach.
+		await host.evaluate((element) => {
+			const style = document.createElement('style');
+			style.textContent =
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
+			element.shadowRoot!.append(style);
+		});
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+			)
+		).toBe(true);
+		// The message stays in its card.
+		const card = (await host.boundingBox())!;
+		const box = (await message.boundingBox())!;
+		expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+	});
+}
+
+// ── A player whose audio fails after Play ─────────────────────────────
+test('a player whose audio fails after Play says so, and gives the keyboard "Try again"', async ({
+	page
+}) => {
+	await serveList(page, player());
+	const host = page.locator('showfm-player');
+	const button = host.getByRole('button', { name: 'Play', exact: true });
+	await expect(button).toBeVisible();
+	// The audio fails from now on.
+	await page.route('https://m.cdn.media/**', (route) => route.fulfill({ status: 404, body: '' }));
+	await page.route('https://media.example.test/**/*.mp3', (route) =>
+		route.fulfill({ status: 404, body: '' })
+	);
+	const said = await listen(page);
+	await button.focus();
+	await page.keyboard.press('Enter');
+	await expect(host.getByText('This episode can’t be played right now.')).toBeVisible();
+	await expect(host.getByRole('button', { name: 'Try again' })).toBeFocused();
+	// The reason is said: the last thing said is not "Playing".
+	await expect
+		.poll(async () => (await said()).at(-1))
+		.toBe('This episode can’t be played right now');
+	// The line that says it is a polite status.
+	const line = host.getByRole('status').filter({ hasText: 'This episode can’t be played' });
+	await expect(line).toHaveCount(1);
+});
+
+// ── The scrubber at rest ──────────────────────────────────────────────
+for (const theme of ['light', 'dark'] as const) {
+	for (const size of ['standard', 'compact'] as const) {
+		test(`the ${size} player’s scrubber can be seen before anything has played, ${theme}`, async ({
+			page
+		}) => {
+			await serveList(
+				page,
+				player(`size="${size}" theme="${theme}"`),
+				{},
+				{ head: theme === 'dark' ? '<style>body{background:#0e0d13;color:#ecebf0}</style>' : '' }
+			);
+			const host = page.locator('showfm-player');
+			await expect(host.getByRole('slider', { name: 'Seek' })).toBeVisible();
+			const seen = await host.evaluate((element) => {
+				const root = element.shadowRoot!;
+				const canvas = root.querySelector('canvas')!;
+				const card = getComputedStyle(root.querySelector('[part="container"]')!).backgroundColor;
+				const [r0, g0, b0] = card.match(/[\d.]+/g)!.map(Number);
+				const light = (r: number, g: number, b: number) => {
+					const [x, y, z] = [r, g, b].map((part) => {
+						const value = part / 255;
+						return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+					});
+					return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+				};
+				const under = light(r0, g0, b0);
+				const { width, height } = canvas;
+				const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+				// The columns in which something drawn stands 3 to 1 against the card.
+				let columns = 0;
+				let first = -1;
+				let last = -1;
+				for (let x = 0; x < width; x++) {
+					for (let y = 0; y < height; y++) {
+						const at = (y * width + x) * 4;
+						const alpha = pixels[at + 3] / 255;
+						if (!alpha) continue;
+						const over = [0, 1, 2].map(
+							(part) => pixels[at + part] * alpha + [r0, g0, b0][part] * (1 - alpha)
+						);
+						const drawn = light(over[0], over[1], over[2]);
+						const ratio = (Math.max(drawn, under) + 0.05) / (Math.min(drawn, under) + 0.05);
+						if (ratio >= 3) {
+							columns += 1;
+							if (first < 0) first = x;
+							last = x;
+							break;
+						}
+					}
+				}
+				return { share: columns / width, first: first / width, last: last / width };
+			});
+			// From one end of the control to the other, with no part of it unmarked.
+			expect(seen.first).toBeLessThan(0.02);
+			expect(seen.last).toBeGreaterThan(0.98);
+			expect(seen.share).toBeGreaterThan(0.95);
+		});
+	}
+}
+
+// ── The mini-player bar and the page under it ─────────────────────────
+for (const [name, width, height] of [
+	['a desktop window', 1100, 700],
+	['a phone', 340, 700]
+] as const) {
+	test(`the mini-player never covers the page’s focused link, in ${name}`, async ({
+		page,
+		browserName
+	}) => {
+		await page.setViewportSize({ width, height });
+		// Headless Firefox on a machine with no sound server reports any unmuted
+		// stream as undecodable (muted, it plays), and a play button has no
+		// Mute to press: there the page's media starts muted.
+		if (browserName === 'firefox') {
+			await page.addInitScript(() => {
+				const play = HTMLMediaElement.prototype.play;
+				HTMLMediaElement.prototype.play = function () {
+					this.muted = true;
+					return play.call(this);
+				};
+			});
+		}
+		const filler = '<p>Words of the page.</p>'.repeat(40);
+		await serveList(
+			page,
+			`<p>${play()}</p>${filler}<p><a id="last" href="#last">The last link of the page</a></p>`,
+			{},
+			{ width: width - 32 }
+		);
+		await page.waitForFunction(
+			() => !!document.querySelector('showfm-play')?.shadowRoot?.querySelector('[data-play]')
+		);
+		await playableAudio(page);
+		await page.locator('showfm-play [data-play]').click();
+		const bar = page.locator('showfm-mini-player section');
+		await expect(bar).toBeVisible();
+		// To the end of the page by the keyboard: the link before the bar's own controls.
+		const last = page.locator('#last');
+		await page.locator('showfm-play [data-play]').focus();
+		await page.keyboard.press('Tab');
+		await expect(last).toBeFocused();
+		const link = (await last.boundingBox())!;
+		const barBox = (await bar.boundingBox())!;
+		expect(link.y + link.height).toBeLessThanOrEqual(barBox.y);
+		expect(await shareOnTop(last)).toBe(1);
+		// Closed, the page is as long as it was.
+		const open = await page.evaluate(() => document.documentElement.scrollHeight);
+		const mini = page.locator('showfm-mini-player');
+		if (width < 600) await mini.getByRole('button', { name: 'Expand player' }).click();
+		await mini.getByRole('button', { name: 'Close player and stop playback' }).click();
+		await expect(bar).toHaveCount(0);
+		expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(open);
+		expect(await page.evaluate(() => document.documentElement.style.scrollPaddingBottom)).toBe('');
+	});
+}
+
+// ── The fall back markup, before the script loads or without it ───────
+for (const [name, title] of [
+	['the episode’s title', EPISODE.title],
+	['a title with markup in it', `"><b>Bold</b> & 'quoted'`]
+] as const) {
+	test(`the fall back’s audio control is named with ${name}`, async ({ page }) => {
+		const markup = renderEpisodeHTML({ ...EPISODE, title });
+		// No script on the page: the fall back is all there is.
+		await serveList(
+			page,
+			`<showfm-player episode="${EPISODE.id}">${markup}</showfm-player><showfm-play episode="${EPISODE.id}">${markup}</showfm-play>`,
+			{},
+			{ script: '' }
+		);
+		const controls = page.locator('audio');
+		await expect(controls).toHaveCount(2);
+		for (const control of await controls.all()) {
+			await expect(control).toHaveAccessibleName(title);
+			await expect(control).toHaveAttribute('preload', 'none');
+		}
+		// The title added nothing to the page but its words.
+		await expect(page.locator('showfm-player b, showfm-play b')).toHaveCount(0);
+		await expect(page.locator('showfm-player a')).toHaveText(title);
+	});
+}
+
+// ── The click-to-load facade ──────────────────────────────────────────
+/** A theme that outlines focus in the text's own colour, as WordPress's default theme does. */
+const THEME_RING =
+	'<style>:where(body :focus-visible){outline:2px dotted currentcolor;outline-offset:2px}body{background:#fcfcfc;color:#111}</style>';
+
+const FACADES = {
+	'the player': { markup: player('load="click"'), button: 'Play podcast episode' },
+	'the compact player': {
+		markup: player('load="click" size="compact"'),
+		button: 'Play podcast episode'
+	},
+	'the episode list': {
+		markup: list('load="click" style="--showfm-height:300px"'),
+		button: 'Load episodes'
+	},
+	'the play button': { markup: play('load="click"'), button: 'Play podcast episode' },
+	'the transcript': {
+		markup: transcript(
+			'load="click" style="--showfm-height:377px"',
+			renderTranscriptHTML(conversationVtt().vtt)
+		),
+		button: 'Load transcript'
+	}
+} as const;
+
+for (const [name, { markup, button }] of Object.entries(FACADES)) {
+	for (const theme of ['light', 'dark'] as const) {
+		test(`the facade of ${name} shows its own ring on a theme that outlines in the text’s colour, ${theme}`, async ({
+			page
+		}) => {
+			await serveTranscript(page, markup.replace('load="click"', `load="click" theme="${theme}"`), {
+				script: LOADER,
+				head: THEME_RING
+			});
+			const target = page.getByRole('button', { name: button });
+			await expect(target).toBeVisible();
+			await page.locator('#after').evaluate((after) => {
+				const before = document.createElement('a');
+				before.href = '#';
+				before.textContent = 'Before';
+				document.body.prepend(before);
+				before.focus();
+				void after;
+			});
+			await page.keyboard.press('Tab');
+			await expect(target).toBeFocused();
+			const ring = await target.evaluate((element) => {
+				const style = getComputedStyle(element);
+				// What is drawn just outside the ring: the facade's card, or the page.
+				let behind = 'rgb(255, 255, 255)';
+				for (let at = element.parentElement; at; at = at.parentElement) {
+					const colour = getComputedStyle(at).backgroundColor;
+					if (!/rgba\(.*, 0\)|transparent/.test(colour)) {
+						behind = colour;
+						break;
+					}
+				}
+				return {
+					style: style.outlineStyle,
+					width: parseFloat(style.outlineWidth),
+					colour: style.outlineColor,
+					fill: style.backgroundColor,
+					behind
+				};
+			});
+			expect(ring.style).toBe('solid');
+			expect(ring.width).toBeGreaterThanOrEqual(2);
+			// The ring stands 3 to 1 against what is around it.
+			expect(contrast(ring.colour, ring.behind)).toBeGreaterThanOrEqual(3);
+		});
+	}
+
+	test(`the facade of ${name} cuts none of its words in a 320 window`, async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 900 });
+		// A column as narrow as a theme's content column leaves a block: 204 pixels.
+		await serveTranscript(page, `<div style="width:204px">${markup}</div>`, {
+			script: LOADER,
+			width: 288
+		});
+		await expect(page.getByRole('button', { name: button })).toBeVisible();
+		const cut = await page.evaluate(() =>
+			[...document.querySelectorAll('[data-showfm-facade-ui] :is(b, small)')]
+				.filter((words) => words.getClientRects().length && words.textContent)
+				.filter(
+					(words) =>
+						words.scrollWidth > words.clientWidth + 1 ||
+						getComputedStyle(words).textOverflow === 'ellipsis'
+				)
+				.map((words) => `${words.textContent}: ${words.scrollWidth} in ${words.clientWidth}`)
+		);
+		expect(cut).toEqual([]);
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+			)
+		).toBe(true);
+	});
+}
+
+for (const [name, { markup, button }, serve, loaded, first] of [
+	['the episode list', FACADES['the episode list'], serveList, 'Episodes loaded', /^Play/],
+	[
+		'the transcript',
+		FACADES['the transcript'],
+		serveTranscript,
+		'Transcript loaded',
+		'Search transcript'
+	]
+] as const) {
+	test(`the facade of ${name}, pressed by the keyboard: a status says it loaded and the focus goes to its first control`, async ({
+		page
+	}) => {
+		if (serve === serveList) await serveList(page, markup, {}, { script: LOADER });
+		else await serveTranscript(page, markup, { script: LOADER });
+		const target = page.getByRole('button', { name: button });
+		await expect(target).toBeVisible();
+		await target.focus();
+		await page.keyboard.press('Enter');
+		// One polite status line of the element's own says it.
+		const line = page.getByRole('status').filter({ hasText: loaded });
+		await expect(line).toHaveCount(1, { timeout: 15_000 });
+		await expect(line).toHaveText(loaded);
+		await expect.poll(() => focused(page)).toMatch(first);
+		// The facade has gone: nothing of it is left to hold the keyboard.
+		await expect(page.locator('[data-showfm-facade-ui]')).toHaveCount(0);
+	});
+}

@@ -63,9 +63,15 @@ button:focus-visible,
 .find {
 	flex: 1 1 180px;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
+}
+/* In a narrow card the field has the row to itself, and keeps room for the
+   word being searched for: the count and its buttons go under it. */
+.narrow .field {
+	flex-basis: 100%;
 }
 .field {
 	flex: 1;

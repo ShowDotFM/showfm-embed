@@ -24,6 +24,8 @@ export const TRANSCRIPT_EN = {
 	clearSearch: 'Clear search',
 	/** The skeleton's accessible name. */
 	loadingTranscript: 'Loading transcript',
+	/** Spoken once a load="click" transcript has loaded. */
+	transcriptLoaded: 'Transcript loaded',
 	/** The VTT could not load. Playback is not affected (80 max, it wraps). */
 	transcriptError: 'The transcript can’t be loaded right now. The episode keeps playing.',
 	/** Following the page and nothing has played yet. */
