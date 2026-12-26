@@ -8,6 +8,7 @@
  * `unexpected` must stay empty. So must `referrers`: the requests to the
  * booking host and for an image that carried a referrer.
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -216,6 +217,34 @@ export async function serveBooking(
 /** A page of a Svelte app: the Svelte entry's form with `props`, changed by `window.showfmBookingSet`. */
 export const bookingFormPage = (props: Record<string, unknown>) =>
 	`<div id="app"></div><script>window.showfmBooking=${JSON.stringify(props).replace(/</g, '\\u003c')}</script><script type="module" src="/harness/booking.js"></script>`;
+
+const scriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
+
+/**
+ * The Svelte form's server HTML for `props`, as a Svelte app's server draws
+ * it: rendered in a Node process of its own, where there is no DOM.
+ */
+export function bookingFormServerHtml(props: Record<string, unknown>): string {
+	const root = fileURLToPath(new URL('../../', import.meta.url));
+	const output = execFileSync(
+		process.execPath,
+		[
+			resolve(root, 'src/lib/__tests__/ssr-render.mjs'),
+			'/src/lib/booking/BookingForm.svelte',
+			JSON.stringify(props)
+		],
+		{ cwd: root, encoding: 'utf-8' }
+	);
+	return JSON.parse(output).body;
+}
+
+/**
+ * A page whose server drew the Svelte form (`html`, for the same `props`).
+ * The form takes the markup over when the page calls
+ * `window.showfmBookingTakeOver()`.
+ */
+export const bookingFormServerPage = (props: Record<string, unknown>, html: string) =>
+	`<div id="app">${html}</div><script>window.showfmBooking=${scriptJson(props)};window.showfmBookingTakeOver=true</script><script type="module" src="/harness/booking.js"></script>`;
 
 /** The built loaders, as a page pastes them inline, each taking v1.js from the page's own site. */
 export const CLICK_LOADERS: Record<string, string> = {

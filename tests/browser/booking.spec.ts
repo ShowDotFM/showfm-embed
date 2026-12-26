@@ -32,6 +32,8 @@ import {
 	PNG,
 	accepted,
 	bookingFormPage,
+	bookingFormServerHtml,
+	bookingFormServerPage,
 	bookingMock,
 	bookingTag,
 	checkTokenOf,
@@ -3669,6 +3671,29 @@ test.describe('the chosen day, said to a screen reader', () => {
 		);
 	});
 
+	test('a change of language empties the line: the sentence is not left in the old language, nor said in the new', async ({
+		page
+	}) => {
+		const form = await open(page, { viewport: 1280 });
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		await expect(said(form)).toHaveText(SAID);
+		await listen(form);
+		await form.evaluate((host) => host.setAttribute('lang', 'de'));
+		// The form is in German now, with the day and its times kept.
+		await expect(slot(form, '9:00')).toBeVisible();
+		await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+		await expect(said(form)).toHaveCount(0);
+		await expect(form.getByRole('status').filter({ hasText: 'Ausgewähltes Datum' })).toHaveCount(0);
+		expect(
+			(await spoken(page)).filter((text) => /Selected date|Ausgewähltes Datum/.test(text))
+		).toEqual([]);
+		// The next choice is said in German, once.
+		await dayButton(form, '2026-12-28').click();
+		await expect(form.getByRole('status').filter({ hasText: 'Ausgewähltes Datum' })).toHaveText(
+			'Ausgewähltes Datum: Montag, 28. Dezember 2026'
+		);
+	});
 });
 
 test.describe('a cover that does not load', () => {
@@ -3784,6 +3809,75 @@ test.describe('a cover that does not load', () => {
 			.poll(() => image(form).evaluate((element: HTMLImageElement) => element.naturalWidth))
 			.toBeGreaterThan(0);
 		await expect(initial(form)).toHaveCount(0);
+	});
+});
+
+test.describe('a cover in server HTML that the Svelte form takes over', () => {
+	const COVER = 'https://media.example.test/cover.png';
+	const props = { link: 'test-signal/guest-interview', host: BOOKING_ORIGIN, initial: linkData() };
+	let html: string | undefined;
+	/** The server's HTML for the form, drawn once for the tests of this group. */
+	const serverHtml = () => (html ??= bookingFormServerHtml(props));
+	const image = (page: Page) => page.locator('#app img.bk-cover');
+	const takeOver = (page: Page) =>
+		page.evaluate(() =>
+			(window as unknown as { showfmBookingTakeOver: () => void }).showfmBookingTakeOver()
+		);
+	/** The server's image has failed: complete, with nothing to draw. */
+	const hasFailed = (page: Page) =>
+		expect
+			.poll(() =>
+				image(page).evaluate(
+					(element: HTMLImageElement) => element.complete && !element.naturalWidth
+				)
+			)
+			.toBe(true);
+
+	test('one that had failed and answers at the second ask is drawn', async ({ page }) => {
+		const asked: string[] = [];
+		await open(page, {
+			body: bookingFormServerPage(props, serverHtml()),
+			// Not there at first; there from the second ask on.
+			cover: (route) => {
+				asked.push(route.request().url());
+				return asked.length === 1
+					? route.fulfill({ status: 404, body: '' })
+					: route.fulfill({ body: PNG, contentType: 'image/png' });
+			}
+		});
+		await expect(image(page)).toHaveAttribute('src', COVER);
+		await hasFailed(page);
+		expect(asked).toEqual([COVER]);
+		await takeOver(page);
+		// The form has taken the markup over: the calendar works.
+		await expect(page.locator(`#app [data-day="${DAY}"]`)).toBeEnabled();
+		await expect
+			.poll(() => image(page).evaluate((element: HTMLImageElement) => element.naturalWidth))
+			.toBeGreaterThan(0);
+		await expect(page.locator('#app .bk-initial')).toHaveCount(0);
+		await expect(image(page)).toHaveCount(1);
+		await expect(image(page)).toHaveAttribute('alt', 'Test Signal');
+		// Asked a second time off the page, then by the image itself (which a
+		// browser may answer from what it has just loaded).
+		expect(asked.length).toBeGreaterThanOrEqual(2);
+		expect(asked.length).toBeLessThanOrEqual(3);
+		expect(new Set(asked)).toEqual(new Set([COVER]));
+	});
+
+	test('one that had failed and fails again gives way to the initial', async ({ page }) => {
+		const asked: string[] = [];
+		await open(page, {
+			body: bookingFormServerPage(props, serverHtml()),
+			cover: (route) => {
+				asked.push(route.request().url());
+				return route.fulfill({ status: 404, body: '' });
+			}
+		});
+		await hasFailed(page);
+		await takeOver(page);
+		await expect(page.locator('#app .bk-initial')).toHaveText('T');
+		await expect(image(page)).toHaveCount(0);
+		expect(asked).toEqual([COVER, COVER]);
 	});
 });
 

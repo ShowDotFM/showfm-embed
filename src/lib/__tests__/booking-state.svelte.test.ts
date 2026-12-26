@@ -369,6 +369,72 @@ describe('the steps', () => {
 			expect(booking.announcement).toBe('');
 		});
 
+		it('takes the sentence away when the page names another link', async () => {
+			const page = $state({ link: 'test-signal/guest-interview' });
+			const { booking, layout } = await start(bookingMock(), { link: () => page.link });
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.announcement).toBe(SAID);
+			page.link = 'test-signal/second-link';
+			flushSync();
+			expect(booking.announcement).toBe('');
+			await settle();
+			expect(booking.selectedDate).toBeNull();
+			expect(booking.announcement).toBe('');
+		});
+
+		it('takes the sentence away when the language changes: it is not left in the old one, nor said again in the new', async () => {
+			const page = $state({ language: 'en' as 'en' | 'de' });
+			const { booking, layout } = await start(bookingMock(), {
+				language: () => page.language,
+				strings: () => (page.language === 'de' ? BOOKING_DE : BOOKING_EN)
+			});
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.announcement).toBe(SAID);
+			const times = booking.slots;
+			page.language = 'de';
+			flushSync();
+			expect(booking.announcement).toBe('');
+			await settle();
+			expect(booking.announcement).toBe('');
+			// The day and its times are kept.
+			expect(booking.selectedDate).toBe(DAY);
+			expect(booking.slots).toBe(times);
+			// The next choice is said in the new language.
+			booking.selectDate('2026-12-28');
+			expect(booking.announcement).toBe('Ausgewähltes Datum: Montag, 28. Dezember 2026');
+		});
+
+		it('keeps the sentence when the form is drawn again in the same language', async () => {
+			const page = $state({ strings: { ...BOOKING_EN } });
+			const { booking } = await start(bookingMock(), { strings: () => page.strings });
+			booking.selectDate(DAY);
+			await settle();
+			// A page that hands the form its strings again, as a new object.
+			page.strings = { ...BOOKING_EN };
+			flushSync();
+			expect(booking.announcement).toBe(SAID);
+		});
+
+		it('keeps the sentence when what the language is read from changes and the language does not', async () => {
+			const page = $state({ lang: 'en-GB' });
+			const { booking } = await start(bookingMock(), {
+				language: () => (page.lang.startsWith('de') ? 'de' : 'en')
+			});
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.announcement).toBe(SAID);
+			page.lang = 'en-US';
+			flushSync();
+			expect(booking.announcement).toBe(SAID);
+			page.lang = 'de-AT';
+			flushSync();
+			expect(booking.announcement).toBe('');
+		});
+
 		it('keeps the sentence as it was said when the time zone changes', async () => {
 			const { booking, layout } = await start();
 			layout.wide = true;

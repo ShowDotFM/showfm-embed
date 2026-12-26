@@ -134,11 +134,15 @@
 	// An image still loading when the listener is added will be heard. One
 	// that has already failed (in markup drawn on a server, say) may have
 	// fired its event before: if none comes, an image off the page asks for
-	// the same address and answers for it.
+	// the same address and answers for it. If it fails, the initial is drawn;
+	// if it loads, the image on the page loads again: its address is taken
+	// away and given back, because one browser does not load a failed image
+	// again when it is only given the same address.
 	$effect(() => {
 		const image = coverImage;
 		if (!image) return;
-		const failed = () => (failedCover = cover);
+		// The address the image itself holds is the one that failed.
+		const failed = () => (failedCover = image.getAttribute('src'));
 		image.addEventListener('error', failed);
 		const timer =
 			image.complete && !image.naturalWidth
@@ -147,8 +151,14 @@
 						if (!address || address === failedCover) return;
 						const again = document.createElement('img');
 						again.setAttribute('referrerpolicy', 'no-referrer');
+						// An answer about an address the form has left is not taken.
 						again.addEventListener('error', () => {
 							if (address === cover) failedCover = address;
+						});
+						again.addEventListener('load', () => {
+							if (address !== cover) return;
+							image.removeAttribute('src');
+							image.setAttribute('src', address);
 						});
 						again.src = address;
 					})

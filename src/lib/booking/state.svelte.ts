@@ -434,6 +434,15 @@ export function createBooking(options: BookingOptions) {
 		const who = given ? { show: given.show.slug, link: given.link.slug } : asked;
 		return `${hostOf() ?? ''} ${linkOf() ?? ''} ${who ? `${who.show}/${who.link}` : ''}`;
 	});
+	// A sentence said in one language is not left in the status line in
+	// another: the line is emptied, which says nothing.
+	let spokenIn: string | undefined;
+	$effect(() => {
+		const now = options.language();
+		if (spokenIn !== undefined && spokenIn !== now) untrack(() => (announcement = ''));
+		spokenIn = now;
+	});
+
 	let shown: string | undefined;
 	let known: BookingLinkData | null = null;
 	let confirmedOn: string | undefined;

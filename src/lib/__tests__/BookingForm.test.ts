@@ -245,6 +245,21 @@ describe('the calendar step', () => {
 			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
 		});
 
+		it('takes a failure for the address the image itself holds, not for another the form has', async () => {
+			const { root } = await open();
+			const image = cover(root)!;
+			// The error of an address that is not the form's cover.
+			image.setAttribute('src', OTHER);
+			await fireEvent.error(image);
+			expect(cover(root)).toBe(image);
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			// The error of the cover's own address.
+			image.setAttribute('src', 'https://media.example.test/cover.png');
+			await fireEvent.error(image);
+			expect(cover(root)).toBeNull();
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
 		it('tries a new address after one failed', async () => {
 			const mock = bookingMock();
 			const { root, rerender } = await open(mock);
@@ -298,6 +313,73 @@ describe('the calendar step', () => {
 				await fireEvent.load(asked[0]);
 				expect(cover(root)).not.toBeNull();
 				expect(root.querySelector('.bk-initial')).toBeNull();
+			});
+
+			it('makes the image on the page load again when the address answers: its address is taken away and given back', async () => {
+				const { root } = await open();
+				const image = cover(root)!;
+				const calls: string[] = [];
+				const remove = image.removeAttribute.bind(image);
+				const set = image.setAttribute.bind(image);
+				image.removeAttribute = (name) => (calls.push(`remove ${name}`), remove(name));
+				image.setAttribute = (name, value) => (
+					calls.push(`set ${name} ${value}`),
+					set(name, value)
+				);
+				asked = [];
+				await tick();
+				expect(calls).toEqual([]);
+				await fireEvent.load(asked[0]);
+				expect(calls).toEqual(['remove src', 'set src https://media.example.test/cover.png']);
+				// The same image, in its place, and nothing asked a third time off the page.
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', 'https://media.example.test/cover.png');
+				expect(root.querySelector('.bk-initial')).toBeNull();
+				await tick();
+				expect(asked).toHaveLength(1);
+				// It is still heard: a failure now draws the initial.
+				await fireEvent.error(image);
+				expect(cover(root)).toBeNull();
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+
+			it('takes no answer about an address the form has left', async () => {
+				const FIRST = 'https://media.example.test/cover.png';
+				const data = bookingMock().data;
+				const withCover = (address: string) => ({
+					...data,
+					show: { ...data.show, cover_image_url: address }
+				});
+				// The page hands the form its data, as a Svelte app does, and changes the cover.
+				const view = render(BookingForm, {
+					props: {
+						initial: withCover(FIRST),
+						host: BOOKING_ORIGIN,
+						fetch: mockFetch(bookingMock())
+					}
+				});
+				const root = view.container;
+				const image = cover(root)!;
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				await view.rerender({ initial: withCover(OTHER) });
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', OTHER);
+				// The first address fails, late: the new cover stays, and the first is not marked.
+				await fireEvent.error(asked[0]);
+				expect(cover(root)).toBe(image);
+				await view.rerender({ initial: withCover(FIRST) });
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', FIRST);
+				expect(root.querySelector('.bk-initial')).toBeNull();
+				// Nor does a late load of it touch the image.
+				await view.rerender({ initial: withCover(OTHER) });
+				const touched = vi.spyOn(image, 'removeAttribute');
+				await fireEvent.load(asked[0]);
+				expect(touched).not.toHaveBeenCalled();
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', OTHER);
 			});
 
 			it('asks nothing when the cover’s own error came first', async () => {
@@ -617,7 +699,7 @@ describe('the chosen day, said to a screen reader', () => {
 		);
 	});
 
-	it('does not say it again when the language changes', async () => {
+	it('does not say it again when the language changes, and does not leave it in the old language', async () => {
 		const { root, rerender } = await open();
 		await fireEvent.click(dayButton(root));
 		await screen.findByRole('button', { name: '9:00 AM' });
@@ -625,7 +707,10 @@ describe('the chosen day, said to a screen reader', () => {
 		await rerender({ lang: 'de' });
 		await screen.findByRole('button', { name: '9:00' });
 		stop();
-		expect(seen).toEqual([]);
+		// The line is emptied, which says nothing; no sentence takes its place.
+		expect(seen.filter(Boolean)).toEqual([]);
+		expect(statusLine().textContent).toBe('');
+		expect(lines(root).some((text) => /Selected date|Ausgewähltes Datum/.test(text))).toBe(false);
 	});
 
 	it.each([
