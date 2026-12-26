@@ -398,13 +398,18 @@ describe('search', () => {
 		expect(shadow(host).activeElement).toBe(search(host));
 	});
 
-	it('after a pressed facade: says "Transcript loaded" once and gives the search field the focus', async () => {
+	/**
+	 * A transcript whose facade was pressed while it held the focus, as the
+	 * inline loader leaves it. `press` says what a browser answers for the
+	 * button: the keyboard's focus shows (`:focus-visible`), a pointer's does
+	 * not, and an old browser does not know the selector.
+	 */
+	async function pressedFacade(press: 'keyboard' | 'pointer' | 'unknown') {
 		playerAudio();
 		const host = document.createElement('showfm-transcript');
 		host.setAttribute('api', API);
 		host.setAttribute('for', 'player');
 		host.setAttribute('load', 'click');
-		// What the inline loader leaves on a pressed facade that held the focus.
 		host.setAttribute('data-showfm-facade', '');
 		host.setAttribute('data-showfm-activated', 'load');
 		host.setAttribute('data-showfm-focus', '');
@@ -412,10 +417,35 @@ describe('search', () => {
 			'<div data-showfm-facade-ui><button type="button">Load transcript</button></div>';
 		document.body.append(host);
 		hosts.push(host);
-		host.querySelector('button')!.focus();
+		const button = host.querySelector('button')!;
+		button.focus();
+		button.matches = (selector: string) => {
+			expect(selector).toBe(':focus:not(:focus-visible)');
+			if (press === 'unknown') throw new SyntaxError('not a selector here');
+			return press === 'pointer';
+		};
 		const connection = mountTranscript(host);
 		cleanups.push(() => connection(false));
 		await settle();
+		return host;
+	}
+
+	it('after a pointer’s press on the facade: says "Transcript loaded" and gives the text the focus, not the search field', async () => {
+		const host = await pressedFacade('pointer');
+		expect($(host, '[role="status"]')!.textContent).toBe('Transcript loaded');
+		const text = $(host, '.scroll')!;
+		expect(text.getAttribute('aria-label')).toBe('Transcript text');
+		expect(shadow(host).activeElement).toBe(text);
+		expect(document.activeElement).toBe(host);
+	});
+
+	it('after a press in a browser that cannot tell which it was: the search field, as for the keyboard', async () => {
+		const host = await pressedFacade('unknown');
+		expect(shadow(host).activeElement).toBe(search(host));
+	});
+
+	it('after a pressed facade: says "Transcript loaded" once and gives the search field the focus', async () => {
+		const host = await pressedFacade('keyboard');
 		// The facade has gone, with its marks.
 		expect(host.querySelector('[data-showfm-facade-ui]')).toBeNull();
 		expect(host.hasAttribute('data-showfm-activated')).toBe(false);

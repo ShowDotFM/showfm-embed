@@ -985,3 +985,20 @@ for (const [name, { markup, button }, serve, loaded, first] of [
 		await expect(page.locator('[data-showfm-facade-ui]')).toHaveCount(0);
 	});
 }
+
+test('the facade of the transcript, pressed by a pointer: the focus goes to the transcript’s text, not into the search field', async ({
+	page
+}) => {
+	await serveTranscript(page, FACADES['the transcript'].markup, { script: LOADER });
+	const target = page.getByRole('button', { name: FACADES['the transcript'].button });
+	await expect(target).toBeVisible();
+	await target.click();
+	const line = page.getByRole('status').filter({ hasText: 'Transcript loaded' });
+	await expect(line).toHaveCount(1, { timeout: 15_000 });
+	// A field with the focus raises a touch screen's keyboard over the text.
+	await expect.poll(() => focused(page)).toBe('Transcript text');
+	await expect(page.locator('[data-showfm-facade-ui]')).toHaveCount(0);
+	// The keyboard goes on from there: one step back is the search field.
+	await page.keyboard.press('Shift+Tab');
+	await expect.poll(() => focused(page)).toBe('Search transcript');
+});

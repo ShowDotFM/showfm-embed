@@ -103,10 +103,20 @@
 	// (transcript-element.ts waits for that): the facade goes, and once the
 	// transcript is here a polite status says so and, when the facade had
 	// the focus, the focus moves to the search field, as a list's does to
-	// its first episode.
+	// its first episode. After a pointer's press it moves to the text
+	// instead: a focused field would raise a touch screen's keyboard over
+	// the transcript that has just arrived.
 	const pressed = host.hasAttribute('data-showfm-activated');
 	let fromFacade = pressed;
 	const focusAfterLoad = host.hasAttribute('data-showfm-focus');
+	let byPointer = false;
+	try {
+		byPointer = !!host
+			.querySelector(':scope > [data-showfm-facade-ui] button')
+			?.matches(':focus:not(:focus-visible)');
+	} catch {
+		// A browser without the selector: the search field, as for the keyboard.
+	}
 	host.removeAttribute('data-showfm-activated');
 	host.removeAttribute('data-showfm-focus');
 	host.querySelector(':scope > [data-showfm-facade-ui]')?.remove();
@@ -697,7 +707,8 @@
 	});
 
 	// After a pressed facade: what arrived is said, and takes the focus the
-	// facade's button held (the search field, or Try again, or the message).
+	// facade's button held (the search field or, after a pointer's press,
+	// the text; or Try again, or the message).
 	$effect(() => {
 		const area = body;
 		if (!fromFacade || status === 'loading' || !area) return;
@@ -705,7 +716,10 @@
 		untrack(() => {
 			announcement = ready ? t.transcriptLoaded : (area.querySelector('p')?.textContent ?? '');
 			if (focusAfterLoad)
-				(ready ? field : (area.querySelector<HTMLElement>('.retry') ?? area))?.focus();
+				(ready
+					? (byPointer && scroller) || field
+					: (area.querySelector<HTMLElement>('.retry') ?? area)
+				)?.focus();
 		});
 	});
 
