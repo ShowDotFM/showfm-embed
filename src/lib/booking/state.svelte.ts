@@ -14,7 +14,7 @@
  *
  * Call `createBooking` while a component initialises: it sets up effects.
  */
-import { untrack } from 'svelte';
+import { flushSync, untrack } from 'svelte';
 import { formatString, type Language } from '../strings.js';
 import { CHECK_SHOWN_MS, checkAddress, watchCheck } from './check.js';
 import {
@@ -33,6 +33,7 @@ import {
 	addDays,
 	addMonths,
 	compareMonths,
+	dayName,
 	defaultTimeFormat,
 	detectZone,
 	formatDay,
@@ -453,6 +454,7 @@ export function createBooking(options: BookingOptions) {
 			selectedDate = null;
 			selectedSlot = null;
 			slots = [];
+			announcement = '';
 			hasOpenedTimes = false;
 			hostAsks = false;
 			error = '';
@@ -835,6 +837,13 @@ export function createBooking(options: BookingOptions) {
 
 		selectDate(day: string) {
 			if (locked || !dates.includes(day)) return;
+			// The form's status line says which day, and says it first: it is
+			// written to the page before the times open, whose own line then
+			// counts them when they arrive.
+			announcement = formatString(options.strings().dateSelected, {
+				date: dayName(day, options.language())
+			});
+			flushSync();
 			error = '';
 			selectedDate = day;
 			selectedSlot = null;
@@ -860,6 +869,7 @@ export function createBooking(options: BookingOptions) {
 			selectedSlot = null;
 			slots = [];
 			step = 'calendar';
+			announcement = '';
 		},
 		changeZone(next: string) {
 			if (locked || next === zone || !isValidZone(next)) return;
@@ -898,6 +908,7 @@ export function createBooking(options: BookingOptions) {
 				selectedDate = null;
 				selectedSlot = null;
 				slots = [];
+				announcement = '';
 				moveFocus('day');
 			}
 		},

@@ -14,7 +14,14 @@
  *
  * No test may reach a host it did not mock.
  */
-import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
+import {
+	expect,
+	test,
+	type FrameLocator,
+	type Locator,
+	type Page,
+	type Route
+} from '@playwright/test';
 import { expectNoAxeViolations } from './axe';
 import { episodePayload } from '../fixtures/episode';
 import {
@@ -22,6 +29,7 @@ import {
 	CLICK_LOADERS,
 	DAY,
 	PAGE_ORIGIN,
+	PNG,
 	accepted,
 	bookingFormPage,
 	bookingMock,
@@ -3142,6 +3150,229 @@ test.describe('the check before a request is sent', () => {
 			expect(mock.sent).toHaveLength(1);
 			expect('check_token' in mock.sent[0]).toBe(false);
 		});
+	});
+});
+
+test.describe('the chosen day, said to a screen reader', () => {
+	const SAID = 'Selected date: Saturday, December 26, 2026';
+	const said = (form: Scope) => form.getByRole('status').filter({ hasText: 'Selected date' });
+
+	/** From here on, notes each change of a line the form speaks through, in the order the browser made them. */
+	const listen = (form: Locator) =>
+		form.evaluate((host) => {
+			const root = host.shadowRoot!;
+			const LINES = '[role="status"], [role="alert"]';
+			const spoken: string[] = ((window as unknown as { spoken: string[] }).spoken = []);
+			const last = new Map<Element, string>();
+			const read = (line: Element) => {
+				// A line that is not shown (the other layout's) is not spoken.
+				if (!line.getClientRects().length) return;
+				const text = line.textContent!.trim();
+				if (text !== (last.get(line) ?? '')) spoken.push(text);
+				last.set(line, text);
+			};
+			root.querySelectorAll(LINES).forEach(read);
+			spoken.length = 0;
+			new MutationObserver((records) => {
+				for (const record of records) {
+					for (const node of [record.target, ...record.addedNodes]) {
+						const element = node instanceof Element ? node : node.parentElement;
+						const own = element?.closest(LINES);
+						if (own) read(own);
+						if (node instanceof Element) node.querySelectorAll(LINES).forEach(read);
+					}
+				}
+			}).observe(root, { childList: true, characterData: true, subtree: true });
+		});
+	const spoken = (page: Page) =>
+		page.evaluate(() => (window as unknown as { spoken: string[] }).spoken.filter(Boolean));
+
+	for (const [name, viewport] of [
+		['wide', 1280],
+		['narrow', 390]
+	] as const) {
+		test(`on a ${name} form: the day at the press, then the count of its times, each once`, async ({
+			page
+		}) => {
+			const form = await open(page, { viewport });
+			await expect(dayButton(form)).toBeEnabled();
+			await expect(said(form)).toHaveCount(0);
+			await listen(form);
+			await dayButton(form).click();
+			await expect(slot(form, '9:00 AM')).toBeVisible();
+			await expect(said(form)).toHaveCount(1);
+			await expect(said(form)).toHaveText(SAID);
+			// The day first; the count of its times after it, in the times' own line.
+			const heard = await spoken(page);
+			expect(heard.filter((text) => text.includes('Selected date'))).toEqual([SAID]);
+			expect(heard.filter((text) => /times available/.test(text))).toEqual(['11 times available']);
+			expect(heard.indexOf(SAID)).toBeLessThan(heard.indexOf('11 times available'));
+			expect(heard[0]).toBe(SAID);
+			// A polite line of the form's own, read whole, and not drawn.
+			await expect(said(form)).not.toHaveAttribute('aria-live', 'assertive');
+			const box = (await said(form).boundingBox())!;
+			expect(box.width).toBeLessThanOrEqual(1);
+			expect(box.height).toBeLessThanOrEqual(1);
+			await expectNoAxeViolations(page);
+		});
+	}
+
+	test('by the keyboard: the day is said, and the focus goes where it went before', async ({
+		page
+	}) => {
+		const form = await open(page, { viewport: 1280 });
+		await expect(dayButton(form)).toBeEnabled();
+		await dayButton(form).focus();
+		await listen(form);
+		await page.keyboard.press('Enter');
+		await expect(said(form)).toHaveText(SAID);
+		await expect(dayButton(form)).toBeFocused();
+		await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([SAID]);
+	});
+
+	test('another day is said once; a turn of the month says no day', async ({ page }) => {
+		const form = await open(page, { viewport: 1280 });
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		await listen(form);
+		await dayButton(form, '2026-12-28').click();
+		await expect(said(form)).toHaveText('Selected date: Monday, December 28, 2026');
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([
+			'Selected date: Monday, December 28, 2026'
+		]);
+		await listen(form);
+		await form.getByRole('button', { name: 'Next' }).click();
+		await expect(dayButton(form, '2027-01-04')).toBeEnabled();
+		await expect(said(form)).toHaveCount(0);
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([]);
+	});
+
+	test('in German', async ({ page }) => {
+		const form = await open(page, { attributes: 'lang="de"' });
+		await expect(dayButton(form)).toBeEnabled();
+		await dayButton(form).click();
+		await expect(form.getByRole('status').filter({ hasText: 'Ausgewähltes Datum' })).toHaveText(
+			'Ausgewähltes Datum: Samstag, 26. Dezember 2026'
+		);
+	});
+});
+
+test.describe('a cover that does not load', () => {
+	const COVER = 'https://media.example.test/cover.png';
+	const image = (form: Scope) => form.locator('img.bk-cover');
+	const initial = (form: Scope) => form.locator('.bk-initial');
+	/** Notes what the page's policy refuses. */
+	const REFUSALS = `<script>window.refused=[];document.addEventListener('securitypolicyviolation',(event)=>window.refused.push(event.effectiveDirective));</script>`;
+	const missing = (asked: string[]) => (route: Route) => {
+		asked.push(route.request().url());
+		return route.fulfill({ status: 404, body: '' });
+	};
+
+	/** The initial stands where the cover would: the same box, the show's first letter, unnamed. */
+	async function drawsTheInitial(form: Scope) {
+		await expect(initial(form)).toBeVisible();
+		await expect(initial(form)).toHaveText('T');
+		await expect(initial(form)).toHaveAttribute('aria-hidden', 'true');
+		await expect(image(form)).toHaveCount(0);
+		const box = (await initial(form).boundingBox())!;
+		expect(Math.round(box.width)).toBe(Math.round(box.height));
+		expect(box.width).toBeGreaterThan(40);
+	}
+
+	test('one the page’s policy refuses gives way to the show’s initial, and is asked for once', async ({
+		page
+	}) => {
+		const asked: string[] = [];
+		const form = await open(page, {
+			head: `<meta http-equiv="Content-Security-Policy" content="img-src 'self'">${REFUSALS}${LISTEN}`,
+			cover: missing(asked)
+		});
+		await drawsTheInitial(form);
+		// Refused by the policy: no request left the page, and nothing asked a second time.
+		expect(asked).toEqual([]);
+		await page.clock.runFor(1_000);
+		expect(await page.evaluate(() => (window as unknown as { refused: string[] }).refused)).toEqual(
+			['img-src']
+		);
+		await expectNoAxeViolations(page);
+	});
+
+	test('one that is not there (404) gives way to the show’s initial, and is asked for once', async ({
+		page
+	}) => {
+		const asked: string[] = [];
+		const form = await open(page, { cover: missing(asked) });
+		await drawsTheInitial(form);
+		await page.clock.runFor(1_000);
+		expect(asked).toEqual([COVER]);
+		// The form is otherwise as it was: a day can be chosen.
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		await drawsTheInitial(form);
+	});
+
+	test('a cover that loads is drawn, and the initial never is while it loads', async ({ page }) => {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const form = await open(page, {
+			cover: async (route) => {
+				await held;
+				return route.fulfill({ body: PNG, contentType: 'image/png' });
+			}
+		});
+		await expect(image(form)).toBeVisible();
+		await expect(initial(form)).toHaveCount(0);
+		// From here on, an initial drawn at any moment is seen.
+		await form.evaluate((host) => {
+			const seen = window as unknown as { initials: number };
+			seen.initials = 0;
+			new MutationObserver(() => {
+				if (host.shadowRoot!.querySelector('.bk-initial')) seen.initials += 1;
+			}).observe(host.shadowRoot!, { childList: true, subtree: true });
+		});
+		await page.clock.runFor(1_000);
+		await expect(initial(form)).toHaveCount(0);
+		release();
+		await expect
+			.poll(() => image(form).evaluate((element: HTMLImageElement) => element.naturalWidth))
+			.toBeGreaterThan(0);
+		await page.clock.runFor(1_000);
+		await expect(image(form)).toBeVisible();
+		expect(await page.evaluate(() => (window as unknown as { initials: number }).initials)).toBe(0);
+	});
+
+	test('the Svelte form: the initial for a cover that is not there, and the cover again at a new address', async ({
+		page
+	}) => {
+		const asked: string[] = [];
+		const data = linkData();
+		const props = { link: 'test-signal/guest-interview', host: BOOKING_ORIGIN, initial: data };
+		await open(page, {
+			body: bookingFormPage(props),
+			cover: (route) =>
+				route.request().url() === COVER
+					? missing(asked)(route)
+					: route.fulfill({ body: PNG, contentType: 'image/png' })
+		});
+		const form = page.locator('#app');
+		await drawsTheInitial(form);
+		expect(asked).toEqual([COVER]);
+		const other = 'https://media.example.test/other.png';
+		await page.evaluate(
+			(initial) =>
+				(
+					window as unknown as { showfmBookingSet: (next: { initial: unknown }) => void }
+				).showfmBookingSet({ initial }),
+			{ ...data, show: { ...data.show, cover_image_url: other } }
+		);
+		await expect(image(form)).toHaveAttribute('src', other);
+		await expect
+			.poll(() => image(form).evaluate((element: HTMLImageElement) => element.naturalWidth))
+			.toBeGreaterThan(0);
+		await expect(initial(form)).toHaveCount(0);
 	});
 });
 

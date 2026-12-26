@@ -7,7 +7,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBooking, type Booking, type BookingOptions } from '../booking/state.svelte';
-import { BOOKING_DE, BOOKING_EN, type BookingStrings } from '../booking/strings';
+import { BOOKING_DE, BOOKING_EN, BOOKING_FR, type BookingStrings } from '../booking/strings';
 import { TIME_FORMAT_KEY } from '../booking/time';
 import type { BookingRequestedDetail } from '../booking/types';
 import {
@@ -306,8 +306,109 @@ describe('the steps', () => {
 		booking.selectDate(DAY);
 		expect(booking.step).toBe('times');
 		expect(booking.focus).toBeNull();
-		// The count of times is the news: the day is not said a second time.
-		expect(booking.announcement).toBe('');
+		// The form's status line says which day; the count of its times
+		// follows in the times' own line.
+		expect(booking.announcement).toBe('Selected date: Saturday, December 26, 2026');
+	});
+
+	describe('says the chosen day in its status line', () => {
+		const SAID = 'Selected date: Saturday, December 26, 2026';
+
+		it.each([
+			['narrow', false],
+			['wide', true]
+		])('at the press, on a %s form, before the day’s times are here', async (_name, wide) => {
+			const { booking, layout } = await start();
+			layout.wide = wide;
+			expect(booking.announcement).toBe('');
+			booking.selectDate(DAY);
+			expect(booking.announcement).toBe(SAID);
+			expect(booking.slotsStatus).toBe('loading');
+			await settle();
+			// The times arriving change nothing in it: their count has its own line.
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.announcement).toBe(SAID);
+		});
+
+		it('says each day that is chosen, and the same sentence for the same day', async () => {
+			const { booking, layout } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			booking.selectDate('2026-12-28');
+			expect(booking.announcement).toBe('Selected date: Monday, December 28, 2026');
+			await settle();
+			booking.selectDate(DAY);
+			expect(booking.announcement).toBe(SAID);
+		});
+
+		it('says nothing for a day that cannot be chosen', async () => {
+			const { booking } = await start();
+			booking.selectDate('2026-12-20');
+			expect(booking.announcement).toBe('');
+		});
+
+		it('says nothing when the month turns, and takes the last day’s sentence away', async () => {
+			const { booking, layout } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			booking.changeMonth(1);
+			expect(booking.selectedDate).toBeNull();
+			expect(booking.announcement).toBe('');
+			await settle();
+			expect(booking.announcement).toBe('');
+		});
+
+		it('takes the sentence away on the way back to the calendar', async () => {
+			const { booking } = await start();
+			booking.selectDate(DAY);
+			await settle();
+			booking.back();
+			expect(booking.step).toBe('calendar');
+			expect(booking.announcement).toBe('');
+		});
+
+		it('keeps the sentence as it was said when the time zone changes', async () => {
+			const { booking, layout } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			booking.changeZone('America/New_York');
+			expect(booking.selectedDate).toBe(DAY);
+			expect(booking.announcement).toBe(SAID);
+		});
+
+		it.each([
+			['de', BOOKING_DE, 'Ausgewähltes Datum: Samstag, 26. Dezember 2026'],
+			['fr', BOOKING_FR, 'Date sélectionnée : samedi 26 décembre 2026']
+		] as const)('in %s', async (language, strings, said) => {
+			const { booking } = await start(bookingMock(), {
+				language: () => language,
+				strings: () => strings
+			});
+			booking.selectDate(DAY);
+			expect(booking.announcement).toBe(said);
+		});
+
+		it('in a site’s own words', async () => {
+			const { booking } = await start(bookingMock(), {
+				strings: () => ({ ...BOOKING_EN, dateSelected: 'You chose {date}.' })
+			});
+			booking.selectDate(DAY);
+			expect(booking.announcement).toBe('You chose Saturday, December 26, 2026.');
+		});
+
+		it('gives way to the sending of the request, and is not said again after it', async () => {
+			const started = await start();
+			await toDetails(started);
+			expect(started.booking.announcement).toBe(SAID);
+			fill(started.booking);
+			const sending = started.booking.submit();
+			expect(started.booking.announcement).toBe(BOOKING_EN.submitting);
+			await sending;
+			expect(started.booking.announcement).toBe('');
+		});
 	});
 
 	it('ignores a day with no times', async () => {

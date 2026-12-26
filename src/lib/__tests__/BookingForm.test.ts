@@ -191,6 +191,125 @@ describe('the calendar step', () => {
 		expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
 	});
 
+	describe('a cover that does not load', () => {
+		const OTHER = 'https://media.example.test/other.png';
+		const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const cover = (root: HTMLElement) => root.querySelector<HTMLImageElement>('img.bk-cover');
+
+		it('gives way to the show’s initial', async () => {
+			const { root } = await open();
+			await fireEvent.error(cover(root)!);
+			expect(root.querySelector('img')).toBeNull();
+			const initial = root.querySelector('.bk-initial')!;
+			expect(initial).toHaveTextContent('T');
+			expect(initial).toHaveAttribute('aria-hidden', 'true');
+			expect(initial).toHaveClass('bk-cover');
+			// The show is still named beside it.
+			expect(screen.getByText('Test Signal')).toBeInTheDocument();
+			expect(await axe(root)).toHaveNoViolations();
+		});
+
+		it('keeps a cover that loads, and draws no initial while it loads', async () => {
+			const { root } = await open();
+			const image = cover(root)!;
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			await tick();
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			await fireEvent.load(image);
+			await tick();
+			expect(cover(root)).toBe(image);
+			expect(root.querySelector('.bk-initial')).toBeNull();
+		});
+
+		it('asks for nothing more while the cover is still loading', async () => {
+			const made = vi.spyOn(document, 'createElement');
+			const { root } = await open();
+			made.mockClear();
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			expect(cover(root)).not.toBeNull();
+		});
+
+		it('asks for nothing more when the cover fails after the form began to listen', async () => {
+			const made = vi.spyOn(document, 'createElement');
+			const { root } = await open();
+			made.mockClear();
+			// The image has failed and its event has yet to come.
+			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			await fireEvent.error(cover(root)!);
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		it('tries a new address after one failed', async () => {
+			const mock = bookingMock();
+			const { root, rerender } = await open(mock);
+			await fireEvent.error(cover(root)!);
+			expect(cover(root)).toBeNull();
+			mock.data = { ...mock.data, show: { ...mock.data.show, cover_image_url: OTHER } };
+			await rerender({ link: 'test-signal/another-link' });
+			await waitFor(() => expect(cover(root)).toHaveAttribute('src', OTHER));
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			// And that one can fail in its turn.
+			await fireEvent.error(cover(root)!);
+			expect(cover(root)).toBeNull();
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		describe('before the form could hear it, as in markup drawn on a server', () => {
+			/** The images the form makes off the page. */
+			let asked: HTMLImageElement[];
+			beforeEach(() => {
+				// A browser's image that has failed: complete, with nothing to draw.
+				vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+				asked = [];
+				const make = document.createElement.bind(document);
+				vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
+					const element = make(name);
+					if (name === 'img') asked.push(element as HTMLImageElement);
+					return element;
+				}) as typeof document.createElement);
+			});
+
+			it('asks for the address once more, sending no referrer, and draws the initial when that fails', async () => {
+				const { root } = await open();
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				expect(asked[0]).toHaveAttribute('src', 'https://media.example.test/cover.png');
+				expect(asked[0]).toHaveAttribute('referrerpolicy', 'no-referrer');
+				expect(asked[0].isConnected).toBe(false);
+				// Until it answers, the cover stays.
+				expect(cover(root)).not.toBeNull();
+				await fireEvent.error(asked[0]);
+				expect(cover(root)).toBeNull();
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+
+			it('keeps the cover when the address answers', async () => {
+				const { root } = await open();
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				await fireEvent.load(asked[0]);
+				expect(cover(root)).not.toBeNull();
+				expect(root.querySelector('.bk-initial')).toBeNull();
+			});
+
+			it('asks nothing when the cover’s own error came first', async () => {
+				const { root } = await open();
+				asked = [];
+				await fireEvent.error(cover(root)!);
+				await tick();
+				expect(asked).toEqual([]);
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+		});
+	});
+
 	it('draws a month from Monday, with a button for each of its days', async () => {
 		const { root } = await open();
 		expect(screen.getByRole('heading', { name: 'December 2026' })).toBeInTheDocument();
@@ -324,6 +443,146 @@ describe('the calendar step', () => {
 		expect(root.querySelector('[data-day]')).toBeNull();
 		expect(fallbackLink()).toHaveAttribute('href', PAGE_URL);
 		expect(await axe(container)).toHaveNoViolations();
+	});
+});
+
+describe('the chosen day, said to a screen reader', () => {
+	const SAID = 'Selected date: Saturday, December 26, 2026';
+	/** Every line of the form a screen reader follows, with what each says. */
+	const lines = (root: HTMLElement) =>
+		[...root.querySelectorAll('[role="status"], [role="alert"]')].map(
+			(line) => line.textContent?.trim() ?? ''
+		);
+	/** Counts the times the status line's words change from here on. */
+	function changes() {
+		const seen: string[] = [];
+		const observer = new MutationObserver(() => seen.push(statusLine().textContent ?? ''));
+		observer.observe(statusLine(), { childList: true, characterData: true, subtree: true });
+		return { seen, stop: () => observer.disconnect() };
+	}
+
+	it('says nothing before a day is chosen', async () => {
+		await open();
+		expect(statusLine().textContent).toBe('');
+	});
+
+	it('says the day at the press, in the form’s own polite line, which is not drawn', async () => {
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		const line = statusLine();
+		expect(line.textContent).toBe(SAID);
+		// A status line is polite and read whole.
+		expect(line).toHaveAttribute('role', 'status');
+		expect(line).not.toHaveAttribute('aria-live', 'assertive');
+		expect(line).toHaveClass('bk-vh');
+		expect(root.contains(line)).toBe(true);
+		expect(await axe(root)).toHaveNoViolations();
+	});
+
+	it('says it once: before the count of times, which has its own line and does not repeat the day', async () => {
+		const { root } = await open();
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root));
+		// The day's times have not answered yet.
+		expect(lines(root).filter((text) => text === SAID)).toHaveLength(1);
+		expect(lines(root).some((text) => /times? available/.test(text))).toBe(false);
+		await screen.findByRole('button', { name: '9:00 AM' });
+		await waitFor(() => expect(lines(root)).toContain('11 times available'));
+		stop();
+		// One change of the status line for the choice, and none when the times came.
+		expect(seen).toEqual([SAID]);
+		expect(statusLine().textContent).toBe(SAID);
+		expect(lines(root).filter((text) => text.includes('December 26'))).toEqual([SAID]);
+		expect(lines(root).filter((text) => text.includes('Selected date'))).toHaveLength(1);
+	});
+
+	it('writes the day to the page before the times open', async () => {
+		const { root } = await open();
+		// Each change to the form, in the order it was made.
+		const order: string[] = [];
+		const observer = new MutationObserver((records) => {
+			for (const record of records) {
+				const target =
+					record.target instanceof Element ? record.target : record.target.parentElement!;
+				if (target.closest('.bk-vh')) order.push('the status line');
+				for (const node of record.addedNodes) {
+					if (node instanceof Element && (node.matches('.ts') || node.querySelector('.ts'))) {
+						order.push('the times');
+					}
+				}
+			}
+		});
+		observer.observe(root, { childList: true, characterData: true, subtree: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		observer.disconnect();
+		expect(order.filter((what) => what === 'the status line')).toHaveLength(1);
+		expect(order.indexOf('the times')).toBeGreaterThan(-1);
+		expect(order.indexOf('the status line')).toBeLessThan(order.indexOf('the times'));
+	});
+
+	it('says the next day that is chosen, once', async () => {
+		const { root } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root, '2026-12-28'));
+		await waitFor(() => expect(statusLine().textContent).toContain('December 28'));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		stop();
+		expect(seen).toEqual(['Selected date: Monday, December 28, 2026']);
+	});
+
+	it('says nothing when the month turns', async () => {
+		const { root } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		await waitFor(() => expect(root.querySelector('[data-day="2027-01-04"]')).not.toBeNull());
+		stop();
+		// The last day's sentence is taken away, and no sentence takes its place.
+		expect(seen.filter(Boolean)).toEqual([]);
+		expect(statusLine().textContent).toBe('');
+		expect(lines(root).some((text) => text.includes('Selected date'))).toBe(false);
+	});
+
+	it('does not say it again when the language changes', async () => {
+		const { root, rerender } = await open();
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await rerender({ lang: 'de' });
+		await screen.findByRole('button', { name: '9:00' });
+		stop();
+		expect(seen).toEqual([]);
+	});
+
+	it.each([
+		['de', 'Ausgewähltes Datum: Samstag, 26. Dezember 2026'],
+		['fr', 'Date sélectionnée : samedi 26 décembre 2026']
+	])('says it in %s', async (lang, said) => {
+		const { root } = await draw(bookingMock(), { lang });
+		await waitFor(() => expect(dayButton(root)).not.toBeNull());
+		await waitFor(() => expect(dayButton(root)).toBeEnabled());
+		await fireEvent.click(dayButton(root));
+		expect(statusLine().textContent).toBe(said);
+	});
+
+	it('says it in a site’s own words', async () => {
+		const { root } = await open(bookingMock(), { strings: { dateSelected: 'You chose {date}.' } });
+		await fireEvent.click(dayButton(root));
+		expect(statusLine().textContent).toBe('You chose Saturday, December 26, 2026.');
+	});
+
+	it('changes nothing that is drawn: the calendar’s days keep their names and their pressed state', async () => {
+		const { root } = await open();
+		const day = dayButton(root);
+		expect(day).toHaveAttribute('aria-label', 'Saturday, December 26, 2026');
+		expect(day).toHaveAttribute('aria-pressed', 'false');
+		expect(day.localName).toBe('button');
+		await fireEvent.click(day);
+		expect(statusLine().textContent).toBe(SAID);
 	});
 });
 

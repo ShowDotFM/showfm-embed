@@ -8,9 +8,12 @@
  */
 import { defineConfig } from 'vite';
 
+import { recordBundled } from './scripts/third-party.mjs';
+
 export default defineConfig(({ mode }) => ({
 	// Folded at build time: each file carries only its own branch.
 	define: { __SHOWFM_LOCAL__: String(mode === 'self-hosted') },
+	plugins: [recordBundled(mode === 'self-hosted' ? 'loader-self-hosted' : 'loader', 'dist/cdn')],
 	build: {
 		lib: {
 			entry: 'src/cdn/click-loader.ts',

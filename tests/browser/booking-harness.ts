@@ -29,7 +29,7 @@ export * from '../fixtures/booking-host';
 export const PAGE_ORIGIN = 'https://host.example.test';
 
 const dist = (path: string) => fileURLToPath(new URL(`../../dist/cdn/${path}`, import.meta.url));
-const PNG = Buffer.from(
+export const PNG = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4EWoLAANDAVtkFVi4AAAAAElFTkSuQmCC',
 	'base64'
 );
@@ -107,6 +107,8 @@ export interface BookingPage {
 	origins?: string[];
 	/** The script tag(s) after the body; v1.js by default. */
 	script?: string;
+	/** Answers a request for the show's cover; a small PNG by default. */
+	cover?: (route: Route) => Promise<unknown>;
 }
 
 /** Serves the page with `body` (the elements) and answers the booking host from `mock`. */
@@ -121,7 +123,8 @@ export async function serveBooking(
 		lang = 'en',
 		pages = {},
 		origins = [],
-		script = `<script src="${PAGE_ORIGIN}/player/v1.js"></script>`
+		script = `<script src="${PAGE_ORIGIN}/player/v1.js"></script>`,
+		cover = (route) => route.fulfill({ body: PNG, contentType: 'image/png' })
 	}: BookingPage = {}
 ): Promise<BookingMock> {
 	await page.clock.install({ time: NOW });
@@ -172,7 +175,7 @@ export async function serveBooking(
 	for (const origin of [PAGE_ORIGIN, ...origins]) await page.route(`${origin}/**`, site);
 	await page.route('https://media.example.test/**', async (route) => {
 		await noted(route);
-		return route.fulfill({ body: PNG, contentType: 'image/png' });
+		return cover(route);
 	});
 	await page.route(`${BOOKING_ORIGIN}/**`, async (route) => {
 		const request = route.request();

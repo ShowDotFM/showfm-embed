@@ -26,6 +26,8 @@ import {
 
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
+import { recordBundled } from './scripts/third-party.mjs';
+
 /**
  * Minifies each component's CSS before Svelte scopes it. Custom elements
  * carry their CSS as a string inside the script, which the JS minifier
@@ -272,7 +274,7 @@ const classicChunks: Plugin = {
 const cdnBuild = (inV1: Set<string> | null): UserConfig => ({
 	plugins: [
 		lazyLocales,
-		...(inV1 ? [bookingOwnCopies(inV1), classicChunks] : []),
+		...(inV1 ? [bookingOwnCopies(inV1), classicChunks, recordBundled('cdn', 'dist/cdn')] : []),
 		noHydration,
 		unscopedStyles,
 		svelte({

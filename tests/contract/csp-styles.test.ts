@@ -357,16 +357,19 @@ describe('the README', () => {
 		expect(chunk('transcript-')).toMatch(/\.onerror=\(\)=>\w+\.replaceWith\(/);
 	});
 
-	it('says a refused cover is not shown, and the form keeps the image that failed', async () => {
-		expect(bullet('The booking form')).toContain('without it the cover is not shown.');
+	it("says a refused cover leaves the show's initial, and the form draws it for an image that fails", async () => {
+		expect(bullet('The booking form')).toContain(
+			"without it the form shows the show's initial, as it does for a show with no cover."
+		);
 		const root = document.querySelector('showfm-booking')!.shadowRoot!;
 		const cover = root.querySelector<HTMLImageElement>('img.bk-cover')!;
 		expect(cover).not.toBeNull();
+		expect(root.querySelector('.bk-initial')).toBeNull();
 		// What a browser fires on an image a policy refuses.
 		cover.dispatchEvent(new Event('error'));
 		await settle();
-		expect(root.querySelector('img.bk-cover')).toBe(cover);
-		expect(root.querySelector('.bk-initial')).toBeNull();
+		expect(root.querySelector('img.bk-cover')).toBeNull();
+		expect(root.querySelector('.bk-initial')!.textContent!.trim()).toBe('T');
 	});
 
 	it('says first what allows the script', () => {
@@ -428,7 +431,7 @@ describe('the README', () => {
 			'The `load="click"` loader is an inline script: it needs a nonce on its tag, which it gives to `v1.js`, or its hash in `script-src` beside the host of `v1.js`.'
 		);
 		expect(line).toContain(
-			"`connect-src` needs `https://api.show.fm` and, for the transcript, show.fm's media host (`m.cdn.media` or `media.podcasterplus.com`); `media-src` needs the audio's host and `img-src` the artwork's and the speaker photos'; the booking form needs `https://book.show.fm` in `connect-src` and `frame-src`."
+			"`connect-src` needs `https://api.show.fm` and, for the transcript, show.fm's media host (`m.cdn.media` or `media.podcasterplus.com`); `media-src` needs the audio's host and `img-src` the artwork's and the speaker photos'; the booking form needs `https://book.show.fm` in `connect-src` and `frame-src`, and its cover's host in `img-src` (without it the form shows the show's initial)."
 		);
 		// It names no host the section does not.
 		const hosts = (text: string) =>
