@@ -1,5 +1,17 @@
 # @showfm/embed
 
+## 1.10.0
+
+### Minor Changes
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`f1bf54f`](https://github.com/ShowDotFM/showfm-embed/commit/f1bf54f73a844dc47caad6c11f291cd9e0f4d3e2) Thanks [@danmaby](https://github.com/danmaby)! - The booking form tells screen readers the date when a day is chosen ("Selected date: Saturday, December 26, 2026"), in English, German and French, with a new `dateSelected` string to reword it.
+
+### Patch Changes
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`f60a995`](https://github.com/ShowDotFM/showfm-embed/commit/f60a9958d2ef0641424707908c901fa2562e5bb0) Thanks [@danmaby](https://github.com/danmaby)! - The booking form shows the show's initial when its cover image does not load.
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`79f16ce`](https://github.com/ShowDotFM/showfm-embed/commit/79f16ce44716e53307b26901a361011547a18035) Thanks [@danmaby](https://github.com/danmaby)! - Ship `THIRD-PARTY-NOTICES.txt` next to `v1.js` (`@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt`), with the licences and notices of the third-party code in the built files.
+
 ## 1.9.1
 
 ### Patch Changes
