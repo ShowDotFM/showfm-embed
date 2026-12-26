@@ -609,9 +609,10 @@
 	   It and the page's link are each 24px tall to press (WCAG 2.5.8), one
 	   straight under the other. */
 	.credit {
-		display: inline-flex;
-		align-items: center;
+		/* Not a flex box: that would drop the space before "show.fm". */
+		display: inline-block;
 		min-height: 24px;
+		line-height: 24px;
 		margin-top: -4px;
 		font-size: 11px;
 		color: var(--pp-muted);

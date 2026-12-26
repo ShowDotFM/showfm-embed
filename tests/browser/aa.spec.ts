@@ -228,6 +228,32 @@ for (const size of ['standard', 'compact'] as const) {
 	});
 }
 
+for (const size of ['standard', 'compact'] as const) {
+	test(`the credit of a ${size} player that could not load keeps the space before "show.fm"`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		const link = `<a href="${EPISODE.links.listen}">Listen on show.fm</a>`;
+		await serveList(page, player(`size="${size}"`, link), { status: 'fail' }, { width: 288 });
+		const credit = page.locator('showfm-player').getByRole('link', { name: /Powered by/ });
+		await expect(credit).toBeVisible();
+		// From the last letter of "Powered by" to the first of "show.fm".
+		const gap = await credit.evaluate((link) => {
+			const words = document.createRange();
+			const text = link.firstChild as Text;
+			words.setStart(text, 0);
+			words.setEnd(text, text.data.trimEnd().length);
+			return (
+				link.querySelector('b')!.getBoundingClientRect().left - words.getBoundingClientRect().right
+			);
+		});
+		// A space of 11 pixel type: about 3 pixels in every font the suite runs.
+		expect(gap).toBeGreaterThanOrEqual(2);
+		expect(gap).toBeLessThanOrEqual(5);
+		expect((await credit.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+	});
+}
+
 /**
  * Whether all of an element's words are shown: nothing is cut at its edge.
  * (A pixel is allowed: a browser rounds a line 20.8 pixels tall both ways.)
