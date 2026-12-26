@@ -820,6 +820,44 @@ for (const [name, title] of [
 	});
 }
 
+// ── The player's own facade (v1.js on the page, no loader) ────────────
+for (const [size, height] of [
+	['standard', 252],
+	['compact', 83]
+] as const) {
+	test(`the ${size} player’s own facade shows its whole sentence in a 320 window, at the height a page keeps for it`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		await serveList(page, player(`load="click" size="${size}"`), {}, { width: 288 });
+		const host = page.locator('showfm-player');
+		await expect(host.getByRole('button', { name: 'Play podcast episode' })).toBeVisible();
+		const words = [
+			host.getByText('Play podcast episode', { exact: true }),
+			host.getByText('Loads from show.fm when you press play')
+		];
+		for (const line of words) expect(await uncut(line)).toBe(true);
+		expect((await host.boundingBox())!.height).toBe(height);
+		expect(await noSidewaysScroll(page)).toBe(true);
+		await expectNoAxeViolations(page);
+		// The spacing of WCAG 1.4.12: still whole, and inside the card.
+		await host.evaluate((element) => {
+			const style = document.createElement('style');
+			style.textContent =
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
+			element.shadowRoot!.append(style);
+		});
+		const card = (await host.boundingBox())!;
+		for (const line of words) {
+			expect(await uncut(line)).toBe(true);
+			const box = (await line.boundingBox())!;
+			expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+			expect(box.y + box.height).toBeLessThanOrEqual(card.y + card.height);
+		}
+		expect(await noSidewaysScroll(page)).toBe(true);
+	});
+}
+
 // ── The click-to-load facade ──────────────────────────────────────────
 /** A theme that outlines focus in the text's own colour, as WordPress's default theme does. */
 const THEME_RING =

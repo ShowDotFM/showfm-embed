@@ -558,11 +558,15 @@
 		gap: 3px;
 		min-width: 0;
 	}
+	/* The words wrap in a narrow column: none is cut. */
 	.facade-title,
 	.facade-meta {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
+	}
+	/* The compact card has the room for a second line of them at its own
+	   height: the bar keeps to the foot with no gap kept above it. */
+	.facade-compact {
+		gap: 0;
 	}
 	.facade-title {
 		font-weight: 700;
