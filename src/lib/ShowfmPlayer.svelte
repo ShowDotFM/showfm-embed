@@ -529,7 +529,12 @@
 		width: 34px;
 		height: 34px;
 	}
-	.facade-play:focus-visible {
+	/* The player's ring, also for the two links of a player that could not
+	   load: the credit, and the page's own link, which the page's styles for
+	   its links still win over. */
+	.facade-play:focus-visible,
+	.credit:focus-visible,
+	::slotted(a:focus-visible) {
 		outline: 2px solid var(--pp-focus);
 		outline-offset: 2px;
 	}

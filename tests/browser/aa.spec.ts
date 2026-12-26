@@ -228,6 +228,101 @@ for (const size of ['standard', 'compact'] as const) {
 	});
 }
 
+// ── What can take the focus when an element could not load ────────────
+const COULD_NOT_LOAD: Record<string, { markup: (theme: string) => string; stops: RegExp[] }> = {
+	'the standard player': {
+		markup: (theme) =>
+			player(`theme="${theme}"`, `<a href="${EPISODE.links.listen}">Listen on show.fm</a>`),
+		stops: [/^Listen on show\.fm$/, /^Powered by/]
+	},
+	'the compact player': {
+		markup: (theme) =>
+			player(
+				`size="compact" theme="${theme}"`,
+				`<a href="${EPISODE.links.listen}">Listen on show.fm</a>`
+			),
+		stops: [/^Listen on show\.fm$/, /^Powered by/]
+	},
+	'the list': {
+		markup: (theme) => list(`theme="${theme}"`),
+		stops: [/^Try again$/, /^Powered by/]
+	},
+	'the transcript': {
+		markup: (theme) => transcript(`theme="${theme}"`),
+		stops: [/^Search transcript$/, /^Try again$/]
+	}
+};
+
+for (const [name, { markup, stops }] of Object.entries(COULD_NOT_LOAD)) {
+	for (const theme of ['light', 'dark'] as const) {
+		test(`${name} that could not load, ${theme}: each link and button shows the elements’ own focus ring`, async ({
+			page
+		}) => {
+			await serveList(page, markup(theme), { status: 'fail' });
+			await expect(page.getByText(/can’t be (played|loaded) right now/).first()).toBeVisible();
+			await page.evaluate(() => {
+				for (const [text, where] of [
+					['Before', 'prepend'],
+					['After', 'append']
+				] as const) {
+					const link = document.createElement('a');
+					link.href = '#';
+					link.textContent = text;
+					document.body[where](link);
+				}
+				(document.body.firstElementChild as HTMLElement).focus();
+			});
+			const seen: { name: string; style: string; width: number; colour: string; behind: string }[] =
+				[];
+			for (let press = 0; press < 12; press++) {
+				await page.keyboard.press('Tab');
+				const stop = await page.evaluate(() => {
+					let element = document.activeElement as HTMLElement | null;
+					while (element?.shadowRoot?.activeElement)
+						element = element.shadowRoot.activeElement as HTMLElement;
+					if (!element || element.textContent === 'After') return null;
+					// The ring is on the control, or on the box drawn around a field.
+					const ringed =
+						getComputedStyle(element).outlineStyle === 'none' && element.parentElement
+							? element.parentElement
+							: element;
+					const style = getComputedStyle(ringed);
+					// What is drawn around the ring: the card, through the slot and
+					// the shadow root's edge, or the page.
+					let behind = 'rgb(255, 255, 255)';
+					const up = (at: Element): Element | null =>
+						at.assignedSlot ?? at.parentElement ?? (at.getRootNode() as ShadowRoot).host ?? null;
+					for (let at = up(ringed); at; at = up(at)) {
+						const colour = getComputedStyle(at).backgroundColor;
+						if (!/rgba\(.*, 0\)|transparent/.test(colour)) {
+							behind = colour;
+							break;
+						}
+					}
+					return {
+						name: (element.getAttribute('aria-label') ?? element.textContent ?? '').trim(),
+						style: style.outlineStyle,
+						width: parseFloat(style.outlineWidth),
+						colour: style.outlineColor,
+						behind
+					};
+				});
+				if (!stop) break;
+				seen.push(stop);
+			}
+			expect(seen.map((stop) => stop.name)).toEqual(
+				stops.map((stop) => expect.stringMatching(stop))
+			);
+			for (const stop of seen) {
+				expect(stop, stop.name).toMatchObject({ style: 'solid' });
+				expect(stop.width, stop.name).toBeGreaterThanOrEqual(2);
+				// The ring stands 3 to 1 against the card it is on.
+				expect(contrast(stop.colour, stop.behind), stop.name).toBeGreaterThanOrEqual(3);
+			}
+		});
+	}
+}
+
 for (const size of ['standard', 'compact'] as const) {
 	test(`the ${size} player of a show that is not available stays inside a 320 window with wider text spacing`, async ({
 		page
