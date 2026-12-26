@@ -496,6 +496,31 @@ describe('the chosen day, said to a screen reader', () => {
 		expect(lines(root).filter((text) => text.includes('Selected date'))).toHaveLength(1);
 	});
 
+	it('writes the day to the page before the times open', async () => {
+		const { root } = await open();
+		// Each change to the form, in the order it was made.
+		const order: string[] = [];
+		const observer = new MutationObserver((records) => {
+			for (const record of records) {
+				const target =
+					record.target instanceof Element ? record.target : record.target.parentElement!;
+				if (target.closest('.bk-vh')) order.push('the status line');
+				for (const node of record.addedNodes) {
+					if (node instanceof Element && (node.matches('.ts') || node.querySelector('.ts'))) {
+						order.push('the times');
+					}
+				}
+			}
+		});
+		observer.observe(root, { childList: true, characterData: true, subtree: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		observer.disconnect();
+		expect(order.filter((what) => what === 'the status line')).toHaveLength(1);
+		expect(order.indexOf('the times')).toBeGreaterThan(-1);
+		expect(order.indexOf('the status line')).toBeLessThan(order.indexOf('the times'));
+	});
+
 	it('says the next day that is chosen, once', async () => {
 		const { root } = await open(bookingMock(), { wide: true });
 		await fireEvent.click(dayButton(root));
