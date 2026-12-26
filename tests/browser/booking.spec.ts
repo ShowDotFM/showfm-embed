@@ -3153,6 +3153,113 @@ test.describe('the check before a request is sent', () => {
 	});
 });
 
+test.describe('the chosen day, said to a screen reader', () => {
+	const SAID = 'Selected date: Saturday, December 26, 2026';
+	const said = (form: Scope) => form.getByRole('status').filter({ hasText: 'Selected date' });
+
+	/** From here on, notes each change of a line the form speaks through, in the order the browser made them. */
+	const listen = (form: Locator) =>
+		form.evaluate((host) => {
+			const root = host.shadowRoot!;
+			const LINES = '[role="status"], [role="alert"]';
+			const spoken: string[] = ((window as unknown as { spoken: string[] }).spoken = []);
+			const last = new Map<Element, string>();
+			const read = (line: Element) => {
+				// A line that is not shown (the other layout's) is not spoken.
+				if (!line.getClientRects().length) return;
+				const text = line.textContent!.trim();
+				if (text !== (last.get(line) ?? '')) spoken.push(text);
+				last.set(line, text);
+			};
+			root.querySelectorAll(LINES).forEach(read);
+			spoken.length = 0;
+			new MutationObserver((records) => {
+				for (const record of records) {
+					for (const node of [record.target, ...record.addedNodes]) {
+						const element = node instanceof Element ? node : node.parentElement;
+						const own = element?.closest(LINES);
+						if (own) read(own);
+						if (node instanceof Element) node.querySelectorAll(LINES).forEach(read);
+					}
+				}
+			}).observe(root, { childList: true, characterData: true, subtree: true });
+		});
+	const spoken = (page: Page) =>
+		page.evaluate(() => (window as unknown as { spoken: string[] }).spoken.filter(Boolean));
+
+	for (const [name, viewport] of [
+		['wide', 1280],
+		['narrow', 390]
+	] as const) {
+		test(`on a ${name} form: the day at the press, then the count of its times, each once`, async ({
+			page
+		}) => {
+			const form = await open(page, { viewport });
+			await expect(dayButton(form)).toBeEnabled();
+			await expect(said(form)).toHaveCount(0);
+			await listen(form);
+			await dayButton(form).click();
+			await expect(slot(form, '9:00 AM')).toBeVisible();
+			await expect(said(form)).toHaveCount(1);
+			await expect(said(form)).toHaveText(SAID);
+			// The day first; the count of its times after it, in the times' own line.
+			const heard = await spoken(page);
+			expect(heard.filter((text) => text.includes('Selected date'))).toEqual([SAID]);
+			expect(heard.filter((text) => /times available/.test(text))).toEqual(['11 times available']);
+			expect(heard.indexOf(SAID)).toBeLessThan(heard.indexOf('11 times available'));
+			expect(heard[0]).toBe(SAID);
+			// A polite line of the form's own, read whole, and not drawn.
+			await expect(said(form)).not.toHaveAttribute('aria-live', 'assertive');
+			const box = (await said(form).boundingBox())!;
+			expect(box.width).toBeLessThanOrEqual(1);
+			expect(box.height).toBeLessThanOrEqual(1);
+			await expectNoAxeViolations(page);
+		});
+	}
+
+	test('by the keyboard: the day is said, and the focus goes where it went before', async ({
+		page
+	}) => {
+		const form = await open(page, { viewport: 1280 });
+		await expect(dayButton(form)).toBeEnabled();
+		await dayButton(form).focus();
+		await listen(form);
+		await page.keyboard.press('Enter');
+		await expect(said(form)).toHaveText(SAID);
+		await expect(dayButton(form)).toBeFocused();
+		await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([SAID]);
+	});
+
+	test('another day is said once; a turn of the month says no day', async ({ page }) => {
+		const form = await open(page, { viewport: 1280 });
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		await listen(form);
+		await dayButton(form, '2026-12-28').click();
+		await expect(said(form)).toHaveText('Selected date: Monday, December 28, 2026');
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([
+			'Selected date: Monday, December 28, 2026'
+		]);
+		await listen(form);
+		await form.getByRole('button', { name: 'Next' }).click();
+		await expect(dayButton(form, '2027-01-04')).toBeEnabled();
+		await expect(said(form)).toHaveCount(0);
+		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([]);
+	});
+
+	test('in German', async ({ page }) => {
+		const form = await open(page, { attributes: 'lang="de"' });
+		await expect(dayButton(form)).toBeEnabled();
+		await dayButton(form).click();
+		await expect(form.getByRole('status').filter({ hasText: 'Ausgewähltes Datum' })).toHaveText(
+			'Ausgewähltes Datum: Samstag, 26. Dezember 2026'
+		);
+	});
+});
+
 test.describe('a cover that does not load', () => {
 	const COVER = 'https://media.example.test/cover.png';
 	const image = (form: Scope) => form.locator('img.bk-cover');

@@ -105,6 +105,8 @@ export const BOOKING_EN = {
 	nextMonth: 'Next',
 	findingDates: 'Finding available dates…',
 	chooseDate: 'Choose an available date.',
+	/** Said to a screen reader when a day is chosen: "Selected date: Saturday, December 26, 2026". */
+	dateSelected: 'Selected date: {date}',
 	noDates: 'No available dates this month. Try another month.',
 	datesError: 'Unable to load available dates. Please try again.',
 	retryDates: 'Retry availability',
@@ -297,6 +299,7 @@ export const BOOKING_DE: BookingStrings = {
 	nextMonth: 'Nächster Monat',
 	findingDates: 'Verfügbare Termine werden gesucht…',
 	chooseDate: 'Wählen Sie ein verfügbares Datum.',
+	dateSelected: 'Ausgewähltes Datum: {date}',
 	noDates: 'In diesem Monat sind keine Termine frei. Versuchen Sie einen anderen Monat.',
 	datesError:
 		'Die verfügbaren Termine konnten nicht geladen werden. Bitte versuchen Sie es erneut.',
@@ -535,6 +538,7 @@ export const BOOKING_FR: BookingStrings = {
 	nextMonth: 'Mois suivant',
 	findingDates: 'Recherche des dates disponibles…',
 	chooseDate: 'Choisissez une date disponible.',
+	dateSelected: 'Date sélectionnée : {date}',
 	noDates: 'Aucune date disponible ce mois-ci. Essayez un autre mois.',
 	datesError: 'Impossible de charger les dates disponibles. Veuillez réessayer.',
 	retryDates: 'Recharger les disponibilités',

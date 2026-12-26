@@ -446,6 +446,121 @@ describe('the calendar step', () => {
 	});
 });
 
+describe('the chosen day, said to a screen reader', () => {
+	const SAID = 'Selected date: Saturday, December 26, 2026';
+	/** Every line of the form a screen reader follows, with what each says. */
+	const lines = (root: HTMLElement) =>
+		[...root.querySelectorAll('[role="status"], [role="alert"]')].map(
+			(line) => line.textContent?.trim() ?? ''
+		);
+	/** Counts the times the status line's words change from here on. */
+	function changes() {
+		const seen: string[] = [];
+		const observer = new MutationObserver(() => seen.push(statusLine().textContent ?? ''));
+		observer.observe(statusLine(), { childList: true, characterData: true, subtree: true });
+		return { seen, stop: () => observer.disconnect() };
+	}
+
+	it('says nothing before a day is chosen', async () => {
+		await open();
+		expect(statusLine().textContent).toBe('');
+	});
+
+	it('says the day at the press, in the form’s own polite line, which is not drawn', async () => {
+		const { root } = await open();
+		await fireEvent.click(dayButton(root));
+		const line = statusLine();
+		expect(line.textContent).toBe(SAID);
+		// A status line is polite and read whole.
+		expect(line).toHaveAttribute('role', 'status');
+		expect(line).not.toHaveAttribute('aria-live', 'assertive');
+		expect(line).toHaveClass('bk-vh');
+		expect(root.contains(line)).toBe(true);
+		expect(await axe(root)).toHaveNoViolations();
+	});
+
+	it('says it once: before the count of times, which has its own line and does not repeat the day', async () => {
+		const { root } = await open();
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root));
+		// The day's times have not answered yet.
+		expect(lines(root).filter((text) => text === SAID)).toHaveLength(1);
+		expect(lines(root).some((text) => /times? available/.test(text))).toBe(false);
+		await screen.findByRole('button', { name: '9:00 AM' });
+		await waitFor(() => expect(lines(root)).toContain('11 times available'));
+		stop();
+		// One change of the status line for the choice, and none when the times came.
+		expect(seen).toEqual([SAID]);
+		expect(statusLine().textContent).toBe(SAID);
+		expect(lines(root).filter((text) => text.includes('December 26'))).toEqual([SAID]);
+		expect(lines(root).filter((text) => text.includes('Selected date'))).toHaveLength(1);
+	});
+
+	it('says the next day that is chosen, once', async () => {
+		const { root } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root, '2026-12-28'));
+		await waitFor(() => expect(statusLine().textContent).toContain('December 28'));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		stop();
+		expect(seen).toEqual(['Selected date: Monday, December 28, 2026']);
+	});
+
+	it('says nothing when the month turns', async () => {
+		const { root } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		await waitFor(() => expect(root.querySelector('[data-day="2027-01-04"]')).not.toBeNull());
+		stop();
+		// The last day's sentence is taken away, and no sentence takes its place.
+		expect(seen.filter(Boolean)).toEqual([]);
+		expect(statusLine().textContent).toBe('');
+		expect(lines(root).some((text) => text.includes('Selected date'))).toBe(false);
+	});
+
+	it('does not say it again when the language changes', async () => {
+		const { root, rerender } = await open();
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await rerender({ lang: 'de' });
+		await screen.findByRole('button', { name: '9:00' });
+		stop();
+		expect(seen).toEqual([]);
+	});
+
+	it.each([
+		['de', 'Ausgewähltes Datum: Samstag, 26. Dezember 2026'],
+		['fr', 'Date sélectionnée : samedi 26 décembre 2026']
+	])('says it in %s', async (lang, said) => {
+		const { root } = await draw(bookingMock(), { lang });
+		await waitFor(() => expect(dayButton(root)).not.toBeNull());
+		await waitFor(() => expect(dayButton(root)).toBeEnabled());
+		await fireEvent.click(dayButton(root));
+		expect(statusLine().textContent).toBe(said);
+	});
+
+	it('says it in a site’s own words', async () => {
+		const { root } = await open(bookingMock(), { strings: { dateSelected: 'You chose {date}.' } });
+		await fireEvent.click(dayButton(root));
+		expect(statusLine().textContent).toBe('You chose Saturday, December 26, 2026.');
+	});
+
+	it('changes nothing that is drawn: the calendar’s days keep their names and their pressed state', async () => {
+		const { root } = await open();
+		const day = dayButton(root);
+		expect(day).toHaveAttribute('aria-label', 'Saturday, December 26, 2026');
+		expect(day).toHaveAttribute('aria-pressed', 'false');
+		expect(day.localName).toBe('button');
+		await fireEvent.click(day);
+		expect(statusLine().textContent).toBe(SAID);
+	});
+});
+
 describe('the times step', () => {
 	it('lists the day’s times as toggle buttons, and counts them', async () => {
 		const { root } = await open();
