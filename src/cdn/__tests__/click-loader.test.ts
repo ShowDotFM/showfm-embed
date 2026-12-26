@@ -60,6 +60,34 @@ afterEach(() => {
 	delete (window as ShowfmWindow).showfmEmbedSrc;
 });
 
+describe('the facade’s own styles', () => {
+	const sheet = () => document.head.querySelector('style')!.textContent!;
+
+	it('give its button a ring of its own for the keyboard, in the card’s text colour', async () => {
+		await runLoader();
+		expect(sheet()).toContain(
+			'[data-showfm-facade-ui] button:focus-visible{outline:2px solid;outline-offset:2px}'
+		);
+		// No colour is named: the ring takes the button's, which is the card's
+		// text colour, and the icon alone takes the colour that reads on the fill.
+		expect(sheet()).toMatch(/\[data-showfm-facade-ui\] button\{[^}]*color:inherit[^}]*\}/);
+		expect(sheet()).toContain('[data-showfm-facade-ui] svg{color:var(--f)}');
+		expect(sheet()).not.toMatch(/button\{[^}]*color:var\(--f\)/);
+	});
+
+	it('give a play button’s facade, which has no card, the page’s text colour for its ring', async () => {
+		await runLoader();
+		expect(sheet()).toMatch(/\[data-showfm-facade-ui\]\[data-p\]\{[^}]*color:inherit[^}]*\}/);
+	});
+
+	it('cut none of its words: they wrap', async () => {
+		await runLoader();
+		expect(sheet()).not.toContain('ellipsis');
+		expect(sheet()).not.toContain('nowrap');
+		expect(sheet()).toContain('[data-showfm-facade-ui] :is(b,small){overflow-wrap:anywhere}');
+	});
+});
+
 describe('before the press', () => {
 	it('draws a facade in every load="click" element and requests nothing', async () => {
 		await runLoader();
