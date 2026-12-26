@@ -25,7 +25,7 @@ const EPISODE = sampleEpisodes()[0];
 const play = (attributes = '', inner = '') =>
 	`<showfm-play episode="${EPISODE.id}" api="${API_ORIGIN}" ${attributes}>${inner}</showfm-play>`;
 
-const fallback = `<a href="${EPISODE.links.listen}">${EPISODE.title}</a><audio controls preload="none" src="${EPISODE.audio.url}?src=embed"></audio>`;
+const fallback = `<a href="${EPISODE.links.listen}">${EPISODE.title}</a><audio controls preload="none" src="${EPISODE.audio.url}?src=embed" aria-label="${EPISODE.title}"></audio>`;
 
 /** Waits for every button on the page to mount. */
 const buttonsReady = (page: Page) =>

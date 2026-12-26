@@ -28,5 +28,5 @@
 			}
 		}
 	],
-	"expected": "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#39;quoted&#39; &lt;b&gt;bold&lt;/b&gt;<audio controls preload=\"none\" src=\"https://m.cdn.media/a.mp3?x=&quot;1&quot;&amp;y=&lt;2&gt;\"></audio>"
+	"expected": "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#39;quoted&#39; &lt;b&gt;bold&lt;/b&gt;<audio controls preload=\"none\" src=\"https://m.cdn.media/a.mp3?x=&quot;1&quot;&amp;y=&lt;2&gt;\" aria-label=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#39;quoted&#39; &lt;b&gt;bold&lt;/b&gt;\"></audio>"
 }
