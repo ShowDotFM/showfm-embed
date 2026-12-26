@@ -262,7 +262,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		 * Says for `element` what a browser answers for `:focus-visible`: jsdom
 		 * does not know which focus the keyboard brought.
 		 */
-		const broughtBy = (element: Element, keyboard: boolean | 'unknown') => {
+		const broughtBy = <T extends Element>(element: T, keyboard: boolean | 'unknown'): T => {
 			const matches = element.matches.bind(element);
 			element.matches = (selector: string) => {
 				if (selector !== ':focus-visible') return matches(selector);
