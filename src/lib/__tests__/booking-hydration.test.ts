@@ -83,6 +83,74 @@ describe('BookingForm hydration', () => {
 		expect(error).not.toHaveBeenCalled();
 	});
 
+	describe('the cover in the server HTML', () => {
+		const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+		/** Hydrates the form over server HTML with a cover, and returns the server's image. */
+		function takeOver() {
+			const mock = bookingMock();
+			const initial = mock.data;
+			const { body } = renderOnServer(FORM, { initial, host: BOOKING_ORIGIN });
+			// The server's HTML asks nothing of the browser but the image itself.
+			expect(body).not.toMatch(/\son[a-z]+=/);
+			const target = serve(body);
+			const image = target.querySelector<HTMLImageElement>('img.bk-cover')!;
+			expect(image).toHaveAttribute('src', 'https://media.example.test/cover.png');
+			const warn = vi.spyOn(console, 'warn');
+			const error = vi.spyOn(console, 'error');
+			app = hydrate(BookingForm, {
+				target,
+				props: { initial, host: BOOKING_ORIGIN, fetch: mockFetch(mock) },
+				recover: false
+			});
+			flushSync();
+			expect(target.querySelector('img.bk-cover')).toBe(image);
+			expect(warn).not.toHaveBeenCalled();
+			expect(error).not.toHaveBeenCalled();
+			return { target, image };
+		}
+
+		it('gives way to the initial when the image fails after the form has taken over', async () => {
+			const { target, image } = takeOver();
+			await fireEvent.error(image);
+			expect(target.querySelector('img.bk-cover')).toBeNull();
+			expect(target.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		it('is asked for once more when it had failed before the form took over, and gives way if that fails', async () => {
+			// A browser's image that has failed: complete, with nothing to draw.
+			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+			const asked: HTMLImageElement[] = [];
+			const make = document.createElement.bind(document);
+			const { target, image } = takeOver();
+			vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
+				const element = make(name);
+				if (name === 'img') asked.push(element as HTMLImageElement);
+				return element;
+			}) as typeof document.createElement);
+			await tick();
+			expect(asked).toHaveLength(1);
+			expect(asked[0]).toHaveAttribute('src', 'https://media.example.test/cover.png');
+			expect(asked[0]).toHaveAttribute('referrerpolicy', 'no-referrer');
+			expect(target.querySelector('img.bk-cover')).toBe(image);
+			await fireEvent.error(asked[0]);
+			expect(target.querySelector('img.bk-cover')).toBeNull();
+			expect(target.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		it('stays when it had loaded before the form took over', async () => {
+			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+			vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(600);
+			const made = vi.spyOn(document, 'createElement');
+			const { target, image } = takeOver();
+			made.mockClear();
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			expect(target.querySelector('img.bk-cover')).toBe(image);
+			expect(target.querySelector('.bk-initial')).toBeNull();
+		});
+	});
+
 	it('would notice HTML the browser cannot take over', () => {
 		// The control for the test above: server HTML that has lost a node
 		// cannot be taken over: Svelte says so and draws the form again.
