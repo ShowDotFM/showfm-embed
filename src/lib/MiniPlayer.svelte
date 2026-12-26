@@ -382,13 +382,30 @@
 	// is there the host, at the end of the body, is as tall as it stands
 	// from the window's foot, so the end of the page can be scrolled clear
 	// of it; and an element of the page that takes the keyboard's focus
-	// under it is scrolled clear (WCAG 2.4.11). Only the keyboard's focus
-	// (:focus-visible; a pointer press and a script's focus() move nothing),
-	// only an element that fits in the room above the bar, so its top never
-	// leaves the window, and never one that is fixed or sticky or inside
-	// such an element (through slots and shadow roots), which a scroll does
-	// not move. The sheet is modal: nothing behind it holds the focus.
+	// under it is scrolled clear (WCAG 2.4.11). Only the keyboard's focus:
+	// the browser shows the focus ring for it (:focus-visible) and the last
+	// thing the visitor did was a key. A pointer's press moves nothing, in
+	// a text field either, nor does a script's focus() after a pointer was
+	// last used. Only an element that fits in the room above the bar, so
+	// its top never leaves the window, and never one that is fixed or
+	// sticky or inside such an element (through slots and shadow roots),
+	// which a scroll does not move. The sheet is modal: nothing behind it
+	// holds the focus.
 	let surface = $state<HTMLElement | null>(null);
+	// Whether the last thing the visitor did was a key, not a pointer (a
+	// mouse, a pen or a finger: every browser that knows :focus-visible
+	// sends pointerdown for each).
+	let byKey = false;
+	$effect(() => {
+		const key = () => (byKey = true);
+		const pointer = () => (byKey = false);
+		addEventListener('keydown', key, true);
+		addEventListener('pointerdown', pointer, true);
+		return () => {
+			removeEventListener('keydown', key, true);
+			removeEventListener('pointerdown', pointer, true);
+		};
+	});
 	$effect(() => {
 		const bar = surface;
 		if (!bar || sheet) return;
@@ -401,7 +418,7 @@
 		observer?.observe(bar);
 		const clear = (event: FocusEvent) => {
 			const target = event.composedPath()[0];
-			if (!(target instanceof Element) || bar.contains(target)) return;
+			if (!byKey || !(target instanceof Element) || bar.contains(target)) return;
 			try {
 				if (!target.matches(':focus-visible')) return;
 			} catch {

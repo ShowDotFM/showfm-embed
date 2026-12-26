@@ -250,12 +250,21 @@ describe('collapse, expand and close (focus goes with them)', () => {
 	describe('an element of the page that takes the focus under the bar', () => {
 		const box = (top: number, bottom: number) =>
 			({ top, bottom, left: 0, right: 800, width: 800, height: bottom - top }) as DOMRect;
-		/** The bar from 620 to the window's foot at 700, and what the page was scrolled by. */
+		/** The visitor presses a key: the last thing they did is the keyboard's. */
+		const key = () =>
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+		/** The visitor presses a pointer: a mouse, a pen or a finger. */
+		const pointer = () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+		/**
+		 * The bar from 620 to the window's foot at 700, and what the page was
+		 * scrolled by. The visitor is on the keyboard.
+		 */
 		const under = async () => {
 			const opened = await open();
 			const scrolled = vi.fn();
 			vi.stubGlobal('scrollBy', scrolled);
 			opened.section()!.getBoundingClientRect = () => box(620, 700);
+			key();
 			return { ...opened, scrolled };
 		};
 		/**
@@ -297,9 +306,36 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			expect(root.activeElement).toBe(control('Collapse player'));
 		});
 
-		it('is left where it is when a pointer or a script gave it the focus', async () => {
+		it('is left where it is when the browser shows no focus ring for it', async () => {
 			const { scrolled } = await under();
 			broughtBy(link(640, 660), false).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is left where it is after a pointer’s press, a text field too, and the next key brings the scroll back', async () => {
+			const { scrolled } = await under();
+			pointer();
+			// A text field shows its ring after a pointer's press as well.
+			const field = document.createElement('input');
+			field.getBoundingClientRect = () => box(640, 660);
+			document.body.append(field);
+			broughtBy(field, true).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// Nor is what a script focuses from there.
+			link(640, 660).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// Tab onward: the next stop is the keyboard's.
+			key();
+			link(640, 660).focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48);
+		});
+
+		it('is left where it is until the visitor has pressed a key at all', async () => {
+			const opened = await open();
+			const scrolled = vi.fn();
+			vi.stubGlobal('scrollBy', scrolled);
+			opened.section()!.getBoundingClientRect = () => box(620, 700);
+			link(640, 660).focus();
 			expect(scrolled).not.toHaveBeenCalled();
 		});
 
