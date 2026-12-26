@@ -588,17 +588,15 @@
 	}
 
 	/* ── suspended show ──────────────────────── */
-	/* One line, as the height the page keeps for the player needs. It gives
-	   way inside the card: a visitor's wider text spacing never widens the
-	   page. */
+	/* The sentence wraps inside the card, so none of it is cut in a narrow
+	   column or under a visitor's wider text spacing, and it never widens
+	   the page. Where it needs a second line the card grows by it. */
 	.notice p {
 		margin: 0;
 		min-width: 0;
 		max-width: 100%;
 		color: var(--pp-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.fallback {
@@ -626,5 +624,9 @@
 		min-height: 24px;
 		color: var(--pp-accent-text);
 		font-weight: 600;
+	}
+	/* The fall back's audio control is never wider than the card. */
+	::slotted(audio) {
+		max-width: 100%;
 	}
 </style>

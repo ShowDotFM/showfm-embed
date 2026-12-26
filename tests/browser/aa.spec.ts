@@ -228,6 +228,72 @@ for (const size of ['standard', 'compact'] as const) {
 	});
 }
 
+/**
+ * Whether all of an element's words are shown: nothing is cut at its edge.
+ * (A pixel is allowed: a browser rounds a line 20.8 pixels tall both ways.)
+ */
+const uncut = (target: Locator) =>
+	target.evaluate(
+		(element) =>
+			element.scrollWidth <= element.clientWidth + 1 &&
+			element.scrollHeight <= element.clientHeight + 1
+	);
+const noSidewaysScroll = (page: Page) =>
+	page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+for (const size of ['standard', 'compact'] as const) {
+	test(`the ${size} player that could not load shows its whole sentence in a 320 window, with wider text spacing too`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		const link = `<a href="${EPISODE.links.listen}">Listen on show.fm</a>`;
+		await serveList(page, player(`size="${size}"`, link), { status: 'fail' }, { width: 288 });
+		const host = page.locator('showfm-player');
+		const message = host.getByText('This episode can’t be played right now.');
+		await expect(message).toBeVisible();
+		expect(await uncut(message)).toBe(true);
+		// The card keeps the height a page keeps for it: the standard one has
+		// room for the second line, the compact one shows the sentence on one.
+		expect((await host.boundingBox())!.height).toBeLessThanOrEqual(size === 'compact' ? 101 : 252);
+		if (size === 'compact') expect((await message.boundingBox())!.height).toBeLessThan(25);
+		expect(await noSidewaysScroll(page)).toBe(true);
+		// The spacing of WCAG 1.4.12: the visitor's own text wins over the height.
+		await host.evaluate((element) => {
+			const style = document.createElement('style');
+			style.textContent =
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
+			element.shadowRoot!.append(style);
+		});
+		expect(await uncut(message)).toBe(true);
+		expect(await noSidewaysScroll(page)).toBe(true);
+		const card = (await host.boundingBox())!;
+		const box = (await message.boundingBox())!;
+		expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+		expect(box.y + box.height).toBeLessThanOrEqual(card.y + card.height);
+	});
+
+	test(`the ${size} player that could not load keeps the fall back’s audio control inside its card in a 320 window`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 700 });
+		// The markup a page's server prints for the element: the link, then the audio.
+		await serveList(
+			page,
+			player(`size="${size}"`, renderEpisodeHTML(EPISODE)),
+			{ status: 'fail' },
+			{ width: 288 }
+		);
+		const host = page.locator('showfm-player');
+		await expect(host.getByText('This episode can’t be played right now.')).toBeVisible();
+		const control = page.locator('showfm-player audio');
+		await expect(control).toBeVisible();
+		const card = (await host.boundingBox())!;
+		const box = (await control.boundingBox())!;
+		expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+		expect(await noSidewaysScroll(page)).toBe(true);
+	});
+}
+
 // ── What can take the focus when an element could not load ────────────
 const COULD_NOT_LOAD: Record<string, { markup: (theme: string) => string; stops: RegExp[] }> = {
 	'the standard player': {
@@ -344,10 +410,11 @@ for (const size of ['standard', 'compact'] as const) {
 				() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
 			)
 		).toBe(true);
-		// The message stays in its card.
+		// The message stays in its card, and none of it is cut.
 		const card = (await host.boundingBox())!;
 		const box = (await message.boundingBox())!;
 		expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width);
+		expect(await uncut(message)).toBe(true);
 	});
 }
 
