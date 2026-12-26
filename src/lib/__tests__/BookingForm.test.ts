@@ -597,6 +597,26 @@ describe('the chosen day, said to a screen reader', () => {
 		expect(lines(root).some((text) => text.includes('Selected date'))).toBe(false);
 	});
 
+	it('keeps the times of a chosen day that is pressed a second time, and says nothing again', async () => {
+		const { root, mock } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root));
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		stop();
+		expect(seen).toEqual([]);
+		expect(statusLine().textContent).toBe(SAID);
+		expect(dayButton(root)).toHaveAttribute('aria-pressed', 'true');
+		// The times are still there, counted, with nothing loading.
+		expect(screen.getAllByRole('button', { name: '9:00 AM' }).length).toBeGreaterThan(0);
+		expect(lines(root)).toContain('11 times available');
+		expect(lines(root)).not.toContain('Finding times…');
+		expect(mock.requests.filter((request) => request.includes('/availability/day?'))).toHaveLength(
+			1
+		);
+	});
+
 	it('does not say it again when the language changes', async () => {
 		const { root, rerender } = await open();
 		await fireEvent.click(dayButton(root));

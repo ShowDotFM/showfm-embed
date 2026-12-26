@@ -837,6 +837,9 @@ export function createBooking(options: BookingOptions) {
 
 		selectDate(day: string) {
 			if (locked || !dates.includes(day)) return;
+			// The chosen day pressed again: its times, and a time chosen among
+			// them, stay as they are. Nothing asks for them a second time.
+			if (day === selectedDate) return;
 			// The form's status line says which day, and says it first: it is
 			// written to the page before the times open, whose own line then
 			// counts them when they arrive.

@@ -3583,6 +3583,65 @@ test.describe('the chosen day, said to a screen reader', () => {
 		expect((await spoken(page)).filter((text) => text.includes('Selected date'))).toEqual([SAID]);
 	});
 
+	for (const key of ['the pointer', 'Enter', 'Space'] as const) {
+		test(`the chosen day pressed a second time by ${key} keeps its times, and nothing is said again`, async ({
+			page
+		}) => {
+			const mock = bookingMock();
+			const form = await open(page, { viewport: 1280, mock });
+			const dayReads = () => mock.requests.filter((request) => request.includes('/day?')).length;
+			const press = async () => {
+				if (key === 'the pointer') await dayButton(form).click();
+				else {
+					await dayButton(form).focus();
+					await page.keyboard.press(key);
+				}
+			};
+			await expect(dayButton(form)).toBeEnabled();
+			await press();
+			await expect(slot(form, '9:00 AM')).toBeVisible();
+			await slot(form, '9:30 AM').click();
+			await expect(slot(form, '9:30 AM')).toHaveAttribute('aria-pressed', 'true');
+			expect(dayReads()).toBe(1);
+			await listen(form);
+			await press();
+			// Nothing loads: the times, the count and the chosen time stay.
+			await page.waitForTimeout(500);
+			await expect(slot(form, '9:00 AM')).toBeVisible();
+			await expect(
+				form.getByRole('status').filter({ hasText: '11 times available' })
+			).toBeVisible();
+			await expect(form.getByText('Finding times…')).toHaveCount(0);
+			await expect(slot(form, '9:30 AM')).toHaveAttribute('aria-pressed', 'true');
+			await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'true');
+			await expect(said(form)).toHaveText(SAID);
+			expect(await spoken(page)).toEqual([]);
+			expect(dayReads()).toBe(1);
+		});
+	}
+
+	test('on a narrow form, the same day chosen again after the way back loads its times and is said once', async ({
+		page
+	}) => {
+		const mock = bookingMock();
+		const form = await open(page, { viewport: 390, mock });
+		await dayButton(form).click();
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		// The calendar has given way to the times: the day cannot be pressed there.
+		await expect(dayButton(form)).toBeHidden();
+		await form.getByRole('button', { name: 'Go back' }).click();
+		await expect(dayButton(form)).toBeVisible();
+		await expect(dayButton(form)).toHaveAttribute('aria-pressed', 'false');
+		await listen(form);
+		await dayButton(form).focus();
+		await page.keyboard.press('Enter');
+		await expect(slot(form, '9:00 AM')).toBeVisible();
+		const heard = await spoken(page);
+		expect(heard.filter((text) => text.includes('Selected date'))).toEqual([SAID]);
+		expect(heard.filter((text) => /times available/.test(text))).toEqual(['11 times available']);
+		expect(mock.requests.filter((request) => request.includes('/day?'))).toHaveLength(2);
+	});
+
 	test('another day is said once; a turn of the month says no day', async ({ page }) => {
 		const form = await open(page, { viewport: 1280 });
 		await dayButton(form).click();

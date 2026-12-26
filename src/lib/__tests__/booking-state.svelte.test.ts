@@ -411,6 +411,104 @@ describe('the steps', () => {
 		});
 	});
 
+	describe('the chosen day, pressed a second time', () => {
+		const dayReads = (mock: BookingMock) =>
+			mock.requests.filter((request) => request.includes('/availability/day?'));
+
+		it('keeps its times as they are: no second read, no loading, nothing said again', async () => {
+			const { booking, layout, mock } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			const times = booking.slots;
+			expect(times).toHaveLength(11);
+			const said = booking.announcement;
+			booking.selectDate(DAY);
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.slots).toBe(times);
+			await settle();
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.slots).toBe(times);
+			expect(booking.step).toBe('times');
+			expect(booking.selectedDate).toBe(DAY);
+			expect(booking.announcement).toBe(said);
+			expect(booking.focus).toBeNull();
+			expect(dayReads(mock)).toHaveLength(1);
+		});
+
+		it('keeps the time that was chosen on it', async () => {
+			const { booking, layout } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			booking.selectSlot(booking.slots[2]);
+			const chosen = booking.selectedSlot;
+			expect(chosen).not.toBeNull();
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.selectedSlot).toBe(chosen);
+		});
+
+		it('while its times are still on their way: they arrive, from the one read', async () => {
+			const { booking, layout, mock } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			booking.selectDate(DAY);
+			expect(booking.slotsStatus).toBe('loading');
+			await settle();
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.slots).toHaveLength(11);
+			expect(dayReads(mock)).toHaveLength(1);
+		});
+
+		it('after its times could not be read: the message and its retry stay', async () => {
+			const { booking, layout, mock } = await start(bookingMock({ day: 'drop' }));
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.slotsStatus).toBe('error');
+			booking.selectDate(DAY);
+			await settle();
+			expect(booking.slotsStatus).toBe('error');
+			expect(dayReads(mock)).toHaveLength(1);
+			mock.day = undefined;
+			booking.retryTimes();
+			await settle();
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.slots).toHaveLength(11);
+		});
+
+		it('another day and then the first again reads the first day’s times again', async () => {
+			const { booking, layout, mock } = await start();
+			layout.wide = true;
+			booking.selectDate(DAY);
+			await settle();
+			booking.selectDate('2026-12-28');
+			await settle();
+			booking.selectDate(DAY);
+			expect(booking.slotsStatus).toBe('loading');
+			await settle();
+			expect(booking.slotsStatus).toBe('ready');
+			expect(dayReads(mock)).toHaveLength(3);
+		});
+
+		it('on a narrow form, after the way back: the day is chosen anew, its times read and its sentence said', async () => {
+			const { booking, mock } = await start();
+			booking.selectDate(DAY);
+			await settle();
+			booking.back();
+			expect(booking.selectedDate).toBeNull();
+			booking.selectDate(DAY);
+			expect(booking.step).toBe('times');
+			expect(booking.focus?.target).toBe('times');
+			expect(booking.announcement).toBe('Selected date: Saturday, December 26, 2026');
+			await settle();
+			expect(booking.slotsStatus).toBe('ready');
+			expect(booking.slots).toHaveLength(11);
+			expect(dayReads(mock)).toHaveLength(2);
+		});
+	});
+
 	it('ignores a day with no times', async () => {
 		const { booking } = await start();
 		booking.selectDate('2026-12-20');
