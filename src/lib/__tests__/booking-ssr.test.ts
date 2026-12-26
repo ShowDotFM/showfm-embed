@@ -114,6 +114,15 @@ describe('BookingForm on the server', () => {
 		expect(body).toContain('bk-initial');
 	});
 
+	it('draws the cover with no handler written into its markup', () => {
+		const { body } = render(BookingForm, { props: { initial: bookingLinkData() } });
+		const cover = body.match(/<img[^>]*class="bk-cover[^>]*>/)![0];
+		expect(cover).toContain('src="https://media.example.test/cover.png"');
+		expect(cover).toContain('referrerpolicy="no-referrer"');
+		expect(body).not.toMatch(/\son[a-z]+=/);
+		expect(body).not.toContain('bk-initial');
+	});
+
 	it('ships its markup with the scoping class a Svelte build styles', () => {
 		const { head, body } = render(BookingForm, { props: { initial: bookingLinkData() } });
 		expect(body).toMatch(/class="bk svelte-[a-z0-9]+"/);

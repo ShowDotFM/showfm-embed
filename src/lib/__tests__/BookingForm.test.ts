@@ -191,6 +191,125 @@ describe('the calendar step', () => {
 		expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
 	});
 
+	describe('a cover that does not load', () => {
+		const OTHER = 'https://media.example.test/other.png';
+		const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+		const cover = (root: HTMLElement) => root.querySelector<HTMLImageElement>('img.bk-cover');
+
+		it('gives way to the show’s initial', async () => {
+			const { root } = await open();
+			await fireEvent.error(cover(root)!);
+			expect(root.querySelector('img')).toBeNull();
+			const initial = root.querySelector('.bk-initial')!;
+			expect(initial).toHaveTextContent('T');
+			expect(initial).toHaveAttribute('aria-hidden', 'true');
+			expect(initial).toHaveClass('bk-cover');
+			// The show is still named beside it.
+			expect(screen.getByText('Test Signal')).toBeInTheDocument();
+			expect(await axe(root)).toHaveNoViolations();
+		});
+
+		it('keeps a cover that loads, and draws no initial while it loads', async () => {
+			const { root } = await open();
+			const image = cover(root)!;
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			await tick();
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			await fireEvent.load(image);
+			await tick();
+			expect(cover(root)).toBe(image);
+			expect(root.querySelector('.bk-initial')).toBeNull();
+		});
+
+		it('asks for nothing more while the cover is still loading', async () => {
+			const made = vi.spyOn(document, 'createElement');
+			const { root } = await open();
+			made.mockClear();
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			expect(cover(root)).not.toBeNull();
+		});
+
+		it('asks for nothing more when the cover fails after the form began to listen', async () => {
+			const made = vi.spyOn(document, 'createElement');
+			const { root } = await open();
+			made.mockClear();
+			// The image has failed and its event has yet to come.
+			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			await fireEvent.error(cover(root)!);
+			await tick();
+			expect(made.mock.calls.filter(([name]) => name === 'img')).toEqual([]);
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		it('tries a new address after one failed', async () => {
+			const mock = bookingMock();
+			const { root, rerender } = await open(mock);
+			await fireEvent.error(cover(root)!);
+			expect(cover(root)).toBeNull();
+			mock.data = { ...mock.data, show: { ...mock.data.show, cover_image_url: OTHER } };
+			await rerender({ link: 'test-signal/another-link' });
+			await waitFor(() => expect(cover(root)).toHaveAttribute('src', OTHER));
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			// And that one can fail in its turn.
+			await fireEvent.error(cover(root)!);
+			expect(cover(root)).toBeNull();
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
+		describe('before the form could hear it, as in markup drawn on a server', () => {
+			/** The images the form makes off the page. */
+			let asked: HTMLImageElement[];
+			beforeEach(() => {
+				// A browser's image that has failed: complete, with nothing to draw.
+				vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+				asked = [];
+				const make = document.createElement.bind(document);
+				vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
+					const element = make(name);
+					if (name === 'img') asked.push(element as HTMLImageElement);
+					return element;
+				}) as typeof document.createElement);
+			});
+
+			it('asks for the address once more, sending no referrer, and draws the initial when that fails', async () => {
+				const { root } = await open();
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				expect(asked[0]).toHaveAttribute('src', 'https://media.example.test/cover.png');
+				expect(asked[0]).toHaveAttribute('referrerpolicy', 'no-referrer');
+				expect(asked[0].isConnected).toBe(false);
+				// Until it answers, the cover stays.
+				expect(cover(root)).not.toBeNull();
+				await fireEvent.error(asked[0]);
+				expect(cover(root)).toBeNull();
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+
+			it('keeps the cover when the address answers', async () => {
+				const { root } = await open();
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				await fireEvent.load(asked[0]);
+				expect(cover(root)).not.toBeNull();
+				expect(root.querySelector('.bk-initial')).toBeNull();
+			});
+
+			it('asks nothing when the cover’s own error came first', async () => {
+				const { root } = await open();
+				asked = [];
+				await fireEvent.error(cover(root)!);
+				await tick();
+				expect(asked).toEqual([]);
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+		});
+	});
+
 	it('draws a month from Monday, with a button for each of its days', async () => {
 		const { root } = await open();
 		expect(screen.getByRole('heading', { name: 'December 2026' })).toBeInTheDocument();

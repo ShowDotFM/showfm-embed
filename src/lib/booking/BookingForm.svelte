@@ -122,6 +122,42 @@
 	const details = $derived(data?.link);
 	/** The show's cover, when its address is a web address. */
 	const cover = $derived(webAddress(show?.cover_image_url));
+	/** A cover address that did not load: the show's initial is drawn in its place. */
+	let failedCover = $state<string | null>(null);
+	/** The cover's image, while it is drawn. */
+	let coverImage = $state<HTMLImageElement>();
+
+	// Draws the show's initial when the cover does not load.
+	//
+	// A listener added here, not an `onerror` attribute or an action: with
+	// either, markup drawn on a server carries inline handlers on the image.
+	// An image still loading when the listener is added will be heard. One
+	// that has already failed (in markup drawn on a server, say) may have
+	// fired its event before: if none comes, an image off the page asks for
+	// the same address and answers for it.
+	$effect(() => {
+		const image = coverImage;
+		if (!image) return;
+		const failed = () => (failedCover = cover);
+		image.addEventListener('error', failed);
+		const timer =
+			image.complete && !image.naturalWidth
+				? setTimeout(() => {
+						const address = cover;
+						if (!address || address === failedCover) return;
+						const again = document.createElement('img');
+						again.setAttribute('referrerpolicy', 'no-referrer');
+						again.addEventListener('error', () => {
+							if (address === cover) failedCover = address;
+						});
+						again.src = address;
+					})
+				: undefined;
+		return () => {
+			clearTimeout(timer);
+			image.removeEventListener('error', failed);
+		};
+	});
 	const slot = $derived(booking.selectedSlot);
 	const zoneName = $derived(zoneLabel(booking.zone, language));
 
@@ -304,8 +340,14 @@
 
 				<div class="bk-side">
 					<div class="bk-who">
-						{#if cover}
-							<img class="bk-cover" src={cover} alt={show.title} referrerpolicy="no-referrer" />
+						{#if cover && cover !== failedCover}
+							<img
+								class="bk-cover"
+								src={cover}
+								alt={show.title}
+								referrerpolicy="no-referrer"
+								bind:this={coverImage}
+							/>
 						{:else}
 							<div class="bk-cover bk-initial" aria-hidden="true">
 								{show.title.trim().charAt(0) || 'P'}
