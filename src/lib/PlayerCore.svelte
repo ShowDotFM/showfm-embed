@@ -814,7 +814,7 @@
 			<rect x="13.6" y="5" width="3.4" height="14" rx="1.2" fill="currentColor"></rect>
 		</svg>
 	{:else}
-		<svg width={px} height={px} viewBox="0 0 24 24" style="margin-left:2px" aria-hidden="true">
+		<svg class="play-glyph" width={px} height={px} viewBox="0 0 24 24" aria-hidden="true">
 			<path d="M8 5.5v13l11-6.5z" fill="currentColor"></path>
 		</svg>
 	{/if}
@@ -1442,6 +1442,10 @@
 		flex: none;
 		position: relative;
 		transition: filter 0.15s;
+	}
+	/* The triangle sits 2px right of the box's middle, where it looks centred. */
+	.play-glyph {
+		margin-left: 2px;
 	}
 	.play-btn:hover {
 		filter: brightness(1.07);

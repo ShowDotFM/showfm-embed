@@ -13,6 +13,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page, Route } from '@playwright/test';
+import { pageHeaders } from './policy';
 import { VIDEO_FIXTURE } from './video-fixture';
 import {
 	BOOKING_ORIGIN,
@@ -110,6 +111,8 @@ export interface BookingPage {
 	script?: string;
 	/** Answers a request for the show's cover; a small PNG by default. */
 	cover?: (route: Route) => Promise<unknown>;
+	/** A Content-Security-Policy header for the page (`{own}`: see policy.ts). */
+	csp?: string;
 }
 
 /** Serves the page with `body` (the elements) and answers the booking host from `mock`. */
@@ -125,7 +128,8 @@ export async function serveBooking(
 		pages = {},
 		origins = [],
 		script = `<script src="${PAGE_ORIGIN}/player/v1.js"></script>`,
-		cover = (route) => route.fulfill({ body: PNG, contentType: 'image/png' })
+		cover = (route) => route.fulfill({ body: PNG, contentType: 'image/png' }),
+		csp
 	}: BookingPage = {}
 ): Promise<BookingMock> {
 	await page.clock.install({ time: NOW });
@@ -168,10 +172,8 @@ export async function serveBooking(
 				headers: { 'access-control-allow-origin': '*' }
 			});
 		}
-		return route.fulfill({
-			contentType: 'text/html',
-			body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;padding:16px;${width ? `width:${width}px;` : ''}box-sizing:border-box;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${pages[file] ?? body}${script}</body></html>`
-		});
+		const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;padding:16px;${width ? `width:${width}px;` : ''}box-sizing:border-box;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${pages[file] ?? body}${script}</body></html>`;
+		return route.fulfill({ contentType: 'text/html', headers: pageHeaders(html, csp), body: html });
 	};
 	for (const origin of [PAGE_ORIGIN, ...origins]) await page.route(`${origin}/**`, site);
 	await page.route('https://media.example.test/**', async (route) => {

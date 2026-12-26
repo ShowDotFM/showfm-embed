@@ -2,7 +2,7 @@
 	{
 		"name": "dist/cdn/v1.js (the classic script, gzipped)",
 		"path": "dist/cdn/v1.js",
-		"limit": "32.1 KB",
+		"limit": "32.3 KB",
 		"gzip": true
 	},
 	{
@@ -56,27 +56,27 @@
 	{
 		"name": "dist/cdn/click-loader.js (pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader.js",
-		"limit": "4.85 KB",
+		"limit": "5 KB",
 		"gzip": false,
 		"brotli": false
 	},
 	{
 		"name": "dist/cdn/click-loader.js (gzipped)",
 		"path": "dist/cdn/click-loader.js",
-		"limit": "2.35 KB",
+		"limit": "2.4 KB",
 		"gzip": true
 	},
 	{
 		"name": "dist/cdn/click-loader-local.js (the self-hosting loader, pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader-local.js",
-		"limit": "4.9 KB",
+		"limit": "5.1 KB",
 		"gzip": false,
 		"brotli": false
 	},
 	{
 		"name": "dist/cdn/click-loader-local.js (gzipped)",
 		"path": "dist/cdn/click-loader-local.js",
-		"limit": "2.4 KB",
+		"limit": "2.5 KB",
 		"gzip": true
 	},
 	{

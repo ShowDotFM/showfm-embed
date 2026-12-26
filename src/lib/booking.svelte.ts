@@ -12,6 +12,7 @@
 import { mount, unmount, type Component } from 'svelte';
 import BookingForm from './booking/BookingForm.svelte';
 import Receipt from './booking/Receipt.svelte';
+import { addStyles } from './sheets';
 import { languageTagFor } from './strings';
 
 /** Every attribute the booking form reads. The manifest is made from this list (scripts/cem.mjs). */
@@ -57,9 +58,7 @@ function mountInto(
 	});
 
 	const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-	const style = document.createElement('style');
-	style.textContent = HOST_CSS;
-	root.append(style);
+	addStyles(root, HOST_CSS);
 
 	const observer = new MutationObserver(() => Object.assign(props, read()));
 	let app: Record<string, unknown> | null = null;

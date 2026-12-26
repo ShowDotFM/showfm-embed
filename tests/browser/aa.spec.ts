@@ -390,10 +390,11 @@ for (const size of ['standard', 'compact'] as const) {
 		expect(await noSidewaysScroll(page)).toBe(true);
 		// The spacing of WCAG 1.4.12: the visitor's own text wins over the height.
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		expect(await uncut(message)).toBe(true);
 		expect(await noSidewaysScroll(page)).toBe(true);
@@ -529,12 +530,14 @@ for (const size of ['standard', 'compact'] as const) {
 		const host = page.locator('showfm-player');
 		const message = host.getByText('This show isn’t available right now.');
 		await expect(message).toBeVisible();
-		// The spacing of WCAG 1.4.12, inside the element, where a page's rule does not reach.
+		// The spacing of WCAG 1.4.12, inside the element, where a page's rule does not reach
+		// (in a sheet the root adopts, which no policy of the page refuses).
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		expect(
 			await page.evaluate(
@@ -985,7 +988,8 @@ test('a focusable region taller than the window keeps its top in view when Tab r
  * element styled `wrapper` is round the slot (after one styled `before`).
  * With `deep` 2 the slot they are given is itself slotted into that
  * component. With `closed` the root is a closed one, which tells the page
- * nothing of what is in it. The styles are set by script.
+ * nothing of what is in it. The styles are set by script, which no policy
+ * refuses.
  */
 async function slotted(
 	page: Page,
@@ -1787,10 +1791,11 @@ for (const [size, height] of [
 		await expectNoAxeViolations(page);
 		// The spacing of WCAG 1.4.12: still whole, and inside the card.
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		const card = (await host.boundingBox())!;
 		for (const line of words) {

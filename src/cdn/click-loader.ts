@@ -109,7 +109,17 @@ declare const __SHOWFM_LOCAL__: boolean;
 		// The play button's facade: its 34px button alone, in a 40px line.
 		// It has no card, so its ring takes the page's own text colour.
 		`[${UI}][data-p]{display:inline-flex;width:auto;padding:0;border:0;background:none;color:inherit}[${UI}][data-p] :is(span,i){display:none}`;
+	if (nonce) style.nonce = nonce;
 	d.head.append(style);
+	// A page whose policy refuses the <style> leaves it with no sheet (a
+	// loader the page allows by its hash has no nonce to give). The document
+	// then adopts the same rules, which a policy does not refuse. Only then:
+	// with no policy the facade's rules stay where they were among the page's.
+	if (!style.sheet && d.adoptedStyleSheets) {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(style.textContent!);
+		d.adoptedStyleSheets = [...d.adoptedStyleSheets, sheet];
+	}
 
 	/** WCAG: white on the accent unless black has the better contrast. */
 	const onAccent = (hex: string) => {

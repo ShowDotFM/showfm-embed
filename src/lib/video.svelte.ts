@@ -28,6 +28,7 @@ import { safeUrl } from './fallback';
 import VideoControls from './VideoControls.svelte';
 import styles from './video.css?inline';
 import stageStyles from './video-stage.css?inline';
+import { addStyles } from './sheets';
 
 /** What the player tells the chunk. */
 export interface VideoOptions {
@@ -59,8 +60,6 @@ export interface VideoOptions {
  * the video and its controls away and stops hls.js.
  */
 export function mountVideo(stage: HTMLElement, options: VideoOptions): () => void {
-	const frame = document.createElement('style');
-	frame.textContent = stageStyles;
 	const video = document.createElement('video');
 	video.preload = 'none';
 	video.playsInline = true;
@@ -72,10 +71,11 @@ export function mountVideo(stage: HTMLElement, options: VideoOptions): () => voi
 	// The controls come first in the bar, then the player's actions.
 	const host = document.createElement('div');
 	const root = host.attachShadow({ mode: 'open' });
-	const style = document.createElement('style');
-	style.textContent = styles;
-	root.append(style);
-	stage.prepend(frame, video);
+	addStyles(root, styles);
+	stage.prepend(video);
+	// The stage's own layout, in the player's tree: before the video, and
+	// before the player's own styles.
+	const unframe = addStyles(stage, stageStyles, -2, true);
 	(stage.querySelector('.video-bar') ?? stage).prepend(host);
 	// The controls listen first (they stop a video's errors before the
 	// player hears them), then the player takes the video.
@@ -90,6 +90,7 @@ export function mountVideo(stage: HTMLElement, options: VideoOptions): () => voi
 	return () => {
 		app.destroy();
 		void unmount(app);
-		for (const node of [frame, video, host]) node.remove();
+		unframe();
+		for (const node of [video, host]) node.remove();
 	};
 }

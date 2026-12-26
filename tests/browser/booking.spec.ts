@@ -44,6 +44,7 @@ import {
 	type BookingMock,
 	type BookingPage
 } from './booking-harness';
+import { nonceAttribute, underPolicies, type Served } from './policy';
 
 test.use({ timezoneId: 'Europe/London', locale: 'en-GB' });
 
@@ -4250,3 +4251,58 @@ for (const [loader, script] of Object.entries(CLICK_LOADERS)) {
 		});
 	});
 }
+
+// ── A page's Content Security Policy on styles (policy.ts) ────────────
+/** The page's options for a visit served as `served` says. */
+const servedAs = (served: Served) => ({
+	csp: served.csp,
+	script: `<script src="${PAGE_ORIGIN}/player/v1.js"${nonceAttribute(served)}></script>`
+});
+
+underPolicies('the booking form at its calendar', async (page, served) => {
+	const form = await open(page, servedAs(served));
+	await expect(dayButton(form)).toBeVisible();
+});
+
+underPolicies(
+	'the booking form with a time chosen and the time zone chooser open',
+	async (page, served) => {
+		const form = await open(page, servedAs(served));
+		await dayButton(form).click();
+		await slot(form, '9:00 AM').click();
+		await form.getByRole('button', { name: 'Change time zone' }).click();
+		await expect(form.getByRole('dialog', { name: 'Choose your time zone' })).toBeVisible();
+	}
+);
+
+underPolicies('the narrow booking form at its times', async (page, served) => {
+	const form = await open(page, { viewport: 390, ...servedAs(served) });
+	await dayButton(form).click();
+	await expect(slot(form, '9:00 AM')).toBeVisible();
+});
+
+underPolicies('the booking form at its details', async (page, served) => {
+	const form = await open(page, servedAs(served));
+	await toDetails(form);
+});
+
+underPolicies('the booking form after a request', async (page, served) => {
+	const form = await open(page, servedAs(served));
+	await toDetails(form);
+	await fill(form);
+	await send(form);
+	await expect(form.getByRole('heading', { name: 'Booking Request Sent!' })).toBeVisible();
+});
+
+underPolicies('the thank-you message', async (page, served) => {
+	const mock = bookingMock({ receipt: { status: 200, body: { data: RECEIPT } } });
+	mocks.push(mock);
+	await page.setViewportSize({ width: 390, height: 700 });
+	await serveBooking(
+		page,
+		`<showfm-booking-receipt host="${BOOKING_ORIGIN}"><p>Thanks. Your request has been sent.</p></showfm-booking-receipt>`,
+		mock,
+		{ head: LISTEN, path: '/thanks?showfm_receipt=rcpt_abc', ...servedAs(served) }
+	);
+	await expect(page.locator('showfm-booking-receipt').getByText('Thanks, Ada.')).toBeVisible();
+});

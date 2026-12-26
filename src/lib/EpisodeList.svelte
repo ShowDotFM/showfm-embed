@@ -859,9 +859,9 @@
 				<div class="sk-row">
 					<span class="sk sk-art"></span>
 					<span class="sk-lines">
-						<span class="sk" style="width:30%"></span>
 						<span class="sk"></span>
-						<span class="sk" style="width:85%"></span>
+						<span class="sk"></span>
+						<span class="sk"></span>
 					</span>
 					<span class="sk sk-play"></span>
 				</div>

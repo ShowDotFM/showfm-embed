@@ -16,6 +16,7 @@ import { mount, unmount } from 'svelte';
 import Transcript from './Transcript.svelte';
 import type { ControllerEpisode } from './controller';
 import styles from './transcript.css?inline';
+import { addStyles } from './sheets';
 
 /**
  * Every attribute the transcript reads, and `load`, which the element reads
@@ -102,9 +103,7 @@ export function mountTranscript(
 	});
 
 	const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-	const style = document.createElement('style');
-	style.textContent = HOST_CSS + styles;
-	root.append(style);
+	addStyles(root, HOST_CSS + styles);
 
 	const observer = new MutationObserver(() => (props.attrs = readAttributes(host, embed)));
 	let app: Record<string, unknown> | null = null;

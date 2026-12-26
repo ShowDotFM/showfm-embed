@@ -86,7 +86,7 @@ describe('click-loader-local.js', () => {
 	});
 
 	it('is small enough to paste inline', () => {
-		expect(LOCAL.length).toBeLessThan(4.9 * 1000);
+		expect(LOCAL.length).toBeLessThan(5.1 * 1000);
 	});
 
 	it('loads v1.js from window.showfmEmbedSrc', () => {

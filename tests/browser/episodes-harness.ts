@@ -10,6 +10,7 @@ import type { Page, Route } from '@playwright/test';
 import { listPage, podcastPayload, sampleEpisodes, type EpisodeItem } from '../fixtures/episodes';
 import { conversationVtt } from '../fixtures/transcript';
 import { fontFile } from './fonts';
+import { pageHeaders } from './policy';
 
 export const PAGE_ORIGIN = 'https://host.example.test';
 export const API_ORIGIN = 'https://api.example.test';
@@ -70,7 +71,7 @@ export interface ListPage {
 	head?: string;
 	/** The script tag(s) after the body; v1.js by default. */
 	script?: string;
-	/** A Content-Security-Policy header for the page. */
+	/** A Content-Security-Policy header for the page (`{own}`: see policy.ts). */
 	csp?: string;
 	/** v1.js is held until this settles. */
 	gate?: Promise<unknown>;
@@ -127,11 +128,8 @@ export async function serveList(
 		}
 		const font = fontFile(path);
 		if (font) return route.fulfill({ body: font, contentType: 'font/woff2' });
-		return route.fulfill({
-			contentType: 'text/html',
-			headers: csp ? { 'content-security-policy': csp } : {},
-			body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/player/v1-fallback.css"><style>body{margin:0;padding:0 16px;width:${width}px;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${body}<p id="after">After the list</p>${script}</body></html>`
-		});
+		const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="/player/v1-fallback.css"><style>body{margin:0;padding:0 16px;width:${width}px;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${body}<p id="after">After the list</p>${script}</body></html>`;
+		return route.fulfill({ contentType: 'text/html', headers: pageHeaders(html, csp), body: html });
 	});
 	await page.route(`${API_ORIGIN}/**`, (route) => {
 		const url = new URL(route.request().url());

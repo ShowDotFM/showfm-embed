@@ -1,0 +1,13 @@
+---
+'@showfm/embed': minor
+---
+
+The elements are styled on a page whose Content Security Policy allows no inline styles.
+
+- Every element's shadow root adopts its CSS as constructed style sheets, which a policy on inline styles does not refuse. `style-src` needs nothing for the elements, so a policy that held `'unsafe-inline'` only for them can drop it.
+- A browser without constructed style sheets (by compatibility data Firefox before 101 and Safari before 16.4) is given `<style>` elements as before, now with the page's nonce: the nonce of the `v1.js` script tag, else of a `<meta property="csp-nonce" nonce="...">` in the page. The `<meta>` is new, and is how a page gives its nonce to the npm build.
+- The `load="click"` loader gives its `<style>` element the nonce of its own tag. Where a page refuses the element, the document adopts the same rules instead. A site that pasted an earlier loader must paste this one in its place for either.
+- The three style attributes in the elements' markup are now rules in their stylesheets.
+- On a page with no policy every element looks and behaves as it did. What a page's script can see differently: in a browser with constructed style sheets a shadow root holds no `<style>` elements, and its CSS is in `adoptedStyleSheets`.
+
+The README's "Content Security Policy" section says what a page's policy must still allow.

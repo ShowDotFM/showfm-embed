@@ -15,6 +15,7 @@ import {
 	transcriptEpisode
 } from '../fixtures/transcript';
 import { fontFile } from './fonts';
+import { pageHeaders } from './policy';
 
 export const PAGE_ORIGIN = 'https://host.example.test';
 export const API_ORIGIN = 'https://api.example.test';
@@ -59,6 +60,8 @@ export interface TranscriptPage {
 	lang?: string;
 	/** Extra markup for the head. */
 	head?: string;
+	/** A Content-Security-Policy header for the page (`{own}`: see policy.ts). */
+	csp?: string;
 }
 
 const json = (route: Route, status: number, body: unknown) =>
@@ -79,7 +82,8 @@ export async function serveTranscript(
 		repeat = 1,
 		lang = 'en',
 		head = '',
-		script = '<script src="/player/v1.js"></script>'
+		script = '<script src="/player/v1.js"></script>',
+		csp
 	}: TranscriptPage = {}
 ) {
 	const requests: string[] = [];
@@ -104,10 +108,8 @@ export async function serveTranscript(
 		}
 		const font = fontFile(path);
 		if (font) return route.fulfill({ body: font, contentType: 'font/woff2' });
-		return route.fulfill({
-			contentType: 'text/html',
-			body: `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><link rel="stylesheet" href="/player/v1-fallback.css"><style>body{margin:0;padding:0 16px;width:${width}px;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${body}<p id="after">After the transcript</p>${script}</body></html>`
-		});
+		const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><link rel="stylesheet" href="/player/v1-fallback.css"><style>body{margin:0;padding:0 16px;width:${width}px;font:16px/1.5 system-ui,sans-serif}</style>${head}</head><body>${body}<p id="after">After the transcript</p>${script}</body></html>`;
+		return route.fulfill({ contentType: 'text/html', headers: pageHeaders(html, csp), body: html });
 	});
 	await page.route(`${API_ORIGIN}/**`, (route) => {
 		const url = new URL(route.request().url());

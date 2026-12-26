@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { episodePayload } from '../fixtures/episode';
 import { expectNoAxeViolations } from './axe';
+import { nonceAttribute, pageHeaders, underPolicies } from './policy';
 import { VIDEO_FIXTURE } from './video-fixture';
 
 const PAGE_ORIGIN = 'https://host.example.test';
@@ -89,7 +90,7 @@ interface Served {
 async function serve(
 	page: Page,
 	body: string,
-	{ width = 640, apple = false }: { width?: number; apple?: boolean } = {}
+	{ width = 640, apple = false, csp }: { width?: number; apple?: boolean; csp?: string } = {}
 ): Promise<Served> {
 	const served: Served = { requests: [] };
 	if (apple) {
@@ -118,10 +119,8 @@ async function serve(
 				contentType: 'text/javascript'
 			});
 		}
-		return route.fulfill({
-			contentType: 'text/html',
-			body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;width:${width}px;box-sizing:border-box;font-family:sans-serif}</style></head><body>${body}</body></html>`
-		});
+		const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;width:${width}px;box-sizing:border-box;font-family:sans-serif}</style></head><body>${body}</body></html>`;
+		return route.fulfill({ contentType: 'text/html', headers: pageHeaders(html, csp), body: html });
 	});
 	await page.route(`${API_ORIGIN}/**`, (route) => {
 		const id = new URL(route.request().url()).pathname.split('/').pop()!;
@@ -727,4 +726,18 @@ test.describe('the Svelte entry, fluid', () => {
 		expect(served.requests).toContain(`${VIDEO_ORIGIN}/fixture/master.m3u8`);
 		await expectNoAxeViolations(page);
 	});
+});
+
+// ── A page's Content Security Policy on styles (policy.ts) ────────────
+underPolicies('a player with a video', async (page, served) => {
+	await serve(
+		page,
+		element(VIDEO_ID).replace('<script src', `<script${nonceAttribute(served)} src`),
+		{ csp: served.csp }
+	);
+	await expect(media(page, 'video')).toHaveAttribute(
+		'poster',
+		`${VIDEO_ORIGIN}/fixture/poster.jpg`
+	);
+	await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
 });

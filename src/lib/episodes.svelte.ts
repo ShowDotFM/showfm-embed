@@ -10,6 +10,7 @@
 import { mount, unmount } from 'svelte';
 import EpisodeList from './EpisodeList.svelte';
 import styles from './episode-list.css?inline';
+import { addStyles } from './sheets';
 
 /** Every attribute the list reads. `style` is read for `style="minimal"`; `lang` for its strings. */
 const EPISODE_LIST_ATTRIBUTES = [
@@ -64,9 +65,7 @@ export function mountEpisodes(host: HTMLElement): (connected: boolean) => void {
 	});
 
 	const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-	const style = document.createElement('style');
-	style.textContent = HOST_CSS + styles;
-	root.append(style);
+	addStyles(root, HOST_CSS + styles);
 
 	const observer = new MutationObserver(() => (props.attrs = readAttributes(host)));
 	let app: Record<string, unknown> | null = null;
