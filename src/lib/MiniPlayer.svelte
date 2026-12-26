@@ -386,8 +386,8 @@
 	// (:focus-visible; a pointer press and a script's focus() move nothing),
 	// only an element that fits in the room above the bar, so its top never
 	// leaves the window, and never one that is fixed or sticky or inside
-	// such an element, which a scroll does not move. The sheet is modal:
-	// nothing behind it holds the focus.
+	// such an element (through slots and shadow roots), which a scroll does
+	// not move. The sheet is modal: nothing behind it holds the focus.
 	let surface = $state<HTMLElement | null>(null);
 	$effect(() => {
 		const bar = surface;
@@ -418,10 +418,12 @@
 				box.top < by
 			)
 				return;
+			// Up the tree as it is drawn: a slotted element is inside its slot.
 			for (
 				let node: Element | null = target;
 				node;
-				node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
+				node =
+					node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
 			)
 				if (/fixed|sticky/.test(getComputedStyle(node).position)) return;
 			scrollBy(0, by);

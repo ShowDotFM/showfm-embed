@@ -794,6 +794,102 @@ test('a focusable region taller than the window keeps its top in view when Tab r
 	expect(top).toBeLessThan(700);
 });
 
+// ── Buttons of the page slotted into a component's shadow root ────────
+/**
+ * A component after the play button, so Tab reaches its three buttons next:
+ * they are the page's, slotted into the component's shadow root, where an
+ * element styled `wrapper` is round the slot (after `before`). With `deep`
+ * 2 the slot they are given is itself slotted into that component.
+ */
+async function slotted(
+	page: Page,
+	{ wrapper, before = '', deep = 1 }: { wrapper: string; before?: string; deep?: number }
+) {
+	await page.evaluate(
+		([wrapper, before, deep]) => {
+			const panel = document.createElement('div');
+			panel.attachShadow({ mode: 'open' }).innerHTML =
+				`${before}<div style="${wrapper}"><slot></slot></div>`;
+			let host = panel;
+			if (deep === 2) {
+				host = document.createElement('div');
+				host.attachShadow({ mode: 'open' }).append(panel);
+				panel.append(document.createElement('slot'));
+			}
+			host.id = 'component';
+			host.style.display = 'block';
+			host.innerHTML =
+				'<button id="one">One</button> <button id="two">Two</button> <button id="three">Three</button>';
+			document.querySelector('showfm-play')!.closest('p')!.after(host);
+		},
+		[wrapper, before, deep] as const
+	);
+}
+const foot = (target: Locator) =>
+	target.evaluate((element) => element.getBoundingClientRect().bottom);
+
+for (const [name, component] of [
+	[
+		'a fixed element of a shadow root',
+		{ wrapper: 'position:fixed;left:0;right:0;bottom:0;padding:8px' }
+	],
+	[
+		'a fixed element of a shadow root, two slots up',
+		{ wrapper: 'position:fixed;left:0;right:0;bottom:0;padding:8px', deep: 2 }
+	],
+	[
+		'a sticky element of a shadow root that is stuck to the window’s foot',
+		{
+			wrapper: 'position:sticky;bottom:0;padding:8px',
+			before: '<div style="height:2000px"></div>'
+		}
+	]
+] as const) {
+	test(`buttons slotted into ${name} are not scrolled for as Tab goes through them with the mini-player open`, async ({
+		page,
+		browserName
+	}) => {
+		const bar = await withBar(page, browserName, '');
+		await slotted(page, component);
+		await page.locator('showfm-play [data-play]').focus();
+		for (const id of ['one', 'two', 'three']) {
+			await page.keyboard.press('Tab');
+			await expect(page.locator(`#${id}`)).toBeFocused();
+			await settled(page);
+			// Under the bar, where a scroll does not move them.
+			expect(await foot(page.locator(`#${id}`)), id).toBeGreaterThan(bar.y);
+			expect(await scrolledTo(page), id).toBe(0);
+		}
+	});
+}
+
+test('buttons slotted into an element of a shadow root that is in the flow are scrolled clear of the mini-player', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	await slotted(page, { wrapper: 'padding:8px' });
+	// Down the page until their foot is 20 pixels under the bar's head.
+	await page.locator('#component').evaluate((component, head) => {
+		const low = component.querySelector('button')!.getBoundingClientRect().bottom;
+		component.style.paddingTop = `${head + 20 - low}px`;
+	}, bar.y);
+	expect(await foot(page.locator('#one'))).toBeCloseTo(bar.y + 20, 0);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#one')).toBeFocused();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	// The other two are clear with it.
+	for (const id of ['two', 'three']) {
+		await page.keyboard.press('Tab');
+		await expect(page.locator(`#${id}`)).toBeFocused();
+		await settled(page);
+		expect(await foot(page.locator(`#${id}`)), id).toBeLessThanOrEqual(bar.y);
+		expect(await scrolledTo(page), id).toBe(28);
+	}
+});
+
 // ── The fall back markup, before the script loads or without it ───────
 for (const [name, title] of [
 	['the episode’s title', EPISODE.title],

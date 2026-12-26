@@ -356,6 +356,47 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			}
 		);
 
+		it.each(['fixed', 'sticky'])(
+			'is left where it is when it is slotted into a %s element of a shadow root, one slot up or two',
+			async (position) => {
+				const { scrolled } = await under();
+				/** A component whose shadow root wraps its one slot in `inner`. */
+				const component = (inner: (slot: HTMLSlotElement) => Node) => {
+					const host = document.createElement('div');
+					host.attachShadow({ mode: 'open' }).append(inner(document.createElement('slot')));
+					return host;
+				};
+				const wrapped = (slot: HTMLSlotElement) => {
+					const wrapper = document.createElement('div');
+					wrapper.style.position = position;
+					wrapper.append(slot);
+					return wrapper;
+				};
+				// The page's link, slotted into the wrapper.
+				const panel = component(wrapped);
+				document.body.append(panel);
+				link(640, 660, panel).focus();
+				// Two slots up: a component whose slot is itself slotted into the panel.
+				const outer = component((slot) => {
+					const inside = component(wrapped);
+					inside.append(slot);
+					return inside;
+				});
+				document.body.append(outer);
+				link(640, 660, outer).focus();
+				expect(scrolled).not.toHaveBeenCalled();
+				// Slotted into a wrapper that is neither, it is scrolled clear.
+				const plain = component((slot) => {
+					const wrapper = document.createElement('div');
+					wrapper.append(slot);
+					return wrapper;
+				});
+				document.body.append(plain);
+				link(640, 660, plain).focus();
+				expect(scrolled).toHaveBeenCalledWith(0, 48);
+			}
+		);
+
 		it('is left where it is while the phone sheet is open, which keeps no room either', async () => {
 			viewport({ phone: true });
 			const { mini, control, scrolled } = await under();
