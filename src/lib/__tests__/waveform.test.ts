@@ -96,9 +96,18 @@ describe('drawWave', () => {
 		expect(rects[1].w).toBe(0);
 	});
 
-	it.each([1.1, 1.25, 1.5, 1.75, 2, 3])(
-		'lays the line on whole device pixels, at least one tall, at %s device pixels a pixel',
-		(ratio) => {
+	it.each([
+		[1, 1],
+		[1.1, 2],
+		[1.25, 2],
+		[1.5, 2],
+		[1.75, 2],
+		[2, 2],
+		[2.5, 3],
+		[3, 3]
+	])(
+		'lays the line on whole device pixels at %s device pixels a pixel, %s of them tall',
+		(ratio, tall) => {
 			vi.stubGlobal('devicePixelRatio', ratio);
 			for (const [width, height] of [
 				[560, 46],
@@ -112,7 +121,7 @@ describe('drawWave', () => {
 					// In device pixels: a whole row to start on, a whole number of rows tall.
 					expect(Math.abs(rect.y * ratio - Math.round(rect.y * ratio))).toBeLessThan(1e-9);
 					expect(Math.abs(rect.h * ratio - Math.round(rect.h * ratio))).toBeLessThan(1e-9);
-					expect(Math.round(rect.h * ratio)).toBe(Math.max(1, Math.round(ratio)));
+					expect(Math.round(rect.h * ratio)).toBe(tall);
 					// Still in the middle: within a pixel of where it was.
 					expect(Math.abs(rect.y - Math.floor((height - 1) / 2))).toBeLessThan(1);
 				}

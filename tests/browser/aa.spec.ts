@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readPng } from './png';
 import { renderEpisodeHTML, renderTranscriptHTML } from '../../src/lib/fallback';
 import { sampleEpisodes } from '../fixtures/episodes';
 import { TRANSCRIPT_EPISODE_ID, conversationVtt } from '../fixtures/transcript';
@@ -587,6 +588,82 @@ for (const ratio of [1.1, 1.25, 1.5, 1.75]) {
 			expect(best).toBeGreaterThan(0.98);
 			await context.close();
 		});
+	}
+}
+
+// ── The track line as the screen shows it ─────────────────────────────
+// Where a CSS pixel is not a whole number of device pixels the browser fits
+// the canvas to its box again, so what the canvas holds is not what is seen.
+// Read from a picture of the page, wherever the player stands on it: one
+// whole row of the screen at 3 to 1 against the card, from end to end.
+for (const ratio of [1, 1.1, 1.25]) {
+	for (const size of ['standard', 'compact'] as const) {
+		for (const theme of ['light', 'dark'] as const) {
+			test(`the ${size} player’s track line is a whole row at 3 to 1 on the screen at ${ratio} device pixels a pixel, wherever the player stands, ${theme}`, async ({
+				browser
+			}) => {
+				const context = await browser.newContext({ deviceScaleFactor: ratio });
+				const page = await context.newPage();
+				await serveList(
+					page,
+					`<div id="push"></div>${player(`size="${size}" theme="${theme}"`)}`,
+					{},
+					{ head: theme === 'dark' ? '<style>body{background:#0e0d13;color:#ecebf0}</style>' : '' }
+				);
+				const host = page.locator('showfm-player');
+				await expect(host.getByRole('slider', { name: 'Seek' })).toBeVisible();
+				const light = (r: number, g: number, b: number) => {
+					const [x, y, z] = [r, g, b].map((part) => {
+						const value = part / 255;
+						return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+					});
+					return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+				};
+				// The player pushed down the page by whole and by part pixels.
+				for (const push of [0, 1, 2, 3, 0.5, 7.3]) {
+					await page.locator('#push').evaluate(
+						(spacer, tall) =>
+							new Promise<void>((done) => {
+								spacer.style.height = `${tall}px`;
+								requestAnimationFrame(() => requestAnimationFrame(() => done()));
+							}),
+						push
+					);
+					const at = await host.evaluate((element) => {
+						const root = element.shadowRoot!;
+						const box = root.querySelector('canvas')!.getBoundingClientRect();
+						const card = getComputedStyle(root.querySelector('[part="container"]')!);
+						return {
+							left: box.left,
+							right: box.right,
+							top: box.top,
+							bottom: box.bottom,
+							card: card.backgroundColor.match(/[\d.]+/g)!.map(Number),
+							window: innerWidth
+						};
+					});
+					const picture = readPng(await page.screenshot());
+					const scale = picture.width / at.window;
+					expect(scale).toBeCloseTo(ratio, 1);
+					const under = light(at.card[0], at.card[1], at.card[2]);
+					const from = Math.ceil(at.left * scale) + 1;
+					const to = Math.floor(at.right * scale) - 1;
+					// The row of the screen with the most of its length at 3 to 1.
+					let best = 0;
+					for (let y = Math.floor(at.top * scale); y < Math.ceil(at.bottom * scale); y++) {
+						let columns = 0;
+						for (let x = from; x < to; x++) {
+							const drawn = light(...picture.at(x, y));
+							if ((Math.max(drawn, under) + 0.05) / (Math.min(drawn, under) + 0.05) >= 3)
+								columns += 1;
+						}
+						best = Math.max(best, columns / (to - from));
+					}
+					expect(best, `pushed down ${push} pixels`).toBeGreaterThan(0.98);
+				}
+				await context.close();
+			});
+		}
 	}
 }
 
