@@ -1,5 +1,5 @@
 ---
-'@showfm/embed': patch
+'@showfm/embed': minor
 ---
 
 Accessibility, to WCAG 2.2 level AA.
