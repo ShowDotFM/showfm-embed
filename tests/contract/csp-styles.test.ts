@@ -372,7 +372,7 @@ describe('the README', () => {
 
 	it("says where the loader's rules go, and that only a refused <style> element moves them", () => {
 		expect(bullet("The loader's facades.")).toBe(
-			'- **The loader\'s facades.** The `load="click"` loader adds one `<style>` element to the page\'s `<head>` for its facades, with the nonce of its own tag. A loader allowed by its hash has no nonce to give it. Where the page refuses that element, the document adopts the same rules as a constructed style sheet instead, and the facades are drawn the same. Adopted rules come after every stylesheet of the page, wherever the loader stands in it. A page that does not refuse the `<style>` element adopts nothing, and a browser without constructed style sheets then draws the facades without their styles.'
+			'- **The loader\'s facades.** The `load="click"` loader adds one `<style>` element to the page\'s `<head>` for its facades, with the nonce of its own tag. A loader allowed by its hash has no nonce to give it. Where the page refuses that element, the document adopts the same rules as a constructed style sheet instead, and the facades are drawn the same. Adopted rules come after every stylesheet of the page, wherever the loader stands in it. A page that does not refuse the `<style>` element adopts nothing. In a browser without constructed style sheets a refused `<style>` element leaves the facades without their styles.'
 		);
 		for (const file of ['click-loader.js', 'click-loader-local.js']) {
 			expect(read(file).match(/new CSSStyleSheet\b/g)).toHaveLength(1);
