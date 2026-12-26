@@ -5,6 +5,11 @@
  *
  * The show's colour keeps its hue: on a light form it is darkened until
  * white reads on it, on a dark one lightened until dark ink does.
+ *
+ * The edge of a field (a text input, a text area, a select) is all that
+ * shows where the field is, so it stands 3 to 1 against the form's
+ * surface (WCAG 1.4.11): the form's border colour, or the host's
+ * `--showfm-border`, moved away from the surface until it does.
  */
 const DEFAULT = '#7e22ce';
 const INK = '#111827';
@@ -37,28 +42,52 @@ export function bookingContrast(first: string, second: string): number {
 /** The text on the fill. */
 export const bookingOnAccent = (dark: boolean) => (dark ? INK : WHITE);
 
-/** The fill for `brand`, the show's colour (show.fm's own without one). */
-export function bookingAccent(brand: string | null | undefined, dark: boolean): string {
-	const from = rgb(brand) ?? rgb(DEFAULT)!;
-	const on = luminance(rgb(bookingOnAccent(dark))!);
-	const target = dark ? 255 : 0;
+/**
+ * `from`, moved towards white (`lighter`) or black a hundredth at a time
+ * until it stands `least` to 1 against the luminance `against`.
+ */
+function moved(from: Rgb, lighter: boolean, against: number, least: number): string {
+	const target = lighter ? 255 : 0;
 	for (let step = 0; step <= 100; step += 1) {
 		const mixed = from.map((channel) =>
 			Math.round(channel + ((target - channel) * step) / 100)
 		) as Rgb;
-		if (ratio(luminance(mixed), on) >= 4.6) {
+		if (ratio(luminance(mixed), against) >= least) {
 			return '#' + mixed.map((channel) => channel.toString(16).padStart(2, '0')).join('');
 		}
 	}
-	return dark ? WHITE : '#000000';
+	return lighter ? WHITE : '#000000';
+}
+
+/** The fill for `brand`, the show's colour (show.fm's own without one). */
+export function bookingAccent(brand: string | null | undefined, dark: boolean): string {
+	return moved(rgb(brand) ?? rgb(DEFAULT)!, dark, luminance(rgb(bookingOnAccent(dark))!), 4.6);
 }
 
 /**
- * The two colours as style declarations, to follow the palette's own.
- * `background` is the form's surface: a dark one makes the form dark.
+ * The edge of a field on `background`: `border` (the form's border colour;
+ * one that is not a hex colour counts as the surface itself) at 3 to 1.
  */
-export function bookingAccentVars(brand: string | null | undefined, background: string): string {
+export function bookingFieldBorder(border: string, background: string): string {
+	const surface = rgb(background) ?? [255, 255, 255];
+	const on = luminance(surface);
+	return moved(rgb(border) ?? surface, ratio(on, 1) > ratio(on, 0), on, 3);
+}
+
+/**
+ * The colours as style declarations, to follow the palette's own.
+ * `background` is the form's surface: a dark one makes the form dark.
+ * With `border`, the form's border colour, the edge of a field too.
+ */
+export function bookingAccentVars(
+	brand: string | null | undefined,
+	background: string,
+	border?: string
+): string {
 	const surface = luminance(rgb(background) ?? [255, 255, 255]);
 	const dark = ratio(surface, 1) > ratio(surface, 0);
-	return `--pp-accent:${bookingAccent(brand, dark)};--pp-accent-fg:${bookingOnAccent(dark)}`;
+	return (
+		`--pp-accent:${bookingAccent(brand, dark)};--pp-accent-fg:${bookingOnAccent(dark)}` +
+		(border === undefined ? '' : `;--pp-field:${bookingFieldBorder(border, background)}`)
+	);
 }

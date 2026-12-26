@@ -66,6 +66,16 @@
 						n: slots.length
 					})
 	);
+
+	/** Retry goes when it is pressed: the focus it held goes to the heading over the times. */
+	function retry(pressed: HTMLButtonElement) {
+		const held = pressed.matches(':focus');
+		const headings = [
+			...(pressed.closest('.ts')?.querySelectorAll<HTMLElement>('[data-focus="times"]') ?? [])
+		];
+		onretry();
+		if (held) (headings.find((heading) => heading.getClientRects().length) ?? headings[0])?.focus();
+	}
 </script>
 
 <section class="ts">
@@ -77,16 +87,10 @@
 		{/if}
 		<p class="ts-date">{formatDay(date, 'weekday', language)}</p>
 		<div class="ts-tools">
-			<button
-				type="button"
-				class="ts-zone"
-				aria-label={strings.changeTimeZone}
-				disabled={locked}
-				onclick={onzone}
-			>
-				<Icon name="globe" /><span class="ts-zone-name">{zoneLabel(zone, language)}</span><Icon
-					name="down"
-				/>
+			<button type="button" class="ts-zone" disabled={locked} onclick={onzone}>
+				<Icon name="globe" /><span class="ts-zone-name">{zoneLabel(zone, language)}</span>
+				<!-- The name starts with the words the button shows, then says what it does. -->
+				<span class="ts-vh">{strings.changeTimeZone}</span><Icon name="down" />
 			</button>
 			<TimeFormat
 				format={timeFormat}
@@ -115,7 +119,9 @@
 		<div class="ts-fill"><div class="ts-spinner"></div></div>
 	{:else if status === 'error'}
 		<div class="ts-fill ts-start">
-			<button type="button" class="ts-retry" onclick={onretry}>{strings.retryTimes}</button>
+			<button type="button" class="ts-retry" onclick={(event) => retry(event.currentTarget)}>
+				{strings.retryTimes}
+			</button>
 		</div>
 	{:else if slots.length === 0}
 		<p class="ts-none ts-narrow">{strings.noTimesForDate}</p>
@@ -196,8 +202,17 @@
 		background: var(--pp-ctrl-bg);
 	}
 	.ts-zone-name {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.ts-vh {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
 		overflow: hidden;
-		text-overflow: ellipsis;
+		clip: rect(0 0 0 0);
 		white-space: nowrap;
 	}
 	.ts-count {
@@ -279,6 +294,11 @@
 		background: var(--pp-ctrl-bg);
 		color: var(--pp-fg-strong);
 	}
+	/* A time the keyboard reaches is scrolled clear of the bar below, which
+	   stays at the foot of the window. */
+	.ts-slot {
+		scroll-margin-bottom: 7rem;
+	}
 	/* Kept in view while the list scrolls with the page. */
 	.ts-confirm {
 		position: sticky;
@@ -299,6 +319,12 @@
 		color: var(--pp-accent-fg);
 		font-weight: 700;
 		box-shadow: var(--pp-play-shadow);
+	}
+	/* Forced colours take the fill away: the button keeps an edge. */
+	@media (forced-colors: active) {
+		.ts-go {
+			border: 1px solid ButtonText;
+		}
 	}
 	.ts-go:disabled {
 		background: var(--pp-ctrl-bg);

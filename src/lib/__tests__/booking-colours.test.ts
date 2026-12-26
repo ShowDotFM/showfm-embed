@@ -8,6 +8,7 @@ import {
 	bookingAccent,
 	bookingAccentVars,
 	bookingContrast,
+	bookingFieldBorder,
 	bookingOnAccent
 } from '../booking/colours';
 
@@ -82,5 +83,48 @@ describe('the two colours for a form', () => {
 			'--pp-accent:#f59e0b;--pp-accent-fg:#111827'
 		);
 		expect(bookingAccentVars(null, '#17151f')).toBe('--pp-accent:#a564dd;--pp-accent-fg:#111827');
+	});
+});
+
+describe('the edge of a field', () => {
+	// What the palette gives the form: its own border on a light card, a veil
+	// on a dark one, or the host's `--showfm-border`.
+	const CASES: [string, string, string][] = [
+		['the form’s own, light', '#e7e5ec', '#ffffff'],
+		['the form’s own, dark (a veil)', 'rgba(255,255,255,0.1)', '#17151f'],
+		['a pale hook on a light surface', '#f3f3f3', '#fbf7ef'],
+		['a dark hook on a dark surface', '#1c1c1f', '#111113'],
+		['a hook the colour of the surface', '#ffffff', '#ffffff']
+	];
+	for (const [name, border, background] of CASES) {
+		it(`stands 3 to 1 against the form, and no more than it must: ${name}`, () => {
+			const edge = bookingFieldBorder(border, background);
+			expect(edge).toMatch(/^#[0-9a-f]{6}$/);
+			expect(bookingContrast(edge, background)).toBeGreaterThanOrEqual(3);
+			expect(bookingContrast(edge, background)).toBeLessThan(3.2);
+		});
+	}
+
+	it('keeps the hue of the border it starts from', () => {
+		// The form's border is a grey with a little violet: so is its edge.
+		const [r, g, b] = [1, 3, 5].map((at) =>
+			parseInt(bookingFieldBorder('#e7e5ec', '#ffffff').slice(at, at + 2), 16)
+		);
+		expect(b).toBeGreaterThan(r);
+		expect(r).toBeGreaterThan(g);
+	});
+
+	it('leaves a border that already stands 3 to 1 as it is', () => {
+		expect(bookingFieldBorder('#767676', '#ffffff')).toBe('#767676');
+		expect(bookingFieldBorder('#8a8a8a', '#111113')).toBe('#8a8a8a');
+	});
+
+	it('is one of the form’s declarations when the form gives its border, and not without', () => {
+		expect(bookingAccentVars('#7e22ce', '#ffffff', '#e7e5ec')).toBe(
+			`--pp-accent:#7e22ce;--pp-accent-fg:#ffffff;--pp-field:${bookingFieldBorder('#e7e5ec', '#ffffff')}`
+		);
+		expect(bookingAccentVars('#7e22ce', '#ffffff')).toBe(
+			'--pp-accent:#7e22ce;--pp-accent-fg:#ffffff'
+		);
 	});
 });

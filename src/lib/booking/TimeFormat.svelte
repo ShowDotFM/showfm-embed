@@ -29,12 +29,29 @@
 	// its own name.
 	const id = $props.id();
 	const name = `showfm-time-format-${id}`;
+
+	// The option that took the focus after a key was pressed in the group
+	// has the ring: one engine does not call the radio an arrow key moved to
+	// "focus-visible". A pointer in the group ends it.
+	let keys = false;
+	let ringed = $state<BookingTimeFormat | null>(null);
 </script>
 
-<fieldset class="tf" data-size={size} {disabled}>
+<!-- The group only notes that a key or a pointer was used in it: the radios do the work. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<fieldset
+	class="tf"
+	data-size={size}
+	{disabled}
+	onkeydown={() => (keys = true)}
+	onpointerdown={() => (keys = false)}
+	onfocusin={(event) =>
+		(ringed = keys ? ((event.target as HTMLInputElement).value as BookingTimeFormat) : null)}
+	onfocusout={() => (ringed = null)}
+>
 	<legend class="tf-legend">{strings.timeFormat}</legend>
 	{#each TIME_FORMATS as option (option)}
-		<label class="tf-option">
+		<label class="tf-option" class:tf-ring={ringed === option}>
 			{option === '12h' ? strings.clock12 : strings.clock24}
 			<input
 				class="tf-input"
@@ -119,7 +136,8 @@
 		border-color: var(--pp-fg-strong);
 		color: var(--pp-fg-strong);
 	}
-	.tf-option:has(.tf-input:focus-visible) {
+	.tf-option:has(.tf-input:focus-visible),
+	.tf-ring {
 		outline: 2px solid var(--pp-focus);
 		outline-offset: 2px;
 	}

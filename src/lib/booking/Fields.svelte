@@ -11,7 +11,7 @@
 	refuses are marked afterwards, each with a sentence under it.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { formatString, type Language } from '../strings.js';
 	import Icon from './Icon.svelte';
 	import { moveLate } from './focus.js';
@@ -394,7 +394,17 @@
 										class="fd-icon-button"
 										aria-label={formatString(strings.removeLink, { n: at + 1 })}
 										disabled={locked}
-										onclick={() => booking.setLinks(fields.links.filter((_, i) => i !== at))}
+										onclick={(event) => {
+											// The button goes with its link: the focus it held goes to
+											// the button that adds one, never to the page.
+											const set = event.currentTarget.closest('fieldset');
+											const held = event.currentTarget.matches(':focus');
+											booking.setLinks(fields.links.filter((_, i) => i !== at));
+											if (held)
+												void tick().then(() =>
+													set?.querySelector<HTMLElement>('.fd-more')?.focus()
+												);
+										}}
 									>
 										<Icon name="close" />
 									</button>
@@ -456,41 +466,46 @@
 		<ul class="fd-guests">
 			{#each fields.guests as guest, index (index)}
 				<li class="fd-guest">
-					<div class="fd-guest-head">
-						<p class="fd-guest-name">{formatString(strings.guestNumber, { n: index + 1 })}</p>
-						<button
-							type="button"
-							class="fd-icon-button fd-plain"
-							aria-label={formatString(strings.removeGuest, { n: index + 1 })}
-							disabled={locked}
-							onclick={() => booking.setGuests(fields.guests.filter((_, i) => i !== index))}
-						>
-							<Icon name="close" />
-						</button>
-					</div>
-					{#each ['name', 'email'] as const as part (part)}
-						{@const fieldId = `${id}-g${index}-${part}`}
-						{@const message = refused(`additional_guests.${index}.${part}`)}
-						<div class="fd-guest-field">
-							{@render label(fieldId, strings[part], true)}
-							<input
-								class="fd-input"
-								type={part === 'email' ? 'email' : 'text'}
-								id={fieldId}
-								data-focus={part === 'name' && index === fields.guests.length - 1
-									? 'guest'
-									: undefined}
-								required
-								maxlength={part === 'email' ? 254 : 100}
+					<!-- A group named "Guest 1": its Name and Email are told from the booker's own. -->
+					<div role="group" aria-labelledby="{id}-g{index}">
+						<div class="fd-guest-head">
+							<p class="fd-guest-name" id="{id}-g{index}">
+								{formatString(strings.guestNumber, { n: index + 1 })}
+							</p>
+							<button
+								type="button"
+								class="fd-icon-button fd-plain"
+								aria-label={formatString(strings.removeGuest, { n: index + 1 })}
 								disabled={locked}
-								value={guest[part]}
-								aria-invalid={message ? 'true' : undefined}
-								aria-describedby={message ? `${fieldId}-error` : undefined}
-								oninput={(event) => setGuest(index, { [part]: text(event) })}
-							/>
-							{@render problem(fieldId, message)}
+								onclick={() => booking.setGuests(fields.guests.filter((_, i) => i !== index))}
+							>
+								<Icon name="close" />
+							</button>
 						</div>
-					{/each}
+						{#each ['name', 'email'] as const as part (part)}
+							{@const fieldId = `${id}-g${index}-${part}`}
+							{@const message = refused(`additional_guests.${index}.${part}`)}
+							<div class="fd-guest-field">
+								{@render label(fieldId, strings[part], true)}
+								<input
+									class="fd-input"
+									type={part === 'email' ? 'email' : 'text'}
+									id={fieldId}
+									data-focus={part === 'name' && index === fields.guests.length - 1
+										? 'guest'
+										: undefined}
+									required
+									maxlength={part === 'email' ? 254 : 100}
+									disabled={locked}
+									value={guest[part]}
+									aria-invalid={message ? 'true' : undefined}
+									aria-describedby={message ? `${fieldId}-error` : undefined}
+									oninput={(event) => setGuest(index, { [part]: text(event) })}
+								/>
+								{@render problem(fieldId, message)}
+							</div>
+						{/each}
+					</div>
 				</li>
 			{/each}
 		</ul>
@@ -875,7 +890,8 @@
 		min-width: 0;
 		margin: 0;
 		padding: 0.625rem 0.875rem;
-		border: 1px solid var(--pp-border);
+		/* All that shows where a field is: 3 to 1 on the form (colours.ts). */
+		border: 1px solid var(--pp-field);
 		border-radius: 0.5rem;
 		background: var(--pp-bg);
 		color: var(--pp-fg-strong);
@@ -1135,6 +1151,12 @@
 	}
 	.fd-submit:disabled {
 		opacity: 0.5;
+	}
+	/* Forced colours take the fill away: the button keeps an edge. */
+	@media (forced-colors: active) {
+		.fd-submit {
+			border: 1px solid ButtonText;
+		}
 	}
 
 	/* Wide: the heading and the submit button stay put and the fields scroll
