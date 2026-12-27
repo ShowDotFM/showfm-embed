@@ -487,3 +487,42 @@ test.describe('an element moved to another document', () => {
 		expect(errors).toEqual([]);
 	});
 });
+
+// ── Sheets of the page's own on an element's root ─────────────────────
+test('a root that also adopts sheets of the page’s own keeps the element’s in their order, and the page’s in theirs', async ({
+	page
+}) => {
+	test.skip(strictProject(), 'this test reads one page of its own');
+	await serveTranscript(page, readerPlayer, {});
+	await page.getByRole('button', { name: 'Transcript' }).waitFor();
+	/** The root's sheets: the page's by the name it gave them, the element's by their first rule. */
+	const sheets = () =>
+		page.evaluate(() =>
+			[...document.querySelector('showfm-player')!.shadowRoot!.adoptedStyleSheets].map(
+				(sheet) =>
+					(sheet as CSSStyleSheet & { mine?: string }).mine ??
+					sheet.cssRules[0]?.cssText.slice(0, 40) ??
+					''
+			)
+		);
+	const own = await sheets();
+	expect(own.length).toBeGreaterThan(1);
+	// One of the page's before the element's, one after.
+	await page.evaluate(() => {
+		const root = document.querySelector('showfm-player')!.shadowRoot!;
+		const [before, after] = ['PAGE before', 'PAGE after'].map((mine) =>
+			Object.assign(new CSSStyleSheet(), { mine })
+		);
+		root.adoptedStyleSheets = [before, ...root.adoptedStyleSheets, after];
+	});
+	await page.getByRole('button', { name: 'Transcript' }).click();
+	await expect(page.locator('dialog')).toHaveJSProperty('open', true);
+	const open = await sheets();
+	// The reader's frame stands before the player's own CSS, as its <style> element did.
+	const reader = open.filter((sheet) => !own.includes(sheet) && !sheet.startsWith('PAGE'));
+	expect(reader.length).toBeGreaterThan(0);
+	expect(open.indexOf(reader[0])).toBe(1);
+	expect(open.filter((sheet) => own.includes(sheet))).toEqual(own);
+	expect(open[0]).toBe('PAGE before');
+	expect(open.at(-1)).toBe('PAGE after');
+});

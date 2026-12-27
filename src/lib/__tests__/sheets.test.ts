@@ -182,6 +182,42 @@ describe('in the elements’ build, in a browser with constructed sheets', () =>
 		expect(css(shadow)).toEqual(['a', 'c']);
 	});
 
+	it('keeps its sheets in their order among sheets of the page’s own on the same root, which keep their places', async () => {
+		const { addStyles } = await load();
+		const page = (name: string) => Object.assign(new FakeSheet(), { css: name });
+		// The page's sheet came first.
+		const before = adopting();
+		before.adoptedStyleSheets = [page('PAGE')];
+		addStyles(before, 'host');
+		addStyles(before, 'reader', -1);
+		addStyles(before, 'component');
+		expect(css(before)).toEqual(['PAGE', 'reader', 'host', 'component']);
+		// The page put its own in after the first and after the second: the
+		// package's stay together, in their order, and the page's keep theirs.
+		const between = adopting();
+		addStyles(between, 'host');
+		between.adoptedStyleSheets = [...between.adoptedStyleSheets, page('PAGE 1')];
+		addStyles(between, 'component');
+		between.adoptedStyleSheets = [...between.adoptedStyleSheets, page('PAGE 2')];
+		addStyles(between, 'stage', -2, true);
+		addStyles(between, 'reader', -1);
+		addStyles(between, 'later');
+		expect(css(between)).toEqual([
+			'stage',
+			'reader',
+			'host',
+			'component',
+			'later',
+			'PAGE 1',
+			'PAGE 2'
+		]);
+		// The page's sheet is the only one there: the package's goes last.
+		const only = adopting();
+		only.adoptedStyleSheets = [page('PAGE')];
+		addStyles(only, 'stage', -2, true);
+		expect(css(only)).toEqual(['PAGE', 'stage']);
+	});
+
 	/** A frame's document, whose window makes its own sheets (kept in `theirs`). */
 	const otherDocument = () => {
 		const frame = document.createElement('iframe');

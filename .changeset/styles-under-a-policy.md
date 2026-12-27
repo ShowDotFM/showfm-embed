@@ -9,6 +9,6 @@ The elements are styled on a page whose Content Security Policy allows no inline
 - The `load="click"` loader gives its `<style>` element the nonce of its own tag. Where a page refuses the element, the document adopts the same rules instead. A site that pasted an earlier loader must paste this one in its place for either.
 - In Svelte (`@showfm/embed/svelte`) the video's stage and the transcript reader each add one `<style>` element where the player stands, with the `<meta>`'s nonce when there is one. Where a page refuses the element, the document, or the shadow root the player is in, adopts the same rules instead until the last player that needs them has gone.
 - The three style attributes in the elements' markup are now rules in their stylesheets.
-- On a page with no policy every element looks and behaves as it did, also after a page has moved it into another document, where it is given its CSS again. What a page's script can see differently: in a browser with constructed style sheets a shadow root holds no `<style>` elements, and its CSS is in `adoptedStyleSheets`.
+- On a page with no policy every element looks and behaves as it did, also after a page has moved it into another document, where it is given its CSS again. What a page's script can see differently: in a browser with constructed style sheets a shadow root holds no `<style>` elements, and its CSS is in `adoptedStyleSheets`. Style sheets of the page's own that such a root adopts keep their places.
 
 The README's "Content Security Policy" section says what a page's policy must still allow.

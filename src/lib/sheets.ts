@@ -14,7 +14,8 @@
  * <style> elements have in the tree: a sheet stands before every sheet of a
  * higher `order`, and after those of its own that came first. (The video's
  * stage and the reader's frame are in the player's tree before the player's
- * own styles, so theirs are lower.)
+ * own styles, so theirs are lower.) Sheets a page has its own way with on the
+ * same root keep their places.
  *
  * A constructed sheet serves the document it was made in and no other, and
  * a shadow root that moves to another document loses the sheets it adopted.
@@ -66,12 +67,24 @@ function sheetFor(root: Root, css: string, order: number, only?: boolean): Order
 	return sheet;
 }
 
-/** Has `root` adopt `css`, after every sheet that is not of a higher order (the list is kept in order). */
+/**
+ * Has `root` adopt `css`: after the last of the package's sheets there that
+ * is not of a higher order, else before the first of them, else last. A
+ * sheet of the page's own keeps its place.
+ */
 function adopt(root: Root, css: string, order: number): void {
 	const sheet = sheetFor(root, css, order);
 	const adopted: Ordered[] = root.adoptedStyleSheets;
 	if (!sheet || adopted.includes(sheet)) return;
-	const at = adopted.filter((other) => !(other.o! > order)).length;
+	let at = adopted.length;
+	for (let i = at; i--;) {
+		const other = adopted[i].o;
+		if (other! <= order) {
+			at = i + 1;
+			break;
+		}
+		if (other !== undefined) at = i;
+	}
 	root.adoptedStyleSheets = [...adopted.slice(0, at), sheet, ...adopted.slice(at)];
 }
 
