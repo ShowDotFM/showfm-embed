@@ -99,6 +99,10 @@ const noHydration: Plugin = {
  * written for (SVELTE_CSS_SHA256). After an upgrade of Svelte that changes
  * it: read the new append_styles, keep this in step, then pin the new hash
  * (scripts/__tests__/svelte-styles.test.ts says the same before a build does).
+ *
+ * A file that has moved is not found here, so nothing is rewritten and this
+ * says nothing: the build then fails at booking-own-copies, which finds a
+ * copy of sheets.ts in a chunk. Look here first when it does.
  */
 const SVELTE_CSS = 'svelte/src/internal/client/dom/css.js';
 const SVELTE_CSS_SHA256 = 'eebebf9df494e15bc00acc60a3eba1fac003a2a7047e3cd769862de2eb1fcb36';
