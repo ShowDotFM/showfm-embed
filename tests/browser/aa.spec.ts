@@ -968,8 +968,8 @@ test('buttons slotted into an element of a shadow root that is in the flow are s
 });
 
 // ── A pointer's focus under the bar, and a script's ───────────────────
-// Only the keyboard's focus is scrolled for: the browser shows the ring and
-// the last thing the visitor did was a key. A text field shows its ring
+// A focus the browser shows a ring for is scrolled for, but never while a
+// pointer's press on the page is under way: a text field shows its ring
 // after a pointer's press too, and a press that moved the page would be
 // let go somewhere else.
 
@@ -1008,7 +1008,7 @@ async function lowField(page: Page, bar: { x: number; y: number; width: number }
 	);
 	return left + 20;
 }
-/** The visitor's last action is a key from here on, until a pointer is pressed. */
+/** A key before the press, as of a visitor who uses both: it changes nothing. */
 const aKey = (page: Page) => page.keyboard.press('Shift');
 const got = (target: Locator) => target.evaluate((element: HTMLElement) => element.dataset.got);
 
@@ -1178,6 +1178,290 @@ for (const [what, tag] of [
 		expect(await foot(page.locator('#second'))).toBeGreaterThan(bar.y);
 	});
 }
+
+// ── A press under way, and when it is over ────────────────────────────
+// The press is under way from the pointer's going down until the turn of
+// its click is over, so a field that a label or a click's listener gives
+// the focus is the pointer's too. After that, and when the page heard no
+// press at all, a focus with its ring is scrolled clear however it came.
+
+for (const key of ['Control', 'Shift', 'Alt']) {
+	test(`a pointer press with ${key} held, 3 pixels above the mini-player in a text field that runs under it, reaches the field and the page stays`, async ({
+		page,
+		browserName
+	}) => {
+		const bar = await withBar(page, browserName, '');
+		const x = await lowField(page, bar, 20);
+		await page.keyboard.down(key);
+		await page.mouse.move(x, bar.y - 3);
+		await page.mouse.down();
+		await settled(page);
+		await page.mouse.up();
+		await page.keyboard.up(key);
+		await expect(page.locator('#field')).toBeFocused();
+		expect(await got(page.locator('#field'))).toBe('mousedown mouseup click ');
+		expect(await got(page.locator('#send'))).toBe('');
+		expect(await scrolledTo(page)).toBe(0);
+	});
+}
+
+/**
+ * After the play button: a label clear of the bar, for a text field 30
+ * pixels tall that runs 20 pixels under it. Each records its clicks.
+ */
+async function labelled(page: Page, bar: { x: number; y: number; width: number }) {
+	const left = bar.x + bar.width / 2 - 100;
+	await page.evaluate(
+		([top, left]) => {
+			const label = document.createElement('label');
+			label.id = 'label';
+			label.htmlFor = 'named';
+			label.textContent = 'Your name';
+			label.style.cssText = `position:absolute;top:300px;left:${left}px;width:200px;height:30px`;
+			const field = document.createElement('input');
+			field.id = 'named';
+			field.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:200px;height:30px;margin:0;box-sizing:border-box`;
+			for (const element of [label, field]) {
+				element.dataset.got = '';
+				element.addEventListener('click', () => (element.dataset.got += 'click '));
+			}
+			document.querySelector('showfm-play')!.closest('p')!.after(label, field);
+		},
+		[bar.y + 20 - 30, left]
+	);
+	return left + 20;
+}
+
+test('a pointer press on the label of a text field that runs under the mini-player gives the field the focus and the page stays', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	const x = await labelled(page, bar);
+	await aKey(page);
+	await page.mouse.click(x, 315);
+	await expect(page.locator('#named')).toBeFocused();
+	await settled(page);
+	expect(await got(page.locator('#label'))).toBe('click ');
+	expect(await got(page.locator('#named'))).toBe('click ');
+	expect(await scrolledTo(page)).toBe(0);
+});
+
+test('the same press on the label while a held key repeats leaves the page where it is', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	const x = await labelled(page, bar);
+	await page.mouse.move(x, 315);
+	await page.mouse.down();
+	// A held key says itself again and again between the press and its release.
+	await page.keyboard.down('a');
+	await page.keyboard.down('a');
+	await page.keyboard.down('a');
+	await page.mouse.up();
+	await page.keyboard.up('a');
+	await expect(page.locator('#named')).toBeFocused();
+	await settled(page);
+	expect(await got(page.locator('#label'))).toBe('click ');
+	expect(await scrolledTo(page)).toBe(0);
+});
+
+test('a finger’s tap on the label of a text field that runs under the mini-player leaves the page where it is', async ({
+	browser,
+	browserName
+}) => {
+	const context = await browser.newContext({ hasTouch: true });
+	const page = await context.newPage();
+	const bar = await withBar(page, browserName, '');
+	const x = await labelled(page, bar);
+	await page.touchscreen.tap(x, 315);
+	await expect(page.locator('#named')).toBeFocused();
+	await settled(page);
+	expect(await got(page.locator('#label'))).toBe('click ');
+	expect(await scrolledTo(page)).toBe(0);
+	await context.close();
+});
+
+test('a finger dragged up a text field that runs under the mini-player scrolls the page as a finger does, and Tab then scrolls the field clear', async ({
+	browser,
+	browserName
+}) => {
+	test.skip(browserName !== 'chromium', 'a finger’s drag can be sent to Chromium alone');
+	const context = await browser.newContext({ hasTouch: true });
+	const page = await context.newPage();
+	const bar = await withBar(page, browserName, '');
+	const x = await lowField(page, bar, 20);
+	const client = await context.newCDPSession(page);
+	const finger = (y: number) => [{ x, y, id: 1 }];
+	await client.send('Input.dispatchTouchEvent', {
+		type: 'touchStart',
+		touchPoints: finger(bar.y - 3)
+	});
+	for (let step = 1; step <= 6; step++)
+		await client.send('Input.dispatchTouchEvent', {
+			type: 'touchMove',
+			touchPoints: finger(bar.y - 3 - step * 10)
+		});
+	await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await settled(page);
+	// The drag was a scroll: the field took no focus and nothing was pressed.
+	expect(await page.evaluate(() => document.body.dataset.pointer)).toBe('touch');
+	await expect(page.locator('#field')).not.toBeFocused();
+	expect(await got(page.locator('#field'))).toBe('');
+	expect(await got(page.locator('#send'))).toBe('');
+	// Back to the top, and to the field by the keyboard: the press is over.
+	await page.evaluate(() => scrollTo(0, 0));
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#field')).toBeFocused();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	await context.close();
+});
+
+test('Shift+Tab back to a text field that runs under the mini-player scrolls it clear', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	await lowField(page, bar, 20);
+	await page.locator('#send').evaluate((send) => {
+		// A link after the two, clear of the bar, to come back from.
+		const after = document.createElement('a');
+		after.id = 'after';
+		after.href = '#after';
+		after.textContent = 'After';
+		after.style.cssText = 'position:absolute;top:200px;left:20px';
+		send.after(after);
+		after.focus();
+	});
+	await page.keyboard.press('Shift+Tab');
+	await expect(page.locator('#send')).toBeFocused();
+	await page.keyboard.press('Shift+Tab');
+	await expect(page.locator('#field')).toBeFocused();
+	await settled(page);
+	expect(await foot(page.locator('#field'))).toBeLessThanOrEqual(bar.y);
+});
+
+test('Tab out of a frame the pointer went into scrolls the next stop clear of the mini-player', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	// A frame 40 pixels tall that runs 20 pixels under the bar, with a field
+	// in it, and a button of the page 2 pixels under the frame.
+	const left = bar.x + bar.width / 2 - 150;
+	await page.evaluate(
+		([top, left]) => {
+			const frame = document.createElement('iframe');
+			frame.id = 'frame';
+			frame.title = 'A form in a frame';
+			frame.srcdoc =
+				'<body style="margin:0"><input aria-label="In the frame" style="width:280px;height:30px;margin:0;box-sizing:border-box">';
+			frame.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:300px;height:40px;border:0`;
+			const send = document.createElement('button');
+			send.id = 'send';
+			send.textContent = 'Send';
+			send.style.cssText = `position:absolute;top:${top + 42}px;left:${left}px;width:300px;height:30px;margin:0`;
+			document.querySelector('showfm-play')!.closest('p')!.after(frame, send);
+		},
+		[bar.y + 20 - 40, left]
+	);
+	const inside = page.frameLocator('#frame').locator('input');
+	await expect(inside).toBeVisible();
+	// A pointer's press on the page, then one in the frame's field: the page
+	// hears nothing of the second, nor of the key that follows.
+	await page.mouse.click(20, 300);
+	await page.mouse.click(left + 20, bar.y - 12);
+	await expect(inside).toBeFocused();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(0);
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#send')).toBeFocused();
+	await settled(page);
+	expect(await foot(page.locator('#send'))).toBeLessThanOrEqual(bar.y);
+	expect(await scrolledTo(page)).toBeGreaterThan(0);
+});
+
+/**
+ * After the play button: a text field 30 pixels tall that runs 20 pixels
+ * under the bar, and a button clear of the bar whose listener for `on`
+ * gives the field the focus `after` milliseconds later.
+ */
+async function later(
+	page: Page,
+	bar: { x: number; y: number; width: number },
+	on: string,
+	after: number
+) {
+	const left = bar.x + bar.width / 2 - 100;
+	await page.evaluate(
+		([top, left, on, after]) => {
+			const button = document.createElement('button');
+			button.id = 'later';
+			button.textContent = 'Later';
+			button.style.cssText = `position:absolute;top:300px;left:${left}px;width:200px;height:30px;margin:0`;
+			const field = document.createElement('input');
+			field.id = 'then';
+			field.setAttribute('aria-label', 'Then');
+			field.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:200px;height:30px;margin:0;box-sizing:border-box`;
+			button.addEventListener(on, () => setTimeout(() => field.focus(), after));
+			document.querySelector('showfm-play')!.closest('p')!.after(button, field);
+		},
+		[bar.y + 20 - 30, left, on, after] as const
+	);
+	return [left + 20, 315] as const;
+}
+
+test('a text field under the mini-player that a script gives the focus on a timer, when the pointer’s press is long over, is scrolled clear', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	const [x, y] = await later(page, bar, 'click', 600);
+	await page.mouse.click(x, y);
+	await expect(page.locator('#then')).toBeFocused();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	expect(await foot(page.locator('#then'))).toBeLessThanOrEqual(bar.y);
+});
+
+for (const [after, moved, what] of [
+	[50, 0, 'is left where it is'],
+	[600, 28, 'is scrolled clear']
+] as const) {
+	test(`a text field under the mini-player that takes the focus ${after} ms after the release of a press that gets no click ${what}`, async ({
+		page,
+		browserName
+	}) => {
+		const bar = await withBar(page, browserName, '');
+		// The middle button: a press and a release, and no click.
+		const [x, y] = await later(page, bar, 'pointerup', after);
+		await page.mouse.click(x, y, { button: 'middle' });
+		await expect(page.locator('#then')).toBeFocused();
+		await settled(page);
+		expect(await scrolledTo(page)).toBe(moved);
+	});
+}
+
+test('Tab after the right button went down on the page, and before it is let go, scrolls the next stop clear of the mini-player', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	await lowField(page, bar, 20);
+	// The browser's own menu comes at the press here; the page may never hear the release.
+	await page.mouse.move(20, 300);
+	await page.mouse.down({ button: 'right' });
+	await settled(page);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#field')).toBeFocused();
+	await settled(page);
+	expect(await foot(page.locator('#field'))).toBeLessThanOrEqual(bar.y);
+	await page.mouse.up({ button: 'right' });
+});
 
 // ── The fall back markup, before the script loads or without it ───────
 for (const [name, title] of [

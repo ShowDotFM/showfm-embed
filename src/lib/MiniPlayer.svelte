@@ -381,29 +381,37 @@
 	// The bar and the pill are fixed over the foot of the window. While one
 	// is there the host, at the end of the body, is as tall as it stands
 	// from the window's foot, so the end of the page can be scrolled clear
-	// of it; and an element of the page that takes the keyboard's focus
-	// under it is scrolled clear (WCAG 2.4.11). Only the keyboard's focus:
-	// the browser shows the focus ring for it (:focus-visible) and the last
-	// thing the visitor did was a key. A pointer's press moves nothing, in
-	// a text field either, nor does a script's focus() after a pointer was
-	// last used. Only an element that fits in the room above the bar, so
-	// its top never leaves the window, and never one that is fixed or
-	// sticky or inside such an element (through slots and shadow roots),
-	// which a scroll does not move. The sheet is modal: nothing behind it
-	// holds the focus.
+	// of it; and an element of the page that takes the focus under it is
+	// scrolled clear (WCAG 2.4.11) when the browser shows a focus ring for
+	// it (:focus-visible), however the focus came. Never while a pointer's
+	// press on the page is under way, in a text field either: a page that
+	// moved under a press would be let go somewhere else. Only an element
+	// that fits in the room above the bar, so its top never leaves the
+	// window, and never one that is fixed or sticky or inside such an
+	// element (through slots and shadow roots), which a scroll does not
+	// move. The sheet is modal: nothing behind it holds the focus.
 	let surface = $state<HTMLElement | null>(null);
-	// Whether the last thing the visitor did was a key, not a pointer (a
-	// mouse, a pen or a finger: every browser that knows :focus-visible
-	// sends pointerdown for each).
-	let byKey = false;
+	// Whether a pointer's press on the page is under way (a mouse, a pen or
+	// a finger). It begins at pointerdown, and again at the mousedown a
+	// browser sends for a finger once the finger has left. It is over when
+	// the turn of its click is: by then a label has given its field the
+	// focus and a click's listener has called focus(), which are the
+	// pointer's too. pointercancel (a drag, a finger's scroll) and
+	// contextmenu get no click and end it with their turn; a release ends
+	// it 300 ms later if nothing else has.
+	let pressing = false;
 	$effect(() => {
-		const key = () => (byKey = true);
-		const pointer = () => (byKey = false);
-		addEventListener('keydown', key, true);
-		addEventListener('pointerdown', pointer, true);
+		let over: ReturnType<typeof setTimeout> | undefined;
+		const types = 'pointerdown mousedown pointerup mouseup pointercancel contextmenu click';
+		const press = ({ type }: Event) => {
+			clearTimeout(over);
+			if (/down/.test(type)) pressing = true;
+			else over = setTimeout(() => (pressing = false), /up/.test(type) ? 300 : 0);
+		};
+		for (const type of types.split(' ')) addEventListener(type, press, true);
 		return () => {
-			removeEventListener('keydown', key, true);
-			removeEventListener('pointerdown', pointer, true);
+			clearTimeout(over);
+			for (const type of types.split(' ')) removeEventListener(type, press, true);
 		};
 	});
 	$effect(() => {
@@ -418,7 +426,7 @@
 		observer?.observe(bar);
 		const clear = (event: FocusEvent) => {
 			const target = event.composedPath()[0];
-			if (!byKey || !(target instanceof Element) || bar.contains(target)) return;
+			if (pressing || !(target instanceof Element) || bar.contains(target)) return;
 			try {
 				if (!target.matches(':focus-visible')) return;
 			} catch {
