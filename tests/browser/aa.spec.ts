@@ -1633,18 +1633,25 @@ test('Tab out of a frame the pointer went into scrolls the next stop clear of th
 	// in it, and a button of the page 2 pixels under the frame.
 	const left = bar.x + bar.width / 2 - 150;
 	await page.evaluate(
-		([top, left]) => {
+		async ([top, left]) => {
 			const frame = document.createElement('iframe');
 			frame.id = 'frame';
 			frame.title = 'A form in a frame';
-			frame.srcdoc =
-				'<body style="margin:0"><input aria-label="In the frame" style="width:280px;height:30px;margin:0;box-sizing:border-box">';
+			frame.srcdoc = '<body><input aria-label="In the frame">';
 			frame.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:300px;height:40px;border:0`;
 			const send = document.createElement('button');
 			send.id = 'send';
 			send.textContent = 'Send';
 			send.style.cssText = `position:absolute;top:${top + 42}px;left:${left}px;width:300px;height:30px;margin:0`;
 			document.querySelector('showfm-play')!.closest('p')!.after(frame, send);
+			// The frame's own styles are set as properties, which no policy
+			// refuses: a frame made from `srcdoc` keeps the policy of its page.
+			let field: HTMLInputElement | null | undefined;
+			while (!(field = frame.contentDocument?.querySelector('input'))) {
+				await new Promise(requestAnimationFrame);
+			}
+			frame.contentDocument!.body.style.margin = '0';
+			field.style.cssText = 'width:280px;height:30px;margin:0;box-sizing:border-box';
 		},
 		[bar.y + 20 - 40, left]
 	);
