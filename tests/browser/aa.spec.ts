@@ -206,6 +206,35 @@ for (const size of ['standard', 'compact'] as const) {
 }
 
 // ── The player that could not load, with the page's own link ──────────
+/**
+ * How the sentence of a player that could not load is set: how wide its
+ * words are on one line in the font the page draws with, how tall a line
+ * is, and how many lines it takes.
+ */
+const sentence = (message: Locator) =>
+	message.evaluate((element) => {
+		const style = getComputedStyle(element);
+		const pen = document.createElement('canvas').getContext('2d')!;
+		pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+		const line = parseFloat(style.lineHeight);
+		return {
+			wide: pen.measureText(element.textContent!.trim()).width,
+			line,
+			lines: Math.round(element.getBoundingClientRect().height / line)
+		};
+	});
+/**
+ * The compact card that could not load, 288 pixels wide, has 258 for its
+ * sentence. In a font as narrow as Noto Sans (the sans-serif of the machine
+ * this suite is written on) the sentence takes one line, and the card is no
+ * taller than the 101 pixels a page keeps for a compact player. In a wider
+ * font, such as DejaVu Sans (the sans-serif of GitHub's runners), it takes
+ * a second line and the card is taller by that line: no height holds the
+ * sentence in every font, and the text is not made smaller for it.
+ */
+const COMPACT_ROOM = 258;
+const COMPACT_HEIGHT = 101;
+
 for (const size of ['standard', 'compact'] as const) {
 	test(`the ${size} player that could not load: its link and its credit are 24 pixels tall`, async ({
 		page
@@ -219,12 +248,20 @@ for (const size of ['standard', 'compact'] as const) {
 			(await page.getByRole('link', { name: 'Listen on show.fm' }).boundingBox())!,
 			(await host.getByRole('link', { name: /Powered by/ }).boundingBox())!
 		];
-		for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(24);
+		// (Firefox gives a box of 24 as 23.999996 in some fonts.)
+		for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(24 - 0.01);
 		// One under the other, not over it.
 		expect(boxes[1].y).toBeGreaterThanOrEqual(boxes[0].y + boxes[0].height - 0.5);
-		// The card is no taller than the height a page keeps for it.
+		// The card is no taller than the height a page keeps for it, and by
+		// the sentence's second line where the font needs one.
 		const card = (await host.boundingBox())!;
-		expect(card.height).toBeLessThanOrEqual(size === 'compact' ? 101 : 291);
+		const { line, lines } = await sentence(
+			host.getByText('This episode can’t be played right now.')
+		);
+		expect(card.height).toBeLessThanOrEqual(
+			size === 'compact' ? COMPACT_HEIGHT + (lines - 1) * line : 291
+		);
+		expect(await noSidewaysScroll(page)).toBe(true);
 		await expectNoAxeViolations(page);
 	});
 }
@@ -251,7 +288,7 @@ for (const size of ['standard', 'compact'] as const) {
 		// A space of 11 pixel type: about 3 pixels in every font the suite runs.
 		expect(gap).toBeGreaterThanOrEqual(2);
 		expect(gap).toBeLessThanOrEqual(5);
-		expect((await credit.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+		expect((await credit.boundingBox())!.height).toBeGreaterThanOrEqual(24 - 0.01);
 	});
 }
 
@@ -280,9 +317,15 @@ for (const size of ['standard', 'compact'] as const) {
 		await expect(message).toBeVisible();
 		expect(await uncut(message)).toBe(true);
 		// The card keeps the height a page keeps for it: the standard one has
-		// room for the second line, the compact one shows the sentence on one.
-		expect((await host.boundingBox())!.height).toBeLessThanOrEqual(size === 'compact' ? 101 : 252);
-		if (size === 'compact') expect((await message.boundingBox())!.height).toBeLessThan(25);
+		// room for the second line; the compact one shows the sentence on one
+		// line in a font in which it fits there, and is taller by a second
+		// line in a wider font.
+		const { wide, line, lines } = await sentence(message);
+		if (size === 'compact' && wide <= COMPACT_ROOM) expect(lines).toBe(1);
+		expect(lines).toBeLessThanOrEqual(2);
+		expect((await host.boundingBox())!.height).toBeLessThanOrEqual(
+			size === 'compact' ? COMPACT_HEIGHT + (lines - 1) * line : 252
+		);
 		expect(await noSidewaysScroll(page)).toBe(true);
 		// The spacing of WCAG 1.4.12: the visitor's own text wins over the height.
 		await host.evaluate((element) => {
