@@ -117,7 +117,10 @@ const DRAWN = [
  *
  * A transition in flight (the booking card's width, a button's colour)
  * would be read part of the way, so the page is read until two readings
- * 150ms apart are the same.
+ * 150ms apart are the same. A transition that still waits for its first
+ * frame reads as its start for as long as no frame comes, and two readings
+ * could be the same there: so each reading first waits for the transitions
+ * under way to end, for two seconds at most.
  */
 export async function drawn(page: Page, except = 'style'): Promise<string[]> {
 	let last = await read(page, except);
@@ -135,6 +138,19 @@ const read = (page: Page, except: string) =>
 		async ([properties, except]) => {
 			// A font that arrives later would change a size between two readings.
 			await document.fonts.ready;
+			const roots: (Document | ShadowRoot)[] = [document];
+			for (const root of roots)
+				for (const element of root.querySelectorAll('*'))
+					if (element.shadowRoot) roots.push(element.shadowRoot);
+			await Promise.race([
+				Promise.all(
+					roots
+						.flatMap((root) => root.getAnimations())
+						.filter((animation) => animation instanceof CSSTransition)
+						.map((animation) => animation.finished.catch(() => {}))
+				),
+				new Promise((done) => setTimeout(done, 2000))
+			]);
 			const lines: string[] = [];
 			const walk = (root: ParentNode, path: string) => {
 				let index = 0;
