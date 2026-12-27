@@ -14,7 +14,7 @@
 	{
 		"name": "dist/cdn/chunks/play-*.js (the play button and the page's mini-player with its transcript toggle, loaded by v1.js when a <showfm-play> or a mini-player appears, gzipped)",
 		"path": "dist/cdn/chunks/play-*.js",
-		"limit": "11.1 KB",
+		"limit": "11.05 KB",
 		"gzip": true
 	},
 	{

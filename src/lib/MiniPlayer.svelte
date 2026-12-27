@@ -387,9 +387,13 @@
 	// press on the page is under way, in a text field either: a page that
 	// moved under a press would be let go somewhere else. Only an element
 	// that fits in the room above the bar, so its top never leaves the
-	// window, and never one that is fixed or sticky or inside such an
-	// element (through slots and shadow roots), which a scroll does not
-	// move. The sheet is modal: nothing behind it holds the focus.
+	// window. One that something fixed or stuck holds in its place is left
+	// alone: a scroll does not move it. The tree is not asked what holds
+	// it, since a closed shadow root does not say: the page is moved and,
+	// if the element has not gone up the window with it, put back in the
+	// same turn, before the browser draws. Both moves are made at once,
+	// also on a page that scrolls smoothly. The sheet is modal: nothing
+	// behind it holds the focus.
 	let surface = $state<HTMLElement | null>(null);
 	// Whether a pointer's press on the page is under way (a mouse, a pen or
 	// a finger). It begins at pointerdown, and again at the mousedown a
@@ -443,15 +447,10 @@
 				box.top < by
 			)
 				return;
-			// Up the tree as it is drawn: a slotted element is inside its slot.
-			for (
-				let node: Element | null = target;
-				node;
-				node =
-					node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
-			)
-				if (/fixed|sticky/.test(getComputedStyle(node).position)) return;
-			scrollBy(0, by);
+			const from = scrollY;
+			scrollBy({ top: by, behavior: 'instant' });
+			if (target.getBoundingClientRect().bottom > box.bottom - 1)
+				scrollTo({ top: from, behavior: 'instant' });
 		};
 		document.addEventListener('focusin', clear);
 		return () => {

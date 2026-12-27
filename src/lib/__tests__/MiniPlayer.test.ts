@@ -254,13 +254,36 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		const hears = (...types: string[]) => {
 			for (const type of types) document.body.dispatchEvent(new Event(type, { bubbles: true }));
 		};
-		/** The bar from 620 to the window's foot at 700, and what the page was scrolled by. */
+		/** How far down the page the window is, as `scrollBy` and `scrollTo` leave it. */
+		let page = { y: 0, end: Infinity };
+		/**
+		 * The bar from 620 to the window's foot at 700. `scrolled` hears what the
+		 * page was scrolled by, `back` where it was put back to, `instant` each
+		 * call's `behavior`. The page moves, and with it every element that
+		 * nothing holds.
+		 */
 		const under = async () => {
 			const opened = await open();
+			page = { y: 0, end: Infinity };
 			const scrolled = vi.fn();
-			vi.stubGlobal('scrollBy', scrolled);
+			const back = vi.fn();
+			const instant: unknown[] = [];
+			vi.stubGlobal('scrollY', 0);
+			Object.defineProperty(globalThis, 'scrollY', { get: () => page.y, configurable: true });
+			vi.stubGlobal('scrollBy', (...to: [ScrollToOptions] | [number, number]) => {
+				const top = typeof to[0] === 'object' ? to[0].top! : to[1]!;
+				instant.push(typeof to[0] === 'object' ? to[0].behavior : undefined);
+				const from = page.y;
+				page.y = Math.min(page.end, page.y + top);
+				scrolled(0, top, page.y - from);
+			});
+			vi.stubGlobal('scrollTo', (to: ScrollToOptions) => {
+				instant.push(to.behavior);
+				page.y = to.top!;
+				back(to.top);
+			});
 			opened.section()!.getBoundingClientRect = () => box(620, 700);
-			return { ...opened, scrolled };
+			return { ...opened, scrolled, back, instant };
 		};
 		afterEach(() => {
 			vi.useRealTimers();
@@ -278,20 +301,33 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			};
 			return element;
 		};
+		/**
+		 * Gives `element` its box at `top` to `bottom` of the page as it lies
+		 * before any scroll. It goes up the window as the page is scrolled,
+		 * unless something fixed or stuck holds it (`held`).
+		 */
+		const placed = <T extends Element>(
+			element: T,
+			top: number,
+			bottom: number,
+			held = false
+		): T => {
+			element.getBoundingClientRect = () =>
+				held ? box(top, bottom) : box(top - page.y, bottom - page.y);
+			return broughtBy(element, true);
+		};
 		/** A text field of the page under the bar: a browser shows its ring after a pointer's press too. */
 		const field = () => {
 			const element = document.createElement('input');
-			element.getBoundingClientRect = () => box(640, 660);
 			document.body.append(element);
-			return broughtBy(element, true);
+			return placed(element, 640, 660);
 		};
 		/** A link of the page with its box at `top` to `bottom`, inside `parent`, with its focus ring. */
-		const link = (top: number, bottom: number, parent: Element = document.body) => {
+		const link = (top: number, bottom: number, parent: Element = document.body, held = false) => {
 			const element = document.createElement('a');
 			element.href = '#';
-			element.getBoundingClientRect = () => box(top, bottom);
 			parent.append(element);
-			return broughtBy(element, true);
+			return placed(element, top, bottom, held);
 		};
 
 		it('is scrolled clear of the bar when the keyboard brought the focus, and the bar’s own controls are left be', async () => {
@@ -299,7 +335,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			// Its foot is under the bar's head.
 			const low = link(640, 660);
 			low.focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 			// One that is clear of it: nothing moves.
 			scrolled.mockClear();
 			link(500, 520).focus();
@@ -330,7 +366,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			// The turn is over, and so is the press: a focus that comes now is scrolled clear.
 			vi.advanceTimersByTime(0);
 			field().focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 		});
 
 		it('is left where it is for 300 ms after a release that no click follows', async () => {
@@ -342,7 +378,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			expect(scrolled).not.toHaveBeenCalled();
 			vi.advanceTimersByTime(1);
 			field().focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 		});
 
 		it('is left where it is at the mousedown a browser sends for a finger after the finger has left', async () => {
@@ -357,7 +393,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			expect(scrolled).not.toHaveBeenCalled();
 			vi.advanceTimersByTime(0);
 			field().focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 		});
 
 		it.each(['pointercancel', 'contextmenu'])(
@@ -370,7 +406,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 				expect(scrolled).not.toHaveBeenCalled();
 				vi.advanceTimersByTime(0);
 				field().focus();
-				expect(scrolled).toHaveBeenCalledWith(0, 48);
+				expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 			}
 		);
 
@@ -391,7 +427,7 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			// Enter on a button sends a click and no pointer.
 			hears('click');
 			field().focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 		});
 
 		it('is left where it is in a browser that does not know :focus-visible', async () => {
@@ -411,82 +447,72 @@ describe('collapse, expand and close (focus goes with them)', () => {
 			expect(scrolled).not.toHaveBeenCalled();
 			// The tallest that still fits ends with its top at the window's own.
 			link(48, 660).focus();
-			expect(scrolled).toHaveBeenCalledWith(0, 48);
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
 		});
 
-		it.each(['fixed', 'sticky'])(
-			'is left where it is when it is %s, or inside an element that is',
-			async (position) => {
-				const { scrolled } = await under();
-				const own = link(640, 660);
-				own.style.position = position;
-				own.focus();
-				const foot = document.createElement('div');
-				foot.style.position = position;
-				const group = document.createElement('p');
-				foot.append(group);
-				document.body.append(foot);
-				link(640, 660, group).focus();
-				// Inside a shadow root inside it, too.
-				const inner = document.createElement('div');
-				group.append(inner);
-				const shadow = inner.attachShadow({ mode: 'open' });
-				const deep = document.createElement('button');
-				deep.getBoundingClientRect = () => box(640, 660);
-				shadow.append(deep);
-				broughtBy(deep, true).focus();
-				expect(scrolled).not.toHaveBeenCalled();
-				// The same three with nothing fixed or sticky about them are scrolled.
-				own.style.position = foot.style.position = '';
-				for (const element of [own, group.querySelector('a')!, deep]) {
-					scrolled.mockClear();
-					element.blur();
-					element.focus();
-					expect(scrolled).toHaveBeenCalledWith(0, 48);
-				}
+		it('is put back where it was, in the same turn, when something fixed or stuck holds it: in the page, in a shadow root, or slotted into a closed one', async () => {
+			const { scrolled, back } = await under();
+			// The tree does not say what holds each of these: nothing in it is styled.
+			const own = link(640, 660, document.body, true);
+			const inner = document.createElement('div');
+			document.body.append(inner);
+			const deep = placed(document.createElement('button'), 640, 660, true);
+			inner.attachShadow({ mode: 'open' }).append(deep);
+			const panel = document.createElement('div');
+			panel.attachShadow({ mode: 'closed' }).append(document.createElement('slot'));
+			document.body.append(panel);
+			const slotted = link(640, 660, panel, true);
+			expect(slotted.assignedSlot).toBeNull();
+			for (const element of [own, deep, slotted]) {
+				scrolled.mockClear();
+				back.mockClear();
+				element.focus();
+				// The page was moved to see whether the element goes with it, and put back.
+				expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+				expect(back).toHaveBeenCalledWith(0);
+				expect(page.y).toBe(0);
 			}
-		);
+			// From further down the page it goes back to where it was, not to the top.
+			page.y = 300;
+			own.blur();
+			own.focus();
+			expect(back).toHaveBeenLastCalledWith(300);
+			expect(page.y).toBe(300);
+		});
 
-		it.each(['fixed', 'sticky'])(
-			'is left where it is when it is slotted into a %s element of a shadow root, one slot up or two',
-			async (position) => {
-				const { scrolled } = await under();
-				/** A component whose shadow root wraps its one slot in `inner`. */
-				const component = (inner: (slot: HTMLSlotElement) => Node) => {
-					const host = document.createElement('div');
-					host.attachShadow({ mode: 'open' }).append(inner(document.createElement('slot')));
-					return host;
-				};
-				const wrapped = (slot: HTMLSlotElement) => {
-					const wrapper = document.createElement('div');
-					wrapper.style.position = position;
-					wrapper.append(slot);
-					return wrapper;
-				};
-				// The page's link, slotted into the wrapper.
-				const panel = component(wrapped);
-				document.body.append(panel);
-				link(640, 660, panel).focus();
-				// Two slots up: a component whose slot is itself slotted into the panel.
-				const outer = component((slot) => {
-					const inside = component(wrapped);
-					inside.append(slot);
-					return inside;
-				});
-				document.body.append(outer);
-				link(640, 660, outer).focus();
-				expect(scrolled).not.toHaveBeenCalled();
-				// Slotted into a wrapper that is neither, it is scrolled clear.
-				const plain = component((slot) => {
-					const wrapper = document.createElement('div');
-					wrapper.append(slot);
-					return wrapper;
-				});
-				document.body.append(plain);
-				link(640, 660, plain).focus();
-				expect(scrolled).toHaveBeenCalledWith(0, 48);
-			}
-		);
+		it('stays scrolled when the element went up the window with the page, in a shadow root and in a slot too', async () => {
+			const { scrolled, back } = await under();
+			const inner = document.createElement('div');
+			document.body.append(inner);
+			const deep = placed(document.createElement('button'), 640, 660);
+			inner.attachShadow({ mode: 'open' }).append(deep);
+			deep.focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+			expect(page.y).toBe(48);
+			const panel = document.createElement('div');
+			panel.attachShadow({ mode: 'closed' }).append(document.createElement('slot'));
+			document.body.append(panel);
+			link(700, 720, panel).focus();
+			expect(page.y).toBe(108);
+			expect(back).not.toHaveBeenCalled();
+		});
+
+		it('stays scrolled as far as the page went when its end came first', async () => {
+			const { scrolled, back } = await under();
+			page.end = 20;
+			link(640, 660).focus();
+			// Asked for 48, moved 20: the element went up with it.
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 20);
+			expect(back).not.toHaveBeenCalled();
+			expect(page.y).toBe(20);
+		});
+
+		it('moves the page at once, there and back, whatever the page’s own scroll behaviour is', async () => {
+			const { instant } = await under();
+			link(640, 660).focus();
+			link(640, 660, document.body, true).focus();
+			expect(instant).toEqual(['instant', 'instant', 'instant']);
+		});
 
 		it('is left where it is while the phone sheet is open, which keeps no room either', async () => {
 			viewport({ phone: true });

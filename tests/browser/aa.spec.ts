@@ -727,8 +727,11 @@ for (const [name, width, height] of [
 // The bar scrolls a short element clear when the keyboard brings the focus
 // under it (the test above). Everything here it must not move.
 
-/** A page with a play button first, then `body`; the bar opened by a press. Returns the bar's box. */
-async function withBar(page: Page, browserName: string, body: string) {
+/**
+ * A page with a play button first, then `body`; the bar opened by a press.
+ * `head` goes in the page's head. Returns the bar's box.
+ */
+async function withBar(page: Page, browserName: string, body: string, head = '') {
 	await page.setViewportSize({ width: 1100, height: 700 });
 	// Headless Firefox plays only a muted stream (see the test above).
 	if (browserName === 'firefox') {
@@ -741,7 +744,7 @@ async function withBar(page: Page, browserName: string, body: string) {
 		});
 	}
 	const filler = '<p>Words of the page.</p>'.repeat(40);
-	await serveList(page, `<p>${play()}</p>${body}${filler}`, {}, { width: 1068 });
+	await serveList(page, `<p>${play()}</p>${body}${filler}`, {}, { width: 1068, head });
 	await page.waitForFunction(
 		() => !!document.querySelector('showfm-play')?.shadowRoot?.querySelector('[data-play]')
 	);
@@ -875,18 +878,33 @@ test('a focusable region taller than the window keeps its top in view when Tab r
 /**
  * A component after the play button, so Tab reaches its three buttons next:
  * they are the page's, slotted into the component's shadow root, where an
- * element styled `wrapper` is round the slot (after `before`). With `deep`
- * 2 the slot they are given is itself slotted into that component.
+ * element styled `wrapper` is round the slot (after one styled `before`).
+ * With `deep` 2 the slot they are given is itself slotted into that
+ * component. With `closed` the root is a closed one, which tells the page
+ * nothing of what is in it. The styles are set by script.
  */
 async function slotted(
 	page: Page,
-	{ wrapper, before = '', deep = 1 }: { wrapper: string; before?: string; deep?: number }
+	{
+		wrapper,
+		before = '',
+		deep = 1,
+		closed = false
+	}: { wrapper: string; before?: string; deep?: number; closed?: boolean }
 ) {
 	await page.evaluate(
-		([wrapper, before, deep]) => {
+		([wrapper, before, deep, closed]) => {
 			const panel = document.createElement('div');
-			panel.attachShadow({ mode: 'open' }).innerHTML =
-				`${before}<div style="${wrapper}"><slot></slot></div>`;
+			const root = panel.attachShadow({ mode: closed ? 'closed' : 'open' });
+			const round = document.createElement('div');
+			round.style.cssText = wrapper;
+			round.append(document.createElement('slot'));
+			root.append(round);
+			if (before) {
+				const space = document.createElement('div');
+				space.style.cssText = before;
+				round.before(space);
+			}
 			let host = panel;
 			if (deep === 2) {
 				host = document.createElement('div');
@@ -899,7 +917,7 @@ async function slotted(
 				'<button id="one">One</button> <button id="two">Two</button> <button id="three">Three</button>';
 			document.querySelector('showfm-play')!.closest('p')!.after(host);
 		},
-		[wrapper, before, deep] as const
+		[wrapper, before, deep, closed] as const
 	);
 }
 const foot = (target: Locator) =>
@@ -918,7 +936,19 @@ for (const [name, component] of [
 		'a sticky element of a shadow root that is stuck to the window’s foot',
 		{
 			wrapper: 'position:sticky;bottom:0;padding:8px',
-			before: '<div style="height:2000px"></div>'
+			before: 'height:2000px'
+		}
+	],
+	[
+		'a fixed element of a closed shadow root',
+		{ wrapper: 'position:fixed;left:0;right:0;bottom:0;padding:8px', closed: true }
+	],
+	[
+		'a sticky element of a closed shadow root that is stuck to the window’s foot',
+		{
+			wrapper: 'position:sticky;bottom:0;padding:8px',
+			before: 'height:2000px',
+			closed: true
 		}
 	]
 ] as const) {
@@ -940,31 +970,115 @@ for (const [name, component] of [
 	});
 }
 
-test('buttons slotted into an element of a shadow root that is in the flow are scrolled clear of the mini-player', async ({
+for (const closed of [false, true]) {
+	test(`buttons slotted into an element of ${closed ? 'a closed' : 'a'} shadow root that is in the flow are scrolled clear of the mini-player`, async ({
+		page,
+		browserName
+	}) => {
+		const bar = await withBar(page, browserName, '');
+		await slotted(page, { wrapper: 'padding:8px', closed });
+		// Down the page until their foot is 20 pixels under the bar's head.
+		await page.locator('#component').evaluate((component, head) => {
+			const low = component.querySelector('button')!.getBoundingClientRect().bottom;
+			component.style.paddingTop = `${head + 20 - low}px`;
+		}, bar.y);
+		expect(await foot(page.locator('#one'))).toBeCloseTo(bar.y + 20, 0);
+		await page.locator('showfm-play [data-play]').focus();
+		await page.keyboard.press('Tab');
+		await expect(page.locator('#one')).toBeFocused();
+		await settled(page);
+		expect(await scrolledTo(page)).toBe(28);
+		// The other two are clear with it.
+		for (const id of ['two', 'three']) {
+			await page.keyboard.press('Tab');
+			await expect(page.locator(`#${id}`)).toBeFocused();
+			await settled(page);
+			expect(await foot(page.locator(`#${id}`)), id).toBeLessThanOrEqual(bar.y);
+			expect(await scrolledTo(page), id).toBe(28);
+		}
+	});
+}
+
+// ── A page that scrolls smoothly ──────────────────────────────────────
+// The page is moved to see whether the element goes up the window with it,
+// and put back if something holds it. Both at once: never a glide there
+// and back, and the element clear of the bar as soon as it has the focus.
+const SMOOTH = '<style>html{scroll-behavior:smooth}</style>';
+/** Records where the page is at every frame and at every `scroll` it hears, from now on. */
+const watched = (page: Page) =>
+	page.evaluate(() => {
+		const seen = { frames: [] as number[], scrolls: [] as number[] };
+		(window as unknown as { seen: typeof seen }).seen = seen;
+		addEventListener('scroll', () => seen.scrolls.push(scrollY));
+		const frame = () => {
+			seen.frames.push(scrollY);
+			requestAnimationFrame(frame);
+		};
+		requestAnimationFrame(frame);
+	});
+const seen = (page: Page) =>
+	page.evaluate(
+		() => (window as unknown as { seen: { frames: number[]; scrolls: number[] } }).seen
+	);
+
+test('on a page that scrolls smoothly, buttons that a fixed element of a closed shadow root holds are never seen to move as Tab goes through them', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '', SMOOTH);
+	await slotted(page, {
+		wrapper: 'position:fixed;left:0;right:0;bottom:0;padding:8px',
+		closed: true
+	});
+	await watched(page);
+	await page.locator('showfm-play [data-play]').focus();
+	for (const id of ['one', 'two', 'three']) {
+		await page.keyboard.press('Tab');
+		await expect(page.locator(`#${id}`)).toBeFocused();
+		await page.waitForTimeout(600);
+		expect(await foot(page.locator(`#${id}`)), id).toBeGreaterThan(bar.y);
+	}
+	const { frames, scrolls } = await seen(page);
+	expect(frames.length).toBeGreaterThan(10);
+	// No frame was drawn with the page anywhere but where it was.
+	expect(Math.max(...frames)).toBe(0);
+	// The page's own listener hears one scroll for each stop, and each
+	// reports the place the page was in and is in.
+	expect(scrolls).toEqual([0, 0, 0]);
+});
+
+test('on a page that scrolls smoothly, a text field that runs under the mini-player is clear of it as soon as Tab brings the focus', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '', SMOOTH);
+	await lowField(page, bar, 20);
+	// Where the page is when the focus has come: heard after the mini-player has.
+	await page.evaluate(() =>
+		addEventListener('focusin', () => (document.body.dataset.at = String(scrollY)))
+	);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#field')).toBeFocused();
+	expect(await page.evaluate(() => document.body.dataset.at)).toBe('28');
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	expect(await foot(page.locator('#field'))).toBeLessThanOrEqual(bar.y);
+});
+
+test('the page’s own scroll listener hears one move, to the new place, when a text field is scrolled clear of the mini-player', async ({
 	page,
 	browserName
 }) => {
 	const bar = await withBar(page, browserName, '');
-	await slotted(page, { wrapper: 'padding:8px' });
-	// Down the page until their foot is 20 pixels under the bar's head.
-	await page.locator('#component').evaluate((component, head) => {
-		const low = component.querySelector('button')!.getBoundingClientRect().bottom;
-		component.style.paddingTop = `${head + 20 - low}px`;
-	}, bar.y);
-	expect(await foot(page.locator('#one'))).toBeCloseTo(bar.y + 20, 0);
+	await lowField(page, bar, 20);
+	await watched(page);
 	await page.locator('showfm-play [data-play]').focus();
 	await page.keyboard.press('Tab');
-	await expect(page.locator('#one')).toBeFocused();
+	await expect(page.locator('#field')).toBeFocused();
 	await settled(page);
-	expect(await scrolledTo(page)).toBe(28);
-	// The other two are clear with it.
-	for (const id of ['two', 'three']) {
-		await page.keyboard.press('Tab');
-		await expect(page.locator(`#${id}`)).toBeFocused();
-		await settled(page);
-		expect(await foot(page.locator(`#${id}`)), id).toBeLessThanOrEqual(bar.y);
-		expect(await scrolledTo(page), id).toBe(28);
-	}
+	const { scrolls } = await seen(page);
+	expect(scrolls).toEqual([28]);
 });
 
 // ── A pointer's focus under the bar, and a script's ───────────────────
