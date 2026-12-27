@@ -1676,6 +1676,20 @@
 			width: 36px;
 		}
 	}
+	/* A player as narrow as a 320 pixel window keeps its whole row inside
+	   the card, in a wide font and at a speed such as 1.25× too: the row
+	   tightens the same way, and the speed button gives up some padding. */
+	@container (max-width: 270px) {
+		.transport {
+			gap: 4px;
+		}
+		.transport .transport-btn {
+			width: 36px;
+		}
+		.transport .rate-btn {
+			padding: 0 6px;
+		}
+	}
 
 	/* The reader's dialog is styled by reader.css, which the transcript's
 	   chunk adds when it opens the reader: v1.js does not carry it. */

@@ -205,6 +205,26 @@ for (const size of ['standard', 'compact'] as const) {
 	});
 }
 
+test('the standard player keeps Mute inside its card in a 320 window at every speed', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await serveList(page, player('size="standard"'), {}, { width: 288 });
+	const host = page.locator('showfm-player');
+	const speed = host.getByRole('button', { name: /^Playback speed/ });
+	const card = (await host.locator('[part="container"]').boundingBox())!;
+	const seen: string[] = [];
+	// Every speed in turn, round to the first: a wider number widens its button.
+	do {
+		seen.push((await speed.textContent())!.trim());
+		const mute = (await host.getByRole('button', { name: 'Mute' }).boundingBox())!;
+		expect(mute.x + mute.width, seen.at(-1)).toBeLessThanOrEqual(card.x + card.width + 0.5);
+		await speed.click();
+	} while ((await speed.textContent())!.trim() !== seen[0]);
+	expect(seen).toContain('1.25×');
+	expect(await noSidewaysScroll(page)).toBe(true);
+});
+
 // ── The player that could not load, with the page's own link ──────────
 /**
  * How the sentence of a player that could not load is set: how wide its
