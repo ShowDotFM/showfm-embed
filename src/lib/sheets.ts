@@ -16,6 +16,11 @@
  * stage and the reader's frame are in the player's tree before the player's
  * own styles, so theirs are lower.)
  *
+ * A constructed sheet serves the document it was made in and no other, and
+ * a shadow root that moves to another document loses the sheets it adopted.
+ * So a sheet is made in the document of the root that asks, and an element
+ * that has moved is given its CSS again there (`restyle`).
+ *
  * In an app's own build of the Svelte source a component stands in the app's
  * tree: the page, or a shadow root the app made. CSS that goes in that tree
  * is a <style> element first, because adopted there it would come after
@@ -38,32 +43,47 @@ const page = typeof document === 'undefined' ? null : document;
 // Read while the classic script is current: later there is none.
 const script = page?.currentScript as HTMLScriptElement | null | undefined;
 const constructed = !!page && 'adoptedStyleSheets' in page;
-const sheets = new Map<string, Ordered>();
-// For each root that adopted CSS after a refusal: how many components need each sheet.
-const needed = new WeakMap<Node, Map<Ordered, number>>();
+type Root = Document | ShadowRoot;
+// The sheets of each document, by their CSS.
+const sheets = new WeakMap<Document, Map<string, Ordered>>();
+// The CSS each root of the package's own was given, with its order.
+const given = new WeakMap<Node, Map<string, number>>();
+// For each root that adopted CSS after a refusal: how many components need each piece.
+const needed = new WeakMap<Node, Map<string, number>>();
 
-/** The one sheet for `css`, made on first use. */
-function sheetFor(css: string, order: number): Ordered {
-	let sheet = sheets.get(css);
-	if (!sheet) {
-		sheets.set(css, (sheet = new CSSStyleSheet()));
+/** The sheet for `css` in the document `root` is in, made on first use unless `only` one that is there is asked for. */
+function sheetFor(root: Root, css: string, order: number, only?: boolean): Ordered | undefined {
+	const owner = root.ownerDocument ?? (root as Document);
+	let made = sheets.get(owner);
+	if (!made) sheets.set(owner, (made = new Map()));
+	let sheet = made.get(css);
+	// A document with no window draws nothing.
+	if (!sheet && !only && owner.defaultView) {
+		made.set(css, (sheet = new owner.defaultView.CSSStyleSheet()));
 		sheet.replaceSync(css);
 		sheet.o = order;
 	}
 	return sheet;
 }
 
-/** Has `root` adopt `sheet`, after every sheet that is not of a higher order (the list is kept in order). */
-function adopt(root: ShadowRoot, sheet: Ordered, order: number): void {
+/** Has `root` adopt `css`, after every sheet that is not of a higher order (the list is kept in order). */
+function adopt(root: Root, css: string, order: number): void {
+	const sheet = sheetFor(root, css, order);
 	const adopted: Ordered[] = root.adoptedStyleSheets;
-	if (adopted.includes(sheet)) return;
+	if (!sheet || adopted.includes(sheet)) return;
 	const at = adopted.filter((other) => !(other.o! > order)).length;
 	root.adoptedStyleSheets = [...adopted.slice(0, at), sheet, ...adopted.slice(at)];
 }
 
-/** Takes `sheet` out of the sheets `root` adopts. */
-function drop(root: ShadowRoot, sheet: Ordered): void {
+/** Takes `css` out of the sheets `root` adopts. */
+function drop(root: Root, css: string): void {
+	const sheet = sheetFor(root, css, 0, true);
 	root.adoptedStyleSheets = root.adoptedStyleSheets.filter((other) => other !== sheet);
+}
+
+/** Gives `root` its CSS again: an element calls it when it has moved to another document. */
+export function restyle(root: ShadowRoot | null): void {
+	given.get(root!)?.forEach((order, css) => adopt(root!, css, order));
 }
 
 /** The nonce a <style> element is given, or ''. */
@@ -85,9 +105,14 @@ export function addStyles(
 	const root = parent.getRootNode() as ShadowRoot;
 	// A root of the package's own: an element's, or one a component made.
 	if (constructed && root.host && (elements || parent === root)) {
-		const sheet = sheetFor(css, order);
-		adopt(root, sheet, order);
-		return () => drop(root, sheet);
+		const own = given.get(root) ?? new Map<string, number>();
+		given.set(root, own);
+		own.set(css, order);
+		adopt(root, css, order);
+		return () => {
+			own.delete(css);
+			drop(root, css);
+		};
 	}
 	const style = document.createElement('style');
 	const nonce = styleNonce();
@@ -99,18 +124,17 @@ export function addStyles(
 	// A <style> element has its sheet as soon as it is in a document, unless
 	// the page's policy refused it.
 	if (elements || !constructed || style.sheet || !style.isConnected) return () => style.remove();
-	const sheet = sheetFor(css, order);
-	const users = needed.get(root) ?? new Map<Ordered, number>();
+	const users = needed.get(root) ?? new Map<string, number>();
 	needed.set(root, users);
-	users.set(sheet, (users.get(sheet) ?? 0) + 1);
-	adopt(root, sheet, order);
+	users.set(css, (users.get(css) ?? 0) + 1);
+	adopt(root, css, order);
 	let there = true;
 	return () => {
 		style.remove();
 		if (!there) return;
 		there = false;
-		const left = users.get(sheet)! - 1;
-		users.set(sheet, left);
-		if (!left) drop(root, sheet);
+		const left = users.get(css)! - 1;
+		users.set(css, left);
+		if (!left) drop(root, css);
 	};
 }

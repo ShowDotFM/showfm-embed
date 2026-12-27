@@ -20,8 +20,12 @@ const root = () => {
 	return host.attachShadow({ mode: 'open' });
 };
 
+/** The window's own CSSStyleSheet, put back after each test. */
+const real = (document.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet;
+
 afterEach(() => {
 	vi.unstubAllGlobals();
+	(document.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = real;
 	vi.resetModules();
 	document.head.innerHTML = '';
 	document.body.innerHTML = '';
@@ -40,15 +44,15 @@ const made: FakeSheet[] = [];
 /** Gives jsdom constructed sheets, then loads the module: as the elements' build, or as an app's. */
 const withSheets = async (elements: boolean): Promise<Sheets> => {
 	made.length = 0;
-	vi.stubGlobal(
-		'CSSStyleSheet',
-		class extends FakeSheet {
-			constructor() {
-				super();
-				made.push(this);
-			}
+	const Sheet = class extends FakeSheet {
+		constructor() {
+			super();
+			made.push(this);
 		}
-	);
+	};
+	vi.stubGlobal('CSSStyleSheet', Sheet);
+	// A sheet is made by the window of the root's own document.
+	(document.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = Sheet;
 	if (elements) vi.stubGlobal('__SHOWFM_ELEMENTS__', true);
 	Object.defineProperty(Document.prototype, 'adoptedStyleSheets', {
 		configurable: true,
@@ -178,6 +182,71 @@ describe('in the elements’ build, in a browser with constructed sheets', () =>
 		expect(css(shadow)).toEqual(['a', 'c']);
 	});
 
+	/** A frame's document, whose window makes its own sheets (kept in `theirs`). */
+	const otherDocument = () => {
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		const theirs: FakeSheet[] = [];
+		(frame.contentWindow as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = class extends (
+			FakeSheet
+		) {
+			constructor() {
+				super();
+				theirs.push(this);
+			}
+		};
+		return { other: frame.contentDocument!, theirs };
+	};
+	/** Moves `shadow`'s host into `to`, where a browser empties the sheets the root adopted. */
+	const move = (shadow: ShadowRoot & { adoptedStyleSheets: FakeSheet[] }, to: Document) => {
+		to.body.append(shadow.host);
+		shadow.adoptedStyleSheets = [];
+	};
+
+	it('gives an element that moved to another document its CSS again, in sheets of that document and in the same order', async () => {
+		const { addStyles, restyle } = await load();
+		const { other, theirs } = otherDocument();
+		const shadow = adopting();
+		const stays = adopting();
+		addStyles(shadow, 'host');
+		addStyles(shadow, 'component');
+		addStyles(shadow, 'stage', -2, true);
+		const unframe = addStyles(shadow, 'reader', -1);
+		addStyles(stays, 'host');
+		expect(made).toHaveLength(4);
+		move(shadow, other);
+		expect(shadow.ownerDocument).toBe(other);
+		restyle(shadow);
+		expect(css(shadow)).toEqual(['stage', 'reader', 'host', 'component']);
+		// Each is a sheet the other document's window made, not one of the first's.
+		expect(theirs).toHaveLength(4);
+		expect(shadow.adoptedStyleSheets.every((sheet) => theirs.includes(sheet))).toBe(true);
+		expect(made).toHaveLength(4);
+		// The one that stayed keeps its own.
+		expect(css(stays)).toEqual(['host']);
+		expect(made).toContain(stays.adoptedStyleSheets[0]);
+		// CSS that is added there after the move, and taken away, is that document's too.
+		addStyles(shadow, 'later');
+		expect(css(shadow)).toEqual(['stage', 'reader', 'host', 'component', 'later']);
+		expect(theirs).toHaveLength(5);
+		unframe();
+		expect(css(shadow)).toEqual(['stage', 'host', 'component', 'later']);
+		// Moved back, it has the first document's sheets again, and no new one is made.
+		move(shadow, document);
+		restyle(shadow);
+		expect(css(shadow)).toEqual(['stage', 'host', 'component', 'later']);
+		expect(shadow.adoptedStyleSheets[1]).toBe(stays.adoptedStyleSheets[0]);
+		expect(made).toHaveLength(5);
+	});
+
+	it('gives nothing again to a root it never styled', async () => {
+		const { restyle } = await load();
+		const shadow = adopting();
+		expect(() => restyle(shadow)).not.toThrow();
+		expect(() => restyle(null)).not.toThrow();
+		expect(css(shadow)).toEqual([]);
+	});
+
 	it('keeps a <style> element for CSS that is not in a shadow root', async () => {
 		const { addStyles } = await load();
 		addStyles(document.head, 'p{color:red}', 0, false, 'svelte-abc');
@@ -300,6 +369,33 @@ describe('in an app’s build of the Svelte source, in a browser with constructe
 		expect(loose.querySelectorAll('style')).toHaveLength(1);
 		expect(css(document)).toEqual([]);
 		expect(made).toHaveLength(0);
+	});
+
+	it('has another document adopt a sheet of its own when a component is drawn there and refused', async () => {
+		const { addStyles } = await load();
+		refusing();
+		const frame = document.createElement('iframe');
+		document.body.append(frame);
+		const other = frame.contentDocument as Document & { adoptedStyleSheets: FakeSheet[] };
+		const theirs: FakeSheet[] = [];
+		(frame.contentWindow as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = class extends (
+			FakeSheet
+		) {
+			constructor() {
+				super();
+				theirs.push(this);
+			}
+		};
+		other.adoptedStyleSheets = [];
+		const stage = other.createElement('div');
+		other.body.append(stage);
+		const remove = addStyles(stage, 'stage', -2, true);
+		expect(css(other)).toEqual(['stage']);
+		expect(theirs).toHaveLength(1);
+		expect(made).toHaveLength(0);
+		expect(css(document)).toEqual([]);
+		remove();
+		expect(css(other)).toEqual([]);
 	});
 });
 

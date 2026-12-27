@@ -768,8 +768,16 @@ test.describe('the Svelte entry, and a page’s policy on styles', () => {
 			players = 1,
 			csp,
 			head = '',
-			shadow = false
-		}: { players?: number; csp?: string; head?: string; shadow?: boolean } = {}
+			shadow = false,
+			where
+		}: {
+			players?: number;
+			csp?: string;
+			head?: string;
+			shadow?: boolean;
+			/** Built in no document ('loose'), or drawn in the document of a frame of the page. */
+			where?: 'loose' | 'frame';
+		} = {}
 	) {
 		const list = Array.from({ length: players }, () => ({
 			episode: payload(VIDEO_ID),
@@ -782,9 +790,10 @@ test.describe('the Svelte entry, and a page’s policy on styles', () => {
 				.map((_, index) => `<div id="app-${index}"></div>`)
 				.join(
 					''
-				)}<script>window.showfmHarness=${JSON.stringify(list)};window.showfmHarnessShadow=${shadow}</script><script type="module" src="/styles-harness/harness.js"></script>`,
+				)}${where === 'frame' ? '<iframe></iframe>' : ''}<script>window.showfmHarness=${JSON.stringify(list)};window.showfmHarnessShadow=${shadow};window.showfmHarnessWhere=${JSON.stringify(where ?? null)}</script><script type="module" src="/styles-harness/harness.js"></script>`,
 			{ csp }
 		);
+		if (where) return;
 		await expect(page.locator('.video-stage video')).toHaveCount(players);
 		await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
 	}
@@ -954,6 +963,37 @@ test.describe('the Svelte entry, and a page’s policy on styles', () => {
 				() => document.getElementById('app-0')!.shadowRoot!.adoptedStyleSheets.length
 			)
 		).toBe(0);
+	});
+
+	test('a player drawn in a frame’s document that refuses inline styles: that document adopts the stage’s CSS in a sheet of its own, and nothing throws', async ({
+		page
+	}) => {
+		const errors: string[] = [];
+		// WebKit says "ResizeObserver loop completed with undelivered
+		// notifications" when an observer of one window watches an element in
+		// another's document. It is a notice, not a throw of the player's.
+		page.on('pageerror', (error) => {
+			if (!/ResizeObserver loop/.test(String(error))) errors.push(String(error));
+		});
+		await app(page, { csp: STRICT, where: 'frame' });
+		await expect(page.frameLocator('iframe').locator('.video-stage video')).toHaveCount(1);
+		const adopted = () =>
+			page.evaluate(() => {
+				const other = document.querySelector('iframe')!.contentDocument!;
+				return {
+					frame: [...other.adoptedStyleSheets].map(
+						(sheet) => (sheet.cssRules[0] as CSSStyleRule | undefined)?.selectorText ?? ''
+					),
+					page: document.adoptedStyleSheets.length,
+					refused: [...other.querySelectorAll<HTMLStyleElement>('.video-stage > style')].map(
+						(style) => !style.sheet
+					)
+				};
+			});
+		expect(await adopted()).toEqual({ frame: [STAGE], page: 0, refused: [true] });
+		expect(errors).toEqual([]);
+		await remove(page, 0);
+		expect((await adopted()).frame).toEqual([]);
 	});
 
 	test('in a browser without constructed sheets and with no nonce, a page that refuses inline styles leaves the stage’s CSS out', async ({

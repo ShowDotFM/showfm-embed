@@ -300,3 +300,190 @@ test.describe('the click-to-load facades, and a page’s policy on styles', () =
 		expect(await refused()).toEqual(['style-src-elem inline']);
 	});
 });
+
+// ── An element moved to another document ──────────────────────────────
+// A page moves an element into a frame's document, as it would into a
+// Document Picture-in-Picture window. A constructed sheet serves the
+// document it was made in, so the element is given its CSS again where it
+// now is.
+test.describe('an element moved to another document', () => {
+	test.skip(() => strictProject(), 'these tests serve their own policies');
+
+	type Kept = { kept: Record<string, CSSStyleSheet[]> };
+	/** Names the page's `tag` elements "<tag>-0", "<tag>-1" and so on, and keeps the sheets each root adopts now. */
+	const named = (page: Page, tag: string) =>
+		page.evaluate((tag) => {
+			const kept = ((window as unknown as Kept).kept ??= {});
+			document.querySelectorAll(tag).forEach((element, index) => {
+				element.id = `${tag}-${index}`;
+				kept[element.id] = [...element.shadowRoot!.adoptedStyleSheets];
+			});
+		}, tag);
+	/**
+	 * Where the element is; what its root adopts, each sheet by the start of
+	 * its first rule, and whether they are the very sheets it had when it was
+	 * named; and how its first button is drawn.
+	 */
+	const look = (page: Page, id: string) =>
+		page.evaluate((id) => {
+			const frame = document.querySelector('iframe');
+			const element = (document.getElementById(id) ?? frame!.contentDocument!.getElementById(id))!;
+			const view = element.ownerDocument.defaultView!;
+			const root = element.shadowRoot!;
+			const button = root.querySelector('button');
+			const drawn = button && view.getComputedStyle(button);
+			const kept = (window as unknown as Kept).kept[id];
+			const adopted = [...root.adoptedStyleSheets];
+			return {
+				inFrame: element.ownerDocument !== document,
+				sheets: adopted.map((sheet) => sheet.cssRules[0]?.cssText.slice(0, 40) ?? ''),
+				asKept:
+					adopted.length === kept.length && kept.every((sheet, index) => sheet === adopted[index]),
+				styles: root.querySelectorAll('style').length,
+				button: drawn
+					? ['border-top-left-radius', 'background-color', 'width', 'height', 'cursor']
+							.map((property) => drawn.getPropertyValue(property))
+							.join(' ')
+					: ''
+			};
+		}, id);
+	/**
+	 * Moves the element into the page's frame, which is made first if it is
+	 * not there: as wide as the window, its body styled as the page's is, so
+	 * that an element is as wide there and has the same font.
+	 */
+	const move = (page: Page, id: string) =>
+		page.evaluate(async (id) => {
+			let frame = document.querySelector('iframe');
+			if (!frame) {
+				frame = document.createElement('iframe');
+				frame.style.cssText =
+					'position:absolute;left:0;top:700px;width:100vw;height:600px;border:0';
+				document.body.append(frame);
+				// A frame's first document is settled a moment after the frame is in the page.
+				await new Promise((done) => setTimeout(done, 100));
+				const page = getComputedStyle(document.body);
+				frame.contentDocument!.body.style.cssText = `margin:0;padding:${page.padding};width:${page.width};box-sizing:border-box;font-family:${page.fontFamily}`;
+			}
+			frame.contentDocument!.body.append(document.getElementById(id)!);
+		}, id);
+	/** Waits until the element's first button is drawn as `button` says: an element measures itself, or draws itself again, where it now is. */
+	const settledAs = (page: Page, id: string, button: string) =>
+		expect.poll(async () => (await look(page, id)).button, id).toBe(button);
+	const errorsOf = (page: Page) => {
+		const errors: string[] = [];
+		page.on('pageerror', (error) => errors.push(String(error)));
+		return errors;
+	};
+	const PLAYER = 'showfm-player-0';
+
+	for (const [name, csp] of [
+		['no policy', undefined],
+		['a policy that allows no inline style', STRICT]
+	] as const) {
+		test(`a player moved into a frame’s document under ${name} is drawn as it was, and its reader opens there`, async ({
+			page
+		}) => {
+			const errors = errorsOf(page);
+			const refused = await styleViolations(page);
+			await serveTranscript(page, readerPlayer, { csp });
+			await page.getByRole('button', { name: 'Transcript' }).waitFor();
+			await named(page, 'showfm-player');
+			const before = await look(page, PLAYER);
+			expect(before.sheets.length).toBeGreaterThan(0);
+			await move(page, PLAYER);
+			await settledAs(page, PLAYER, before.button);
+			const after = await look(page, PLAYER);
+			expect(after.inFrame).toBe(true);
+			expect(after.sheets).toEqual(before.sheets);
+			expect(after.styles).toBe(0);
+			// They are sheets of the frame's document, not the page's.
+			expect(after.asKept).toBe(false);
+			const frame = page.frameLocator('iframe');
+			await frame.getByRole('button', { name: 'Transcript' }).click();
+			await expect(frame.locator('dialog')).toHaveJSProperty('open', true);
+			// The reader brought CSS of its own, and the player's is still there.
+			const open = await look(page, PLAYER);
+			expect(open.sheets.length).toBeGreaterThan(before.sheets.length);
+			expect(open.sheets).toEqual(expect.arrayContaining(before.sheets));
+			expect(errors).toEqual([]);
+			expect(await refused()).toEqual([]);
+		});
+	}
+
+	test('a player moved to a frame’s document and back has the sheets it had, and its reader opens', async ({
+		page
+	}) => {
+		const errors = errorsOf(page);
+		await serveTranscript(page, readerPlayer, {});
+		await page.getByRole('button', { name: 'Transcript' }).waitFor();
+		await named(page, 'showfm-player');
+		const before = await look(page, PLAYER);
+		await move(page, PLAYER);
+		expect((await look(page, PLAYER)).inFrame).toBe(true);
+		await page.evaluate(
+			(id) =>
+				document.body.prepend(
+					document.querySelector('iframe')!.contentDocument!.getElementById(id)!
+				),
+			PLAYER
+		);
+		const after = await look(page, PLAYER);
+		expect(after.inFrame).toBe(false);
+		expect(after.sheets).toEqual(before.sheets);
+		expect(after.asKept).toBe(true);
+		expect(after.button).toBe(before.button);
+		await page.getByRole('button', { name: 'Transcript' }).click();
+		await expect(page.locator('dialog')).toHaveJSProperty('open', true);
+		expect(errors).toEqual([]);
+	});
+
+	test('of two players, the one that moves is drawn as it was and the one that stays keeps its sheets', async ({
+		page
+	}) => {
+		const errors = errorsOf(page);
+		await serveTranscript(page, readerPlayer + readerPlayer, {});
+		await expect(page.getByRole('button', { name: 'Transcript' })).toHaveCount(2);
+		await named(page, 'showfm-player');
+		const [stays, moves] = ['showfm-player-0', 'showfm-player-1'];
+		const before = { stays: await look(page, stays), moves: await look(page, moves) };
+		await move(page, moves);
+		await settledAs(page, moves, before.moves.button);
+		const moved = await look(page, moves);
+		expect(moved.inFrame).toBe(true);
+		expect(moved.sheets).toEqual(before.moves.sheets);
+		const stayed = await look(page, stays);
+		expect(stayed.asKept).toBe(true);
+		expect(stayed.button).toBe(before.stays.button);
+		// Each one's reader opens where it is.
+		const frame = page.frameLocator('iframe');
+		await frame.getByRole('button', { name: 'Transcript' }).click();
+		await expect(frame.locator('dialog')).toHaveJSProperty('open', true);
+		await page.getByRole('button', { name: 'Transcript' }).click();
+		await expect(page.locator('dialog')).toHaveJSProperty('open', true);
+		expect(errors).toEqual([]);
+	});
+
+	test('a list and a play button moved into a frame’s document are drawn as they were', async ({
+		page
+	}) => {
+		const errors = errorsOf(page);
+		await serveList(page, list() + `<p>${play()}</p>`);
+		await ready(page, 'showfm-episodes', '.row');
+		await ready(page, 'showfm-play', '[data-play]');
+		await named(page, 'showfm-episodes');
+		await named(page, 'showfm-play');
+		for (const id of ['showfm-episodes-0', 'showfm-play-0']) {
+			const before = await look(page, id);
+			expect(before.sheets.length, id).toBeGreaterThan(0);
+			expect(before.button, id).not.toBe('');
+			await move(page, id);
+			await settledAs(page, id, before.button);
+			const after = await look(page, id);
+			expect(after.inFrame, id).toBe(true);
+			expect(after.sheets, id).toEqual(before.sheets);
+			expect(after.styles, id).toBe(0);
+		}
+		expect(errors).toEqual([]);
+	});
+});
