@@ -31,5 +31,5 @@
 			}
 		}
 	],
-	"expected": "<a href=\"https://show.fm/test-signal/e/episode-one\">Episode One: The Signal</a><audio controls preload=\"none\" src=\"https://cdn.example-host.com/feeds/ep1.mp3?token=abc\"></audio>"
+	"expected": "<a href=\"https://show.fm/test-signal/e/episode-one\">Episode One: The Signal</a><audio controls preload=\"none\" src=\"https://cdn.example-host.com/feeds/ep1.mp3?token=abc\" aria-label=\"Episode One: The Signal\"></audio>"
 }

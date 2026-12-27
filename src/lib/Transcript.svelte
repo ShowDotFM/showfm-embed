@@ -99,6 +99,29 @@
 	// and has a Close button, which the list answers (a `close` event).
 	const closable = host.hasAttribute('data-showfm-close');
 
+	// A load="click" transcript is here because its facade was pressed
+	// (transcript-element.ts waits for that): the facade goes, and once the
+	// transcript is here a polite status says so and, when the facade had
+	// the focus, the focus moves to the search field, as a list's does to
+	// its first episode. After a pointer's press it moves to the text
+	// instead: a focused field would raise a touch screen's keyboard over
+	// the transcript that has just arrived.
+	const pressed = host.hasAttribute('data-showfm-activated');
+	let fromFacade = pressed;
+	const focusAfterLoad = host.hasAttribute('data-showfm-focus');
+	let byPointer = false;
+	try {
+		byPointer = !!host
+			.querySelector(':scope > [data-showfm-facade-ui] button')
+			?.matches(':focus:not(:focus-visible)');
+	} catch {
+		// A browser without the selector: the search field, as for the keyboard.
+	}
+	host.removeAttribute('data-showfm-activated');
+	host.removeAttribute('data-showfm-focus');
+	host.querySelector(':scope > [data-showfm-facade-ui]')?.remove();
+	let announcement = $state('');
+
 	const attr = (name: string) => attrs[name]?.trim() || null;
 	const episodeAttr = $derived(attr('episode'));
 	const forId = $derived(attr('for'));
@@ -683,6 +706,23 @@
 		untrack(() => (area.querySelector<HTMLElement>('.retry') ?? area).focus());
 	});
 
+	// After a pressed facade: what arrived is said, and takes the focus the
+	// facade's button held (the search field or, after a pointer's press,
+	// the text; or Try again, or the message).
+	$effect(() => {
+		const area = body;
+		if (!fromFacade || status === 'loading' || !area) return;
+		fromFacade = false;
+		untrack(() => {
+			announcement = ready ? t.transcriptLoaded : (area.querySelector('p')?.textContent ?? '');
+			if (focusAfterLoad)
+				(ready
+					? (byPointer && scroller) || field
+					: (area.querySelector<HTMLElement>('.retry') ?? area)
+				)?.focus();
+		});
+	});
+
 	// On arriving, or a new episode, start at the spoken line.
 	$effect(() => {
 		if (!scroller || !ready) return;
@@ -875,8 +915,12 @@
 					autocomplete="off"
 				/>
 			</label>
-			<!-- The one live region, always here so its changes are heard: the
-			     count the visitor's own search produces. -->
+			<!-- After a pressed facade only, and there from the start so that its
+			     words are heard: that the transcript has loaded. -->
+			{#if pressed}<span class="vh" role="status">{announcement}</span>{/if}
+			<!-- The one live region of a transcript nobody pressed for, always
+			     here so its changes are heard: the count the visitor's own
+			     search produces. -->
 			<span class="count" aria-live="polite"
 				>{searching && ready
 					? matches.length

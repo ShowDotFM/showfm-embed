@@ -24,6 +24,7 @@ import {
 	bookingMock,
 	linkData,
 	mockFetch,
+	openDays,
 	refusal,
 	type BookingMock
 } from '../../../tests/fixtures/booking-host';
@@ -244,6 +245,21 @@ describe('the calendar step', () => {
 			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
 		});
 
+		it('takes a failure for the address the image itself holds, not for another the form has', async () => {
+			const { root } = await open();
+			const image = cover(root)!;
+			// The error of an address that is not the form's cover.
+			image.setAttribute('src', OTHER);
+			await fireEvent.error(image);
+			expect(cover(root)).toBe(image);
+			expect(root.querySelector('.bk-initial')).toBeNull();
+			// The error of the cover's own address.
+			image.setAttribute('src', 'https://media.example.test/cover.png');
+			await fireEvent.error(image);
+			expect(cover(root)).toBeNull();
+			expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+		});
+
 		it('tries a new address after one failed', async () => {
 			const mock = bookingMock();
 			const { root, rerender } = await open(mock);
@@ -297,6 +313,73 @@ describe('the calendar step', () => {
 				await fireEvent.load(asked[0]);
 				expect(cover(root)).not.toBeNull();
 				expect(root.querySelector('.bk-initial')).toBeNull();
+			});
+
+			it('makes the image on the page load again when the address answers: its address is taken away and given back', async () => {
+				const { root } = await open();
+				const image = cover(root)!;
+				const calls: string[] = [];
+				const remove = image.removeAttribute.bind(image);
+				const set = image.setAttribute.bind(image);
+				image.removeAttribute = (name) => (calls.push(`remove ${name}`), remove(name));
+				image.setAttribute = (name, value) => (
+					calls.push(`set ${name} ${value}`),
+					set(name, value)
+				);
+				asked = [];
+				await tick();
+				expect(calls).toEqual([]);
+				await fireEvent.load(asked[0]);
+				expect(calls).toEqual(['remove src', 'set src https://media.example.test/cover.png']);
+				// The same image, in its place, and nothing asked a third time off the page.
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', 'https://media.example.test/cover.png');
+				expect(root.querySelector('.bk-initial')).toBeNull();
+				await tick();
+				expect(asked).toHaveLength(1);
+				// It is still heard: a failure now draws the initial.
+				await fireEvent.error(image);
+				expect(cover(root)).toBeNull();
+				expect(root.querySelector('.bk-initial')).toHaveTextContent('T');
+			});
+
+			it('takes no answer about an address the form has left', async () => {
+				const FIRST = 'https://media.example.test/cover.png';
+				const data = bookingMock().data;
+				const withCover = (address: string) => ({
+					...data,
+					show: { ...data.show, cover_image_url: address }
+				});
+				// The page hands the form its data, as a Svelte app does, and changes the cover.
+				const view = render(BookingForm, {
+					props: {
+						initial: withCover(FIRST),
+						host: BOOKING_ORIGIN,
+						fetch: mockFetch(bookingMock())
+					}
+				});
+				const root = view.container;
+				const image = cover(root)!;
+				asked = [];
+				await tick();
+				expect(asked).toHaveLength(1);
+				await view.rerender({ initial: withCover(OTHER) });
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', OTHER);
+				// The first address fails, late: the new cover stays, and the first is not marked.
+				await fireEvent.error(asked[0]);
+				expect(cover(root)).toBe(image);
+				await view.rerender({ initial: withCover(FIRST) });
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', FIRST);
+				expect(root.querySelector('.bk-initial')).toBeNull();
+				// Nor does a late load of it touch the image.
+				await view.rerender({ initial: withCover(OTHER) });
+				const touched = vi.spyOn(image, 'removeAttribute');
+				await fireEvent.load(asked[0]);
+				expect(touched).not.toHaveBeenCalled();
+				expect(cover(root)).toBe(image);
+				expect(image).toHaveAttribute('src', OTHER);
 			});
 
 			it('asks nothing when the cover’s own error came first', async () => {
@@ -394,6 +477,55 @@ describe('the calendar step', () => {
 		mock.month = undefined;
 		await fireEvent.click(retry);
 		expect(await screen.findByText('Choose an available date.')).toBeInTheDocument();
+	});
+
+	it('gives the focus of a pressed "Retry availability" to the name of the month', async () => {
+		const mock = bookingMock({ month: 'drop' });
+		await draw(mock);
+		const retry = await screen.findByRole('button', { name: 'Retry availability' });
+		const month = screen.getByRole('heading', { name: 'December 2026' });
+		// Not a stop of the keyboard until it is sent there.
+		expect(month).not.toHaveAttribute('tabindex');
+		mock.month = undefined;
+		retry.focus();
+		await fireEvent.click(retry);
+		expect(month).toHaveFocus();
+		expect(month).toHaveAttribute('tabindex', '-1');
+		expect(await screen.findByText('Choose an available date.')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Retry availability' })).toBeNull();
+	});
+
+	it('gives the focus of a month button that its press turned off to the other one', async () => {
+		const until = '2027-01-31';
+		const mock = bookingMock({
+			data: linkData({
+				max_advance_days: 40,
+				bookable: { from: null, until, state: 'open', opening_month: null }
+			}),
+			dates: (year, month) => openDays(year, month).filter((day) => day <= until)
+		});
+		await draw(mock);
+		await screen.findByText('Choose an available date.');
+		const next = screen.getByRole('button', { name: 'Next' });
+		const previous = screen.getByRole('button', { name: 'Previous' });
+		for (let turns = 0; turns < 4 && !next.hasAttribute('disabled'); turns++) {
+			next.focus();
+			await fireEvent.click(next);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		expect(next).toBeDisabled();
+		expect(previous).toHaveFocus();
+		// A press without the focus moves none.
+		const outside = document.createElement('button');
+		document.body.append(outside);
+		for (let turns = 0; turns < 4 && !previous.hasAttribute('disabled'); turns++) {
+			outside.focus();
+			await fireEvent.click(previous);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		expect(previous).toBeDisabled();
+		expect(outside).toHaveFocus();
+		outside.remove();
 	});
 
 	it.each([
@@ -547,7 +679,27 @@ describe('the chosen day, said to a screen reader', () => {
 		expect(lines(root).some((text) => text.includes('Selected date'))).toBe(false);
 	});
 
-	it('does not say it again when the language changes', async () => {
+	it('keeps the times of a chosen day that is pressed a second time, and says nothing again', async () => {
+		const { root, mock } = await open(bookingMock(), { wide: true });
+		await fireEvent.click(dayButton(root));
+		await screen.findAllByRole('button', { name: '9:00 AM' });
+		const { seen, stop } = changes();
+		await fireEvent.click(dayButton(root));
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		stop();
+		expect(seen).toEqual([]);
+		expect(statusLine().textContent).toBe(SAID);
+		expect(dayButton(root)).toHaveAttribute('aria-pressed', 'true');
+		// The times are still there, counted, with nothing loading.
+		expect(screen.getAllByRole('button', { name: '9:00 AM' }).length).toBeGreaterThan(0);
+		expect(lines(root)).toContain('11 times available');
+		expect(lines(root)).not.toContain('Finding times…');
+		expect(mock.requests.filter((request) => request.includes('/availability/day?'))).toHaveLength(
+			1
+		);
+	});
+
+	it('does not say it again when the language changes, and does not leave it in the old language', async () => {
 		const { root, rerender } = await open();
 		await fireEvent.click(dayButton(root));
 		await screen.findByRole('button', { name: '9:00 AM' });
@@ -555,7 +707,10 @@ describe('the chosen day, said to a screen reader', () => {
 		await rerender({ lang: 'de' });
 		await screen.findByRole('button', { name: '9:00' });
 		stop();
-		expect(seen).toEqual([]);
+		// The line is emptied, which says nothing; no sentence takes its place.
+		expect(seen.filter(Boolean)).toEqual([]);
+		expect(statusLine().textContent).toBe('');
+		expect(lines(root).some((text) => /Selected date|Ausgewähltes Datum/.test(text))).toBe(false);
 	});
 
 	it.each([
@@ -649,6 +804,19 @@ describe('the times step', () => {
 		expect(await screen.findByRole('button', { name: '9:00 AM' })).toBeInTheDocument();
 	});
 
+	it('gives the focus of a pressed "Retry times" to a heading over the times', async () => {
+		const mock = bookingMock({ day: 'drop' });
+		const { root } = await open(mock);
+		await fireEvent.click(dayButton(root));
+		const retry = await screen.findByRole('button', { name: 'Retry times' });
+		mock.day = undefined;
+		retry.focus();
+		await fireEvent.click(retry);
+		expect(document.activeElement).toHaveAttribute('data-focus', 'times');
+		expect(await screen.findByRole('button', { name: '9:00 AM' })).toBeInTheDocument();
+		expect(document.activeElement).toHaveAttribute('data-focus', 'times');
+	});
+
 	it('goes back to the calendar and forgets the day', async () => {
 		const { root } = await open();
 		await fireEvent.click(dayButton(root));
@@ -710,7 +878,7 @@ describe('the 12 or 24 hour switch', () => {
 describe('the time zone chooser', () => {
 	it('opens as a named dialog with a search, and lists zones with their time', async () => {
 		await open();
-		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
 		const dialog = screen.getByRole('dialog', { name: 'Choose your time zone' });
 		expect(within(dialog).getByRole('textbox', { name: 'Search time zones' })).toBeInTheDocument();
 		expect(within(dialog).getByRole('group', { name: 'US/Canada' })).toBeInTheDocument();
@@ -724,7 +892,7 @@ describe('the time zone chooser', () => {
 
 	it('searches by name, by zone and by group, and says when nothing matches', async () => {
 		await open();
-		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
 		const dialog = screen.getByRole('dialog');
 		const search = within(dialog).getByRole('textbox', { name: 'Search time zones' });
 		const zones = () =>
@@ -744,11 +912,53 @@ describe('the time zone chooser', () => {
 		expect(within(dialog).getByText('No timezones found for "atlantis<b>"')).toBeInTheDocument();
 	});
 
+	it('says what a search finds in one status line: the count, or that there is none', async () => {
+		await open();
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
+		const dialog = screen.getByRole('dialog');
+		const search = within(dialog).getByRole('textbox', { name: 'Search time zones' });
+		const status = within(dialog).getByRole('status');
+		// The whole list is not news.
+		expect(status).toHaveTextContent(/^$/);
+		await type(search, 'japan');
+		expect(status).toHaveTextContent(/^1 time zone$/);
+		// The same line, so that its change is what is heard.
+		expect(within(dialog).getByRole('status')).toBe(status);
+		await type(search, 'australia');
+		expect(status.textContent).toMatch(/^[2-9] time zones$/);
+		await type(search, 'atlantis');
+		expect(status).toHaveTextContent('No timezones found for "atlantis"');
+		expect(within(dialog).getAllByText('No timezones found for "atlantis"')).toHaveLength(1);
+		await type(search, ' ');
+		expect(status).toHaveTextContent(/^$/);
+	});
+
+	it('names each button that opens it by the zone it shows, then by what it does', async () => {
+		const { root } = await open();
+		const named = () => {
+			const buttons = screen.getAllByRole('button', { name: /Change time zone$/ });
+			for (const button of buttons) {
+				// No label that hides the words: the name is the button's own text.
+				expect(button).not.toHaveAttribute('aria-label');
+				expect(button).toHaveAccessibleName(/^UK, Ireland Time\b.* Change time zone$/);
+			}
+			return buttons;
+		};
+		expect(named()).toHaveLength(1);
+		// With a day chosen the times have a button of their own, which is the
+		// one a narrow form shows.
+		await fireEvent.click(dayButton(root));
+		await screen.findByRole('button', { name: '9:00 AM' });
+		const zone = root.querySelector('.ts-zone');
+		expect(named()).toContain(zone);
+		expect(named()).toHaveLength(2);
+	});
+
 	it('changes the zone: the day stays, the time goes, and the times are read again', async () => {
 		const { root, mock } = await open();
 		await fireEvent.click(dayButton(root));
 		await fireEvent.click(await screen.findByRole('button', { name: '9:00 AM' }));
-		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
 		await fireEvent.click(
 			within(screen.getByRole('dialog')).getByRole('button', {
 				name: /^Eastern Time - US & Canada/
@@ -768,7 +978,7 @@ describe('the time zone chooser', () => {
 
 	it('closes without a change', async () => {
 		await open();
-		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
 		await fireEvent.click(screen.getByRole('button', { name: 'Close time zone chooser' }));
 		expect(screen.queryByRole('dialog')).toBeNull();
 	});
@@ -1054,6 +1264,26 @@ describe('research questions', () => {
 		expect(await axe(container)).toHaveNoViolations();
 	});
 
+	it('gives the focus of a removed link’s button to "Add another link"', async () => {
+		await toDetails(research());
+		await fireEvent.click(screen.getByRole('button', { name: /^Help your host prepare/ }));
+		const add = screen.getByRole('button', { name: 'Add another link' });
+		await fireEvent.click(add);
+		const remove = screen.getByRole('button', { name: 'Remove link 2' });
+		remove.focus();
+		await fireEvent.click(remove);
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Add another link' })).toHaveFocus()
+		);
+		// A press that did not hold the focus moves none.
+		await fireEvent.click(screen.getByRole('button', { name: 'Add another link' }));
+		const website = screen.getByRole('textbox', { name: 'Your website' });
+		website.focus();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove link 2' }));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(website).toHaveFocus();
+	});
+
 	it('takes up to three links, each a web address', async () => {
 		const { mock } = await toDetails(research());
 		await fireEvent.click(screen.getByRole('button', { name: /^Help your host prepare/ }));
@@ -1190,6 +1420,24 @@ describe('extra guests', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove guest 1' }));
 		expect(guestRows()).toHaveLength(1);
 		expect(add).toBeEnabled();
+	});
+
+	it('puts each guest’s fields in a group named for the guest, inside the list', async () => {
+		await toDetails(allowing());
+		const add = screen.getByRole('button', { name: 'Add another guest' });
+		await fireEvent.click(add);
+		await fireEvent.click(add);
+		for (const guest of ['Guest 1', 'Guest 2']) {
+			const group = screen.getByRole('group', { name: guest });
+			expect(within(group).getByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+			expect(within(group).getByRole('textbox', { name: 'Email' })).toBeInTheDocument();
+			expect(within(group).getByRole('button', { name: `Remove ${guest.toLowerCase()}` })).toBe(
+				within(group).getAllByRole('button')[0]
+			);
+			// The group is in the list's item: the list is still a list of guests.
+			expect(group.parentElement).toBe(group.closest('li'));
+		}
+		expect(guestRows()).toHaveLength(2);
 	});
 
 	it('moves the focus to a new guest’s name, and to the button when a guest is removed', async () => {
@@ -1669,7 +1917,7 @@ describe('whole-form states', () => {
 		await fireEvent.click(dayButton(root));
 		await fireEvent.click(await screen.findByRole('button', { name: '9:00 AM' }));
 		expect(await axe(container)).toHaveNoViolations();
-		await fireEvent.click(first(screen.getAllByRole('button', { name: 'Change time zone' })));
+		await fireEvent.click(first(screen.getAllByRole('button', { name: /Change time zone$/ })));
 		expect(await axe(container)).toHaveNoViolations();
 	});
 });

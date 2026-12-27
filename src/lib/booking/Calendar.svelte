@@ -9,7 +9,7 @@
 	change the month.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { Language } from '../strings.js';
 	import Icon from './Icon.svelte';
 	import { moveLate, type Move } from './focus.js';
@@ -109,10 +109,28 @@
 		return untrack(() => (grid ? moveLate(grid, move) : undefined));
 	});
 
-	function turn(count: number, fromKeyboard = false) {
+	function turn(count: number, fromKeyboard = false, pressed?: HTMLButtonElement) {
 		if (count < 0 ? !canGoBack : !canGoForward) return;
 		turned = fromKeyboard ? count : 0;
+		const held = pressed?.matches(':focus');
 		onmonth(count);
+		// A press that reaches the end of the range disables its own button:
+		// the focus it held goes to the other one, never to the page.
+		if (held)
+			void tick().then(() => {
+				if (pressed!.disabled)
+					pressed!.parentElement?.querySelector<HTMLElement>('.cal-nav:not(:disabled)')?.focus();
+			});
+	}
+
+	/** Retry goes when it is pressed: the focus it held goes to the month's name. */
+	function retry(pressed: HTMLButtonElement) {
+		const held = pressed.matches(':focus');
+		const title = pressed.parentElement?.querySelector<HTMLElement>('.cal-title');
+		onretry();
+		if (!held || !title) return;
+		title.tabIndex = -1;
+		title.focus();
 	}
 
 	function onkeydown(event: KeyboardEvent) {
@@ -171,7 +189,7 @@
 			class="cal-nav"
 			aria-label={strings.previousMonth}
 			disabled={!canGoBack}
-			onclick={() => turn(-1)}
+			onclick={(event) => turn(-1, false, event.currentTarget)}
 		>
 			<Icon name="left" />
 		</button>
@@ -183,7 +201,7 @@
 			class="cal-nav"
 			aria-label={strings.nextMonth}
 			disabled={!canGoForward}
-			onclick={() => turn(1)}
+			onclick={(event) => turn(1, false, event.currentTarget)}
 		>
 			<Icon name="right" />
 		</button>
@@ -237,7 +255,9 @@
 	</div>
 	<p class="cal-status" role="status">{message}</p>
 	{#if status === 'error'}
-		<button type="button" class="cal-retry" onclick={onretry}>{strings.retryDates}</button>
+		<button type="button" class="cal-retry" onclick={(event) => retry(event.currentTarget)}>
+			{strings.retryDates}
+		</button>
 	{/if}
 </div>
 
@@ -327,6 +347,15 @@
 	.cal-day[aria-pressed='true']:hover {
 		background: var(--pp-accent);
 		color: var(--pp-accent-fg);
+	}
+	/* Forced colours take the fill away: the chosen day keeps one of theirs. */
+	@media (forced-colors: active) {
+		.cal-day[aria-pressed='true'],
+		.cal-day[aria-pressed='true']:hover {
+			forced-color-adjust: none;
+			background: CanvasText;
+			color: Canvas;
+		}
 	}
 	.cal-day:disabled {
 		color: var(--pp-muted);

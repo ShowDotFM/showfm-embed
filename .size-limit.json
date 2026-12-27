@@ -2,7 +2,7 @@
 	{
 		"name": "dist/cdn/v1.js (the classic script, gzipped)",
 		"path": "dist/cdn/v1.js",
-		"limit": "31.8 KB",
+		"limit": "32.05 KB",
 		"gzip": true
 	},
 	{
@@ -14,7 +14,7 @@
 	{
 		"name": "dist/cdn/chunks/play-*.js (the play button and the page's mini-player with its transcript toggle, loaded by v1.js when a <showfm-play> or a mini-player appears, gzipped)",
 		"path": "dist/cdn/chunks/play-*.js",
-		"limit": "10.6 KB",
+		"limit": "11.05 KB",
 		"gzip": true
 	},
 	{
@@ -32,7 +32,7 @@
 	{
 		"name": "dist/cdn/chunks/booking-*.js (the booking form and the thank-you message, loaded by v1.js when a <showfm-booking> or a <showfm-booking-receipt> appears, gzipped)",
 		"path": "dist/cdn/chunks/booking-*.js",
-		"limit": "42 KB",
+		"limit": "42.65 KB",
 		"gzip": true
 	},
 	{
@@ -56,7 +56,7 @@
 	{
 		"name": "dist/cdn/click-loader.js (pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader.js",
-		"limit": "4.75 KB",
+		"limit": "4.85 KB",
 		"gzip": false,
 		"brotli": false
 	},
@@ -69,7 +69,7 @@
 	{
 		"name": "dist/cdn/click-loader-local.js (the self-hosting loader, pasted inline, so measured as written)",
 		"path": "dist/cdn/click-loader-local.js",
-		"limit": "4.85 KB",
+		"limit": "4.9 KB",
 		"gzip": false,
 		"brotli": false
 	},

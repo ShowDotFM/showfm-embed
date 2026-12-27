@@ -233,6 +233,304 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		expect(deepActive()).toBe(control('Collapse player'));
 	});
 
+	it('keeps room for itself at the end of the page while it is open, and gives it back', async () => {
+		const { mini, control } = await open();
+		// At the end of the body, as tall as the bar stands from the window's
+		// foot (jsdom measures nothing, so here that is the window's height).
+		expect(mini.style.display).toBe('block');
+		expect(mini.style.height).toBe(`${innerHeight}px`);
+		expect(document.documentElement.style.scrollPaddingBottom).toBe('');
+		await press(control('Collapse player')!);
+		expect(mini.style.display).toBe('block');
+		await press(control('Close player and stop playback')!);
+		expect(mini.style.display).toBe('');
+		expect(mini.style.height).toBe('');
+	});
+
+	describe('an element of the page that takes the focus under the bar', () => {
+		const box = (top: number, bottom: number) =>
+			({ top, bottom, left: 0, right: 800, width: 800, height: bottom - top }) as DOMRect;
+		/** What the page hears of a pointer, one event after another. */
+		const hears = (...types: string[]) => {
+			for (const type of types) document.body.dispatchEvent(new Event(type, { bubbles: true }));
+		};
+		/** How far down the page the window is, as `scrollBy` and `scrollTo` leave it. */
+		let page = { y: 0, end: Infinity };
+		/**
+		 * The bar from 620 to the window's foot at 700. `scrolled` hears what the
+		 * page was scrolled by, `back` where it was put back to, `instant` each
+		 * call's `behavior`. The page moves, and with it every element that
+		 * nothing holds.
+		 */
+		const under = async () => {
+			const opened = await open();
+			page = { y: 0, end: Infinity };
+			const scrolled = vi.fn();
+			const back = vi.fn();
+			const instant: unknown[] = [];
+			vi.stubGlobal('scrollY', 0);
+			Object.defineProperty(globalThis, 'scrollY', { get: () => page.y, configurable: true });
+			vi.stubGlobal('scrollBy', (...to: [ScrollToOptions] | [number, number]) => {
+				const top = typeof to[0] === 'object' ? to[0].top! : to[1]!;
+				instant.push(typeof to[0] === 'object' ? to[0].behavior : undefined);
+				const from = page.y;
+				page.y = Math.min(page.end, page.y + top);
+				scrolled(0, top, page.y - from);
+			});
+			vi.stubGlobal('scrollTo', (to: ScrollToOptions) => {
+				instant.push(to.behavior);
+				page.y = to.top!;
+				back(to.top);
+			});
+			opened.section()!.getBoundingClientRect = () => box(620, 700);
+			return { ...opened, scrolled, back, instant };
+		};
+		afterEach(() => {
+			vi.useRealTimers();
+		});
+		/**
+		 * Says for `element` what a browser answers for `:focus-visible`: jsdom
+		 * does not know which focus the keyboard brought.
+		 */
+		const broughtBy = <T extends Element>(element: T, keyboard: boolean | 'unknown'): T => {
+			const matches = element.matches.bind(element);
+			element.matches = (selector: string) => {
+				if (selector !== ':focus-visible') return matches(selector);
+				if (keyboard === 'unknown') throw new SyntaxError('not a selector here');
+				return keyboard;
+			};
+			return element;
+		};
+		/**
+		 * Gives `element` its box at `top` to `bottom` of the page as it lies
+		 * before any scroll. It goes up the window as the page is scrolled,
+		 * unless something fixed or stuck holds it (`held`).
+		 */
+		const placed = <T extends Element>(
+			element: T,
+			top: number,
+			bottom: number,
+			held = false
+		): T => {
+			element.getBoundingClientRect = () =>
+				held ? box(top, bottom) : box(top - page.y, bottom - page.y);
+			return broughtBy(element, true);
+		};
+		/** A text field of the page under the bar: a browser shows its ring after a pointer's press too. */
+		const field = () => {
+			const element = document.createElement('input');
+			document.body.append(element);
+			return placed(element, 640, 660);
+		};
+		/** A link of the page with its box at `top` to `bottom`, inside `parent`, with its focus ring. */
+		const link = (top: number, bottom: number, parent: Element = document.body, held = false) => {
+			const element = document.createElement('a');
+			element.href = '#';
+			parent.append(element);
+			return placed(element, top, bottom, held);
+		};
+
+		it('is scrolled clear of the bar when the keyboard brought the focus, and the bar’s own controls are left be', async () => {
+			const { root, control, scrolled } = await under();
+			// Its foot is under the bar's head.
+			const low = link(640, 660);
+			low.focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+			// One that is clear of it: nothing moves.
+			scrolled.mockClear();
+			link(500, 520).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The bar's own controls are on it, not under it.
+			control('Collapse player')!.getBoundingClientRect = () => box(640, 680);
+			broughtBy(control('Collapse player')!, true).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			expect(root.activeElement).toBe(control('Collapse player'));
+		});
+
+		it('is left where it is when the browser shows no focus ring for it', async () => {
+			const { scrolled } = await under();
+			broughtBy(link(640, 660), false).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is left where it is while a pointer’s press is under way, a text field too, until the turn of its click is over', async () => {
+			const { scrolled } = await under();
+			vi.useFakeTimers();
+			hears('pointerdown', 'mousedown');
+			field().focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The release and the click: what the click brings the focus to is the pointer's too.
+			hears('pointerup', 'mouseup', 'click');
+			field().focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The turn is over, and so is the press: a focus that comes now is scrolled clear.
+			vi.advanceTimersByTime(0);
+			field().focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+		});
+
+		it('is left where it is for 300 ms after a release that no click follows', async () => {
+			const { scrolled } = await under();
+			vi.useFakeTimers();
+			hears('pointerdown', 'mousedown', 'pointerup', 'mouseup');
+			vi.advanceTimersByTime(299);
+			field().focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(1);
+			field().focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+		});
+
+		it('is left where it is at the mousedown a browser sends for a finger after the finger has left', async () => {
+			const { scrolled } = await under();
+			vi.useFakeTimers();
+			hears('pointerdown', 'pointerup');
+			vi.advanceTimersByTime(300);
+			// The press was over; the finger's mousedown begins it again.
+			hears('mousedown');
+			field().focus();
+			hears('mouseup', 'click');
+			expect(scrolled).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(0);
+			field().focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+		});
+
+		it.each(['pointercancel', 'contextmenu'])(
+			'is scrolled clear after the turn of a %s, which ends the press with no release',
+			async (end) => {
+				const { scrolled } = await under();
+				vi.useFakeTimers();
+				hears('pointerdown', 'mousedown', end);
+				field().focus();
+				expect(scrolled).not.toHaveBeenCalled();
+				vi.advanceTimersByTime(0);
+				field().focus();
+				expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+			}
+		);
+
+		it('is left where it is when a second press comes before the first is over', async () => {
+			const { scrolled } = await under();
+			vi.useFakeTimers();
+			hears('pointerdown', 'pointerup');
+			vi.advanceTimersByTime(200);
+			hears('pointerdown');
+			// 400 ms after the first release, with the second press still down.
+			vi.advanceTimersByTime(200);
+			field().focus();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is scrolled clear when a click from the keyboard brings the focus: no press is under way', async () => {
+			const { scrolled } = await under();
+			// Enter on a button sends a click and no pointer.
+			hears('click');
+			field().focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+		});
+
+		it('is left where it is in a browser that does not know :focus-visible', async () => {
+			const { scrolled } = await under();
+			const low = broughtBy(link(640, 660), 'unknown');
+			expect(() => low.focus()).not.toThrow();
+			expect(scrolled).not.toHaveBeenCalled();
+		});
+
+		it('is left where it is when it is taller than the room above the bar: its top stays in the window', async () => {
+			const { scrolled } = await under();
+			// 612 pixels of room above the bar, less the 8 kept clear.
+			link(0, 4894).focus();
+			link(100, 900).focus();
+			// Its top would go 1 pixel above the window.
+			link(47, 660).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// The tallest that still fits ends with its top at the window's own.
+			link(48, 660).focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+		});
+
+		it('is put back where it was, in the same turn, when something fixed or stuck holds it: in the page, in a shadow root, or slotted into a closed one', async () => {
+			const { scrolled, back } = await under();
+			// The tree does not say what holds each of these: nothing in it is styled.
+			const own = link(640, 660, document.body, true);
+			const inner = document.createElement('div');
+			document.body.append(inner);
+			const deep = placed(document.createElement('button'), 640, 660, true);
+			inner.attachShadow({ mode: 'open' }).append(deep);
+			const panel = document.createElement('div');
+			panel.attachShadow({ mode: 'closed' }).append(document.createElement('slot'));
+			document.body.append(panel);
+			const slotted = link(640, 660, panel, true);
+			expect(slotted.assignedSlot).toBeNull();
+			for (const element of [own, deep, slotted]) {
+				scrolled.mockClear();
+				back.mockClear();
+				element.focus();
+				// The page was moved to see whether the element goes with it, and put back.
+				expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+				expect(back).toHaveBeenCalledWith(0);
+				expect(page.y).toBe(0);
+			}
+			// From further down the page it goes back to where it was, not to the top.
+			page.y = 300;
+			own.blur();
+			own.focus();
+			expect(back).toHaveBeenLastCalledWith(300);
+			expect(page.y).toBe(300);
+		});
+
+		it('stays scrolled when the element went up the window with the page, in a shadow root and in a slot too', async () => {
+			const { scrolled, back } = await under();
+			const inner = document.createElement('div');
+			document.body.append(inner);
+			const deep = placed(document.createElement('button'), 640, 660);
+			inner.attachShadow({ mode: 'open' }).append(deep);
+			deep.focus();
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 48);
+			expect(page.y).toBe(48);
+			const panel = document.createElement('div');
+			panel.attachShadow({ mode: 'closed' }).append(document.createElement('slot'));
+			document.body.append(panel);
+			link(700, 720, panel).focus();
+			expect(page.y).toBe(108);
+			expect(back).not.toHaveBeenCalled();
+		});
+
+		it('stays scrolled as far as the page went when its end came first', async () => {
+			const { scrolled, back } = await under();
+			page.end = 20;
+			link(640, 660).focus();
+			// Asked for 48, moved 20: the element went up with it.
+			expect(scrolled).toHaveBeenCalledWith(0, 48, 20);
+			expect(back).not.toHaveBeenCalled();
+			expect(page.y).toBe(20);
+		});
+
+		it('moves the page at once, there and back, whatever the page’s own scroll behaviour is', async () => {
+			const { instant } = await under();
+			link(640, 660).focus();
+			link(640, 660, document.body, true).focus();
+			expect(instant).toEqual(['instant', 'instant', 'instant']);
+		});
+
+		it('is left where it is while the phone sheet is open, which keeps no room either', async () => {
+			viewport({ phone: true });
+			const { mini, control, scrolled } = await under();
+			await press(control('Expand player')!);
+			expect(mini.style.display).toBe('');
+			expect(mini.style.height).toBe('');
+			link(640, 660).focus();
+			expect(scrolled).not.toHaveBeenCalled();
+			// Collapsed to the pill again, the room and the scroll are back.
+			await press(control('Collapse player')!);
+			expect(mini.style.display).toBe('block');
+			const low = link(640, 660);
+			low.focus();
+			expect(scrolled).toHaveBeenCalled();
+		});
+	});
+
 	it('Close stops playback, hides it and gives focus back; the next play brings back the bar', async () => {
 		const { play, section, control } = await open();
 		await press(control('Collapse player')!);

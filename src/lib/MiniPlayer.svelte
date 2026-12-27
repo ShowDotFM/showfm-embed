@@ -377,6 +377,90 @@
 		creditClaim?.set(open && !!episode && episode.credit !== false);
 	});
 
+	// ── room for the page under the bar ────────────────────────────────
+	// The bar and the pill are fixed over the foot of the window. While one
+	// is there the host, at the end of the body, is as tall as it stands
+	// from the window's foot, so the end of the page can be scrolled clear
+	// of it; and an element of the page that takes the focus under it is
+	// scrolled clear (WCAG 2.4.11) when the browser shows a focus ring for
+	// it (:focus-visible), however the focus came. Never while a pointer's
+	// press on the page is under way, in a text field either: a page that
+	// moved under a press would be let go somewhere else. Only an element
+	// that fits in the room above the bar, so its top never leaves the
+	// window. One that something fixed or stuck holds in its place is left
+	// alone: a scroll does not move it. The tree is not asked what holds
+	// it, since a closed shadow root does not say: the page is moved and,
+	// if the element has not gone up the window with it, put back in the
+	// same turn, before the browser draws. Both moves are made at once,
+	// also on a page that scrolls smoothly. The sheet is modal: nothing
+	// behind it holds the focus.
+	let surface = $state<HTMLElement | null>(null);
+	// Whether a pointer's press on the page is under way (a mouse, a pen or
+	// a finger). It begins at pointerdown, and again at the mousedown a
+	// browser sends for a finger once the finger has left. It is over when
+	// the turn of its click is: by then a label has given its field the
+	// focus and a click's listener has called focus(), which are the
+	// pointer's too. pointercancel (a drag, a finger's scroll) and
+	// contextmenu get no click and end it with their turn; a release ends
+	// it 300 ms later if nothing else has.
+	let pressing = false;
+	$effect(() => {
+		let over: ReturnType<typeof setTimeout> | undefined;
+		const types = 'pointerdown mousedown pointerup mouseup pointercancel contextmenu click';
+		const press = ({ type }: Event) => {
+			clearTimeout(over);
+			if (/down/.test(type)) pressing = true;
+			else over = setTimeout(() => (pressing = false), /up/.test(type) ? 300 : 0);
+		};
+		for (const type of types.split(' ')) addEventListener(type, press, true);
+		return () => {
+			clearTimeout(over);
+			for (const type of types.split(' ')) removeEventListener(type, press, true);
+		};
+	});
+	$effect(() => {
+		const bar = surface;
+		if (!bar || sheet) return;
+		const keep = () => {
+			host.style.display = 'block';
+			host.style.height = `${Math.max(0, Math.ceil(innerHeight - bar.getBoundingClientRect().top))}px`;
+		};
+		keep();
+		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keep);
+		observer?.observe(bar);
+		const clear = (event: FocusEvent) => {
+			const target = event.composedPath()[0];
+			if (pressing || !(target instanceof Element) || bar.contains(target)) return;
+			try {
+				if (!target.matches(':focus-visible')) return;
+			} catch {
+				// A browser without the selector: the room at the end is enough.
+				return;
+			}
+			const box = target.getBoundingClientRect();
+			const over = bar.getBoundingClientRect();
+			const by = box.bottom - over.top + 8;
+			if (
+				box.bottom <= over.top ||
+				box.right <= over.left ||
+				box.left >= over.right ||
+				box.top < by
+			)
+				return;
+			const from = scrollY;
+			scrollBy({ top: by, behavior: 'instant' });
+			if (target.getBoundingClientRect().bottom > box.bottom - 1)
+				scrollTo({ top: from, behavior: 'instant' });
+		};
+		document.addEventListener('focusin', clear);
+		return () => {
+			observer?.disconnect();
+			document.removeEventListener('focusin', clear);
+			host.style.removeProperty('display');
+			host.style.removeProperty('height');
+		};
+	});
+
 	// ── waveform ───────────────────────────────────────────────────────
 	// Bar count from the real width, 3px bars with 2px gaps (compact), never
 	// stretched (drawWave). One canvas: the sheet is the bar, restyled.
@@ -387,6 +471,7 @@
 			progress: total > 0 ? time / total : 0,
 			played: palette.wave,
 			track: palette.waveTrack,
+			line: palette.waveLine,
 			knobRing: palette.bg,
 			compact: true,
 			wave: true,
@@ -451,6 +536,7 @@
 			aria-label={sheet ? formatString(s.playerLabel, { title: episode.title }) : p.nowPlaying}
 			onkeydown={sheet ? onSheetKey : undefined}
 			part="mini-player"
+			bind:this={surface}
 		>
 			<span class="line" aria-hidden="true"
 				><span style="width:{total > 0 ? Math.min(100, (time / total) * 100) : 0}%"></span></span

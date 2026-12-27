@@ -138,6 +138,29 @@ describe('BookingForm hydration', () => {
 			expect(target.querySelector('.bk-initial')).toHaveTextContent('T');
 		});
 
+		it('loads again in its place when it had failed before the form took over and the second ask loads', async () => {
+			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+			const asked: HTMLImageElement[] = [];
+			const make = document.createElement.bind(document);
+			const { target, image } = takeOver();
+			vi.spyOn(document, 'createElement').mockImplementation(((name: string) => {
+				const element = make(name);
+				if (name === 'img') asked.push(element as HTMLImageElement);
+				return element;
+			}) as typeof document.createElement);
+			const taken = vi.spyOn(image, 'removeAttribute');
+			const given = vi.spyOn(image, 'setAttribute');
+			await tick();
+			expect(asked).toHaveLength(1);
+			await fireEvent.load(asked[0]);
+			// The server's image, in its place: its address taken away and given back.
+			expect(taken.mock.calls).toEqual([['src']]);
+			expect(given.mock.calls).toEqual([['src', 'https://media.example.test/cover.png']]);
+			expect(target.querySelector('img.bk-cover')).toBe(image);
+			expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
+			expect(target.querySelector('.bk-initial')).toBeNull();
+		});
+
 		it('stays when it had loaded before the form took over', async () => {
 			vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
 			vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(600);

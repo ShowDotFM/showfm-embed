@@ -103,6 +103,7 @@ const FR: Strings &
 	nextMatch: 'Résultat suivant',
 	clearSearch: 'Effacer la recherche',
 	loadingTranscript: 'Chargement de la transcription',
+	transcriptLoaded: 'Transcription chargée',
 	transcriptError: 'Chargement de la transcription impossible. L’épisode continue.',
 	transcriptIdle: 'Lancez un épisode pour suivre sa transcription ici.',
 	transcriptNone: 'Cet épisode n’a pas de transcription.',

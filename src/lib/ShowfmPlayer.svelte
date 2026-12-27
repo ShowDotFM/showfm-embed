@@ -529,7 +529,12 @@
 		width: 34px;
 		height: 34px;
 	}
-	.facade-play:focus-visible {
+	/* The player's ring, also for the two links of a player that could not
+	   load: the credit, and the page's own link, which the page's styles for
+	   its links still win over. */
+	.facade-play:focus-visible,
+	.credit:focus-visible,
+	::slotted(a:focus-visible) {
 		outline: 2px solid var(--pp-focus);
 		outline-offset: 2px;
 	}
@@ -553,11 +558,15 @@
 		gap: 3px;
 		min-width: 0;
 	}
+	/* The words wrap in a narrow column: none is cut. */
 	.facade-title,
 	.facade-meta {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
+	}
+	/* The compact card has the room for a second line of them at its own
+	   height: the bar keeps to the foot with no gap kept above it. */
+	.facade-compact {
+		gap: 0;
 	}
 	.facade-title {
 		font-weight: 700;
@@ -583,12 +592,15 @@
 	}
 
 	/* ── suspended show ──────────────────────── */
+	/* The sentence wraps inside the card, so none of it is cut in a narrow
+	   column or under a visitor's wider text spacing, and it never widens
+	   the page. Where it needs a second line the card grows by it. */
 	.notice p {
 		margin: 0;
+		min-width: 0;
+		max-width: 100%;
 		color: var(--pp-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.fallback {
@@ -597,15 +609,29 @@
 		justify-content: center;
 		gap: 4px;
 	}
-	/* With no payload the credit shows (creditWanted), in the muted colour. */
+	/* With no payload the credit shows (creditWanted), in the muted colour.
+	   It and the page's link are each 24px tall to press (WCAG 2.5.8), one
+	   straight under the other. */
 	.credit {
+		/* Not a flex box: that would drop the space before "show.fm". */
+		display: inline-block;
+		min-height: 24px;
+		line-height: 24px;
+		margin-top: -4px;
 		font-size: 11px;
 		color: var(--pp-muted);
 		text-decoration: none;
 	}
 	/* The page's own link styles win over these, as they should. */
 	::slotted(a) {
+		display: inline-flex;
+		align-items: center;
+		min-height: 24px;
 		color: var(--pp-accent-text);
 		font-weight: 600;
+	}
+	/* The fall back's audio control is never wider than the card. */
+	::slotted(audio) {
+		max-width: 100%;
 	}
 </style>

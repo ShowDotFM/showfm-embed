@@ -301,11 +301,19 @@ test('German: the strings fit the search row at 340px', async ({ page }) => {
 	await transcriptReady(page);
 	await page.getByRole('button', { name: 'Abspielen', exact: true }).click();
 	const host = page.locator('showfm-transcript');
-	await page.getByRole('searchbox', { name: 'Transkript durchsuchen' }).fill('bread');
+	const headHeight = () =>
+		host.evaluate((element) => element.shadowRoot!.querySelector('.head')!.clientHeight);
+	// One row before a search.
+	expect(await headHeight()).toBe(54);
+	const field = page.getByRole('searchbox', { name: 'Transkript durchsuchen' });
+	await field.fill('bread');
 	await expect(host.locator('.count')).toHaveText('1 von 5');
+	// In a card this narrow the count and its buttons go under the field,
+	// which keeps the room to show the word that is searched for.
+	expect(await headHeight()).toBe(90);
 	expect(
-		await host.evaluate((element) => element.shadowRoot!.querySelector('.head')!.clientHeight)
-	).toBe(54);
+		await field.evaluate((input: HTMLInputElement) => input.scrollWidth <= input.clientWidth)
+	).toBe(true);
 	expect(await spills(host)).toEqual({ out: [], pageScrolls: false });
 });
 

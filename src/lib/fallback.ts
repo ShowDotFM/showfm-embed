@@ -7,7 +7,8 @@
  * the links search engines follow. On upgrade the element draws itself in
  * its shadow root; the links stay in the light DOM.
  *
- *   player and play button: a title link, then <audio controls preload="none">
+ *   player and play button: a title link, then <audio controls preload="none">,
+ *                           named with the title
  *   episode list:           <ul><li><a href>title</a></li>...</ul>
  *   transcript:             <div><p><strong>Speaker:</strong> text</p>...</div>
  *
@@ -101,14 +102,22 @@ function tagged(url: string, sourceTag: string | undefined): string {
 /**
  * Fallback for `<showfm-player>` and `<showfm-play>`: the title linked to
  * the listen page, then a plain audio control when the episode has audio.
+ * The control is named with the title (`aria-label`), so a page with several
+ * does not read as several unnamed players. A title that is empty, or only
+ * spaces, tabs and line breaks, gives no name.
  */
 export function renderEpisodeHTML(
 	episode: FallbackEpisode,
 	options: RenderEpisodeOptions = {}
 ): string {
 	const audio = safeUrl(episode.audio?.url);
+	const title = episode.title;
+	const name =
+		typeof title === 'string' && /[^ \t\n\r]/.test(title)
+			? ` aria-label="${escapeHtml(title)}"`
+			: '';
 	const control = audio
-		? `<audio controls preload="none" src="${escapeHtml(tagged(audio, options.sourceTag))}"></audio>`
+		? `<audio controls preload="none" src="${escapeHtml(tagged(audio, options.sourceTag))}"${name}></audio>`
 		: '';
 	return link(episode.links?.listen, episode.title) + control;
 }

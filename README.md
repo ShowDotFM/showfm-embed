@@ -281,7 +281,7 @@ The playing or paused row has a Transcript button when the episode has a transcr
 
 <showfm-play episode="11111111-2222-4333-8444-555555555555">
 	<a href="https://show.fm/your-show/e/your-episode">Your Episode</a>
-	<audio controls preload="none" src="https://m.cdn.media/..."></audio>
+	<audio controls preload="none" src="https://m.cdn.media/..." aria-label="Your Episode"></audio>
 </showfm-play>
 ```
 
@@ -324,6 +324,7 @@ The page has one mini-player. It appears after the first play from a play button
 - **"Powered by show.fm"** shows in the mini-player when no embed above it on the page shows it, so a page with only play buttons still carries it once. Buttons with `mini-player="off"` open no mini-player, so the first of them shows the credit beside itself, in the button's muted text. It never wraps, so the button keeps its 40px line (48px for the large label): where "Powered by show.fm" does not fit, it shows "show.fm", never less, in any font. Where even that leaves too little room, the button's label gives way and ends in an ellipsis ("Pause · 52 min left" is long); the button keeps its full name. The credit is always a link named "Powered by show.fm". Give a button that carries the credit at least about 90px of width with `size="sm"`, or about 130px with `size="lg"` (its icon alone is 56px, its label keeps 60px of padding and icon): below that, the button and "show.fm" can't share one line, so the credit runs past the container's edge rather than wrapping or disappearing.
 - `--showfm-bottom-offset` lifts it above a cookie bar or a chat bubble. Set it on the page (`:root`) or on the element that opens the mini-player. The other [styling hooks](#styling-hooks) work the same way: the mini-player takes those of the element that opened it.
 - Opening it never moves focus. It says "Now playing: {title}" through a polite live region, and announces pausing, playing, a speed change and a suspended show. Under reduced motion nothing animates.
+- While the bar or the pill is there, the `showfm-mini-player` element at the end of the body is as tall as the bar stands from the foot of the window, so the last lines of the page can be scrolled clear of it. An element of the page that takes the focus under the bar, and that the browser shows a focus ring for (`:focus-visible`), is scrolled clear of it when it fits in the room above the bar. An element that something fixed or stuck holds in its place is left alone, in any shadow root: the page is moved and, when the element has not moved with it, put back before the browser draws. Both moves are made at once, also on a page that scrolls smoothly. A focus that comes while a pointer's press on the page is under way moves nothing, a text field included: from the press until its click has been handled, so also for the field that a label or a click's listener gives the focus, and for 300 ms after a release that no click follows. A focus that a script brings when no press is under way is scrolled clear like any other. A press is hidden from the mini-player only on a page whose own listeners on the window, added before the mini-player's, stop both `pointerdown` and `mousedown` there. A focus inside a closed shadow root shows no ring at the root's host, so it is not seen. Closing the mini-player gives the room back.
 - From outside, style it with `showfm-mini-player::part(mini-player)`.
 - The mini-player keeps playing while the visitor scrolls, not across page loads (unless the site is a single-page app).
 
@@ -361,7 +362,7 @@ How it behaves:
 - Speaker names come from the transcript's voice tags and show when the speaker changes. Unlabelled speakers ("Speaker A") show no name.
 - A transcript without word timings highlights whole lines. So does one whose timings no longer match the audio (a word outside its line, or lines that run past the end of the audio), which happens when the audio is replaced after transcription.
 - Long transcripts stay light: only the lines near the one in view are in the page, plus the line being spoken and the active match. A 15,000-word transcript keeps well under 300 lines in the DOM.
-- Nothing in it is a live region except the search count, so a screen reader is not interrupted by every word, nor by its loading, error or suspended messages. The line being spoken has `aria-current`. When the area under the search row changes (Try again, a new episode, a suspended show) and focus was in it, focus moves to what replaces it rather than to the page.
+- Nothing in it is a live region except the search count, so a screen reader is not interrupted by every word, nor by its loading, error or suspended messages. (A transcript that a `load="click"` press loaded says so once: see [Load on click](#load-on-click).) In a card under 400px wide the search field has a row to itself, and the count and its buttons go under it. The line being spoken has `aria-current`. When the area under the search row changes (Try again, a new episode, a suspended show) and focus was in it, focus moves to what replaces it rather than to the page.
 - Under reduced motion it jumps to the line instead of scrolling smoothly. Nothing animates.
 - The transcript is offered only when the audio and the WebVTT are both on a show.fm media host. Otherwise, with `episode` the element renders nothing; following, it says "There’s no transcript for this episode."
 - If the transcript cannot load it says so, with Try again; playback is not affected. A suspended show shows "This show isn’t available right now." An unknown or unpublished `episode` (404) renders nothing and gives back its reserved height.
@@ -396,7 +397,7 @@ How it behaves:
 
 - `link` is the booking page's address (`https://book.show.fm/your-show/guest-interview`) or its last two parts.
 - The link inside the element is the fallback. It shows before the script loads and without JavaScript.
-- The form's code loads the first time one is on the page (a chunk next to `v1.js`, under 42 kB gzipped). A page with no booking element loads none of it.
+- The form's code loads the first time one is on the page (a chunk next to `v1.js`, under 43 kB gzipped). A page with no booking element loads none of it.
 - With `load="click"` the form waits: it loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. It has no facade to press: see [Load on click](#load-on-click).
 - On a page with a Content Security Policy, the form needs its styles and the booking host allowed: see [Content Security Policy](#content-security-policy).
 
@@ -421,7 +422,10 @@ How it behaves:
   }
   ```
 
-- Focus follows the steps: to the times after a day is chosen (on a narrow form), to the details' heading, back to the times, back to the calendar's first day with a time, and to the heading of the screen after a request. Step changes and problems are announced to screen readers, each once. So is a chosen day: "Selected date: Saturday, December 26, 2026" (the `dateSelected` string), in a line of the form that is not drawn, at the press and before the count of that day's times. A turn of the month announces no day. The calendar is one tab stop with arrow keys, Home, End, Page Up and Page Down.
+- Focus follows the steps: to the times after a day is chosen (on a narrow form), to the details' heading, back to the times, back to the calendar's first day with a time, and to the heading of the screen after a request. Step changes and problems are announced to screen readers, each once. So is a chosen day: "Selected date: Saturday, December 26, 2026" (the `dateSelected` string), in a line of the form that is not drawn, at the press and before the count of that day's times. A turn of the month announces no day, and a change of `lang` empties that line: the sentence is not left in the old language, nor said again in the new. A second press of the chosen day changes nothing: its times, and a time chosen among them, stay. The calendar is one tab stop with arrow keys, Home, End, Page Up and Page Down.
+- A time zone button is named by the zone it shows and then by what it does ("UK, Ireland Time (10:00 AM GMT) Change time zone"), and shows the zone's name in full, on two lines where one is too short. In the chooser, a search says what it finds in a status line: "3 time zones" (the `timeZonesFoundOne` and `timeZonesFoundOther` strings) or "No timezones found for ...".
+- A pressed button that goes hands its focus on: a month button that reaches the end of the range, to the other one; "Retry availability", to the month's name; "Retry times", to the heading over the times; "Remove link", to "Add another link". Each guest's Name and Email are in a group named for the guest ("Guest 1").
+- The edge of each field stands 3:1 against the form, in both appearances and with a `--showfm-border` of your own. The link under the form stands on a patch of the form's surface, so it reads on a page of any colour.
 - Its type follows the page's font and font size. Nothing in it has a fixed pixel size, so it holds at 200% text size and at 320px wide.
 - Its headings are heading elements and start at the second level (`h2`), for a form inside a page that has its own `h1`.
 - Every attribute is live: change `link` and it starts again on that link; change `theme`, `accent` or `lang` and it redraws. A change of `lang`, or of its strings, keeps the day, the time and the answers; a ticked consent whose sentence now reads differently is asked for again, in the new words. From the press of the submit button until the booking host has answered, a change of `link` or `host` waits, and a request that is accepted always shows its confirmation. Moving the element within the page changes nothing in it.
@@ -531,6 +535,28 @@ A page with a Content Security Policy must allow what the elements draw with and
 - **The booking form and its thank-you message** need the booking host (`https://book.show.fm`) in `connect-src`, for the form's and the message's requests, and in `frame-src`, for the check page a link can ask for before a request. Without `frame-src` the check page does not load, and the form does what it does when the check page has not started. The show's cover loads from its own address, which `img-src` must allow; without it the form shows the show's initial, as it does for a show with no cover.
 - **A site that cannot allow inline styles** can use the iframe pages of the player and the list: the embed code builder in show.fm writes their code. A framed page is styled under its own host's policy, not the site's, and the site's policy needs only that host, embed.cdn.media, in `frame-src`.
 
+## Accessibility
+
+The elements are built and tested to WCAG 2.2 level AA: in Chromium, Firefox and WebKit, in the light and dark appearances, at 320 CSS pixels wide and at 200% zoom, with axe-core and with tests of the keyboard, the focus and what is announced.
+
+What the elements do:
+
+- Every control has a name and a role, works from the keyboard, and shows a focus ring that stands 3:1 against what is around it. A control that carries words is named by those words: a time zone button reads "UK, Ireland Time (10:00 AM GMT) Change time zone".
+- Text reaches 4.5:1 on the surface it is on, whatever the [styling hooks](#styling-hooks) are set to. What marks a control reaches 3:1: the fill of a button, the edge of a field in the booking form, the played waveform, and the scrubber's track line before anything has played.
+- What changes without the focus moving is announced once, in a polite status line: playing, pausing, a speed change, an episode that cannot be played, the count a search finds, a chosen day, a list or a transcript that a press loaded.
+- Focus never falls to the page. When a pressed control goes, focus moves to its neighbour: "Try again" when the audio fails, the other month button at the end of the calendar's range, the heading over what a retry reloads, "Add another link" when a link is removed, and the first control of a list or a transcript that a `load="click"` press loaded.
+- A focused control is never wholly under something else: the booking form scrolls a time clear of its Confirm bar, and the [mini-player](#the-mini-player) keeps room for itself at the end of the page and scrolls clear of its bar an element of the page that the keyboard brings the focus to there.
+- Nothing is pushed out of a card at 320 pixels, and the sentences the elements say for themselves wrap there: the `load="click"` facade's, and a player's that could not load or whose show is not available. What stays on one line and ends in an ellipsis is what a show wrote, where the [height contract](#the-height-contract) leaves it one line: an episode's title and its show and date line in the player (the video fall back's message stands in that line), the title in the mini-player, and the reader's line of context. The whole title is in the link's name and on the page it opens. A list's descriptions are clamped to the lines its layout gives them.
+- Targets are 24 by 24 pixels or more, or 24 pixels clear of each other. Under reduced motion nothing animates but the loading spinners, slowly. In forced colours the chosen day and the filled buttons keep a mark.
+
+What the page must provide:
+
+- **Room for the mini-player.** While it is open, the mini-player's own element, at the end of the body, is as tall as the bar, so the end of the page scrolls clear of it. A page whose body is a row of columns (`display: flex` with a row direction, or a grid) gets that room as one more item: give `showfm-mini-player` a place in the layout, or wrap the page's content in one element.
+- **Contrast for elements with no card.** The play button, its messages and the Minimal list are drawn on the page: set `--showfm-background` to the page's colour when it is not white (see [Styling hooks](#styling-hooks)). The link under the booking form needs nothing: it stands on a patch of the form's own surface.
+- **A heading above the booking form.** Its headings start at the second level.
+- **Captions and transcripts.** The elements show a show's captions and transcript when it has them. Whether it has them is the show's.
+- A page's own styles do not reach inside the elements. A style that hides the focus ring of every button on the page (`outline: none`) does reach the `load="click"` facade, which is drawn in the page until it is pressed: the facade's own ring is more specific than a rule for `button` or `:focus`, and loses to a more specific rule (one with an id in it, say) or to `!important`.
+
 ## Styling hooks
 
 Every element reads the same `--showfm-*` custom properties. Set them on the page (`:root`) to style every embed, or on one element. They are a stable part of the package: a hook is never renamed or dropped within v1.
@@ -573,7 +599,7 @@ Colours stay readable whatever is set:
 - Every text colour reaches WCAG AA (4.5:1) on each surface it sits on: the card, the tint and the controls. A hook that does not is darkened or lightened until it does, so `--showfm-text`, `--showfm-muted` and `--showfm-accent-text` are preferences, not exact colours. The accent fill, the focus ring and the played waveform reach 3:1 on the card and on the tint (a playing row, the line being spoken). A pale accent is darkened, as the `accent` attribute always was.
 - A mid-tone `--showfm-surface` is lightened or darkened until text can reach 7:1 on it, which leaves room for the tint and the controls.
 - `--showfm-error` reaches 4.5:1 in the same way.
-- `--showfm-border` and `--showfm-wave` are decorative and used as written.
+- `--showfm-border` and `--showfm-wave` are decorative and used as written, with two exceptions that mark a control. The edge of a field in the booking form is the border colour moved away from the form's surface until it stands 3:1 against it. The scrubber's track line, one pixel tall from one end of the waveform to the other (up to two on a display scaled by a fraction, such as 125%, so that a whole row of the screen shows it), is the track's colour (`--showfm-wave`) moved until it stands 3:1 on the card.
 - Colours can be hex, `rgb()`, `hsl()` or a name. A translucent colour, or one the browser cannot read as sRGB, is ignored and the element keeps its own.
 - A pinned `accent` attribute wins over `--showfm-accent`, which wins over the show's colour. A surface wins over `theme`: set `--showfm-surface` inside `@media (prefers-color-scheme: dark)`, or under your site's own dark-mode class, to give dark mode its own.
 - The colour hooks are read again when the visitor's colour scheme changes and when an attribute changes on the element, `<html>` or `<body>`, which is how sites switch their own dark mode. A hook changed anywhere else shows on the element's next render.
@@ -600,7 +626,7 @@ For sites that need consent before any third-party request, `load="click"` makes
 	style="display:block;min-height:291px"
 >
 	<a href="https://show.fm/your-show/e/your-episode">Your Episode</a>
-	<audio controls preload="none" src="https://m.cdn.media/..."></audio>
+	<audio controls preload="none" src="https://m.cdn.media/..." aria-label="Your Episode"></audio>
 </showfm-player>
 <script>
 	/* the contents of @showfm/embed/cdn/click-loader.js */
@@ -613,15 +639,16 @@ For sites that need consent before any third-party request, `load="click"` makes
 - `showfm.load()` loads every facade at once, and every `load="click"` booking form and thank-you message, for consent tools, including elements added after the loader ran. It may run before `v1.js` has arrived: each element is marked, and loads when `v1.js` upgrades it.
 - A list's facade loads the list and moves focus to its first episode. Without the loader, a `load="click"` list shows its fallback links until `showfm.load()` runs.
 - A play button's facade is its button alone, in its 40px line. One press loads and plays, and opens the mini-player; focus stays on the button. Without the loader, it shows its fallback until `showfm.load()` runs.
-- A transcript's facade, "Load transcript", keeps the height the element reserves (`--showfm-height`, else 377px) and hides the fallback text behind it. One press loads the transcript. On a page with only a transcript, `showfm.load()` adds `v1.js` too.
+- A transcript's facade, "Load transcript", keeps the height the element reserves (`--showfm-height`, else 377px) and hides the fallback text behind it. One press loads the transcript and says "Transcript loaded" (the `transcriptLoaded` string). A press from the keyboard moves focus to its search field; a pointer's press moves it to the transcript's text, so a touch screen's keyboard does not come up over it. On a page with only a transcript, `showfm.load()` adds `v1.js` too.
+- A facade's button has a focus ring of its own, in the facade's text colour, whatever ring the page's theme draws. Its words wrap in a narrow column, so a facade there can be taller than the height the element reserves.
 - The booking form and its thank-you message have no facade: the loader draws nothing for them and there is nothing to press. With `load="click"` one of them loads no code and asks the booking host nothing, and shows its fallback, until `showfm.load()` runs. If the attribute is taken away it loads as soon as `v1.js` is on the page. `showfm.load()` marks them as it marks a facade and adds `v1.js` for them too, so it loads them on a page with no player as well. One added to the page after `showfm.load()` ran waits for the next `showfm.load()`. Without `load="click"`, on a page that uses the loader, they show their fallback until `v1.js` loads, which a press on any facade brings, and so does `showfm.load()` on a page with a facade or a `load="click"` booking element.
 - Set `data-src` on the loader's `<script>` to load a self-hosted copy of `v1.js`. Without it, the loader loads `v1.js` from embed.cdn.media.
-- The loader is about 4.7 kB as written (2.3 kB gzipped). iframes cannot be facades.
+- The loader is about 4.8 kB as written (2.3 kB gzipped). iframes cannot be facades.
 - The loader is pasted into the page, so a page keeps the copy it was given. A site that pasted the loader of 1.9.0 or earlier must paste this one in its place for `showfm.load()` to load a booking form or a thank-you message.
 
 ### The self-hosting loader
 
-`@showfm/embed/cdn/click-loader-local.js` is the loader for the show.fm WordPress plugin and other self-hosters. It is the same loader with no CDN default: the file names no host at all, so no path through it can load remote code (WordPress.org guideline 8). It is about 4.8 kB as written (2.4 kB gzipped).
+`@showfm/embed/cdn/click-loader-local.js` is the loader for the show.fm WordPress plugin and other self-hosters. It is the same loader with no CDN default: the file names no host at all, so no path through it can load remote code (WordPress.org guideline 8). It is about 4.9 kB as written (2.4 kB gzipped).
 
 ```html
 <script>
@@ -641,12 +668,14 @@ For sites that need consent before any third-party request, `load="click"` makes
 
 Each element upgrades the markup inside it. That markup is what shows before the script loads, without JavaScript, and to search engines, which keep following its links.
 
-| Element             | Markup inside it                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------- |
-| `showfm-player`     | `<a href="listen URL">title</a><audio controls preload="none" src="audio URL"></audio>` |
-| `showfm-episodes`   | `<ul><li><a href="listen URL">title</a></li>...</ul>`                                   |
-| `showfm-play`       | the same as the player                                                                  |
-| `showfm-transcript` | `<div><p><strong>Speaker:</strong> text</p>...</div>`                                   |
+| Element             | Markup inside it                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `showfm-player`     | `<a href="listen URL">title</a><audio controls preload="none" src="audio URL" aria-label="title"></audio>` |
+| `showfm-episodes`   | `<ul><li><a href="listen URL">title</a></li>...</ul>`                                                      |
+| `showfm-play`       | the same as the player                                                                                     |
+| `showfm-transcript` | `<div><p><strong>Speaker:</strong> text</p>...</div>`                                                      |
+
+The audio control is named with the episode's title (`aria-label`), so a page with several players does not read as several unnamed controls before the script loads or without it. A title that is empty, or only spaces, tabs and line breaks, gives no name.
 
 `renderEpisodeHTML(episode, options)` and `renderEpisodeListHTML(podcast, episodes, options)` in `@showfm/embed/server` produce exactly this markup from public API payloads, HTML-escaped, and drop any link that is not `http` or `https`. `renderTranscriptHTML(cuesOrVtt, options)` takes the WebVTT text or parsed cues: one paragraph per speaker's turn, named, and one per cue for unlabelled speakers. `episodeJsonLd(episode)` returns optional schema.org `PodcastEpisode` data; put it in a `<script type="application/ld+json">` with `serializeJsonLd`, which escapes `<`.
 
@@ -660,7 +689,7 @@ The shared test cases are in the package at `@showfm/embed/fixtures/fallback/*.j
 - From npm, German and French are bundled. The CDN script carries English only: when an element's language resolves to German or French, it adds `locales/de.js` or `locales/fr.js` (under 0.6 kB gzipped) from next to itself, once per page, and the element re-renders in that language. An English page downloads nothing more.
 - The booking form's strings, in the same three languages, are part of its own code, so it loads no locale file. Its German is formal ("Sie"). In English it shows a refusal in the booking host's own words; in German and French it shows its own sentence for the refusal's code.
 - Override any string for every element with `window.showfmStrings = { error: '...' }` before the script runs, or for one element with `element.strings = { play: '...' }`. The element's own overrides win. The keys are in `STRING_TABLES.en`; the booking form's are the `BookingStringKey` type, listed in `BOOKING_STRING_TABLES.en` from `@showfm/embed/svelte`.
-- Keep overrides short. The compact player has 1px of spare height, so error, blocked and suspended messages must fit one line (40 characters is the limit the shipped strings keep). A longer one is cut with an ellipsis rather than adding a line.
+- Keep overrides short. The compact player has 1px of spare height, so error, blocked and suspended messages must fit one line (40 characters is the limit the shipped strings keep). A longer one in a loaded player is cut with an ellipsis rather than adding a line. The sentence of a player that could not load, or whose show is not available, wraps instead: a second line fits in the standard card and makes the compact one taller.
 
 ## The height contract
 

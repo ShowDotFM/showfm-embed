@@ -93,17 +93,22 @@ declare const __SHOWFM_LOCAL__: boolean;
 		`[${UI}][data-c]{padding:12px 14px}[${UI}][data-d]{background:#17151f;border-color:#ffffff1a;color:#ecebf0}` +
 		`@media(prefers-color-scheme:dark){[${UI}][data-a]{background:#17151f;border-color:#ffffff1a;color:#ecebf0}}` +
 		`[${UI}] div{display:flex;align-items:center;gap:14px;min-width:0}` +
-		`[${UI}] button{position:relative;flex:none;display:inline-grid;place-items:center;width:56px;height:56px;margin:0;padding:0 0 0 2px;border:0;border-radius:99px;background:var(--a);color:var(--f);cursor:pointer}` +
+		`[${UI}] button{position:relative;flex:none;display:inline-grid;place-items:center;width:56px;height:56px;margin:0;padding:0 0 0 2px;border:0;border-radius:99px;background:var(--a);color:inherit;cursor:pointer}` +
+		// The keyboard's ring is the facade's own, in its text colour on its
+		// card: a page's ring in the button's colour would be white on white.
+		`[${UI}] button:focus-visible{outline:2px solid;outline-offset:2px}[${UI}] svg{color:var(--f)}` +
 		`[${UI}][data-c] button{width:34px;height:34px}` +
 		`[${UI}] button[aria-busy=true]:after{content:"";position:absolute;inset:-4px;border:2px solid transparent;border-top-color:var(--a);border-radius:99px;animation:showfm-spin .9s linear infinite}` +
 		`@keyframes showfm-spin{to{transform:rotate(1turn)}}` +
 		`[${UI}] span{display:flex;flex-flow:column;gap:3px;min-width:0}` +
-		`[${UI}] :is(b,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+		// The words wrap in a narrow column: none is cut.
+		`[${UI}] :is(b,small){overflow-wrap:anywhere}` +
 		`[${UI}] b{font-size:16px;line-height:1.3}[${UI}][data-c] b{font-size:14px;line-height:1.25}` +
 		`[${UI}] small{font-size:13px;opacity:.75}[${UI}][data-c] small{font-size:11.5px}` +
 		`[${UI}] i{height:3px;border-radius:3px;background:currentColor;opacity:.15}` +
 		// The play button's facade: its 34px button alone, in a 40px line.
-		`[${UI}][data-p]{display:inline-flex;width:auto;padding:0;border:0;background:none}[${UI}][data-p] :is(span,i){display:none}`;
+		// It has no card, so its ring takes the page's own text colour.
+		`[${UI}][data-p]{display:inline-flex;width:auto;padding:0;border:0;background:none;color:inherit}[${UI}][data-p] :is(span,i){display:none}`;
 	d.head.append(style);
 
 	/** WCAG: white on the accent unless black has the better contrast. */

@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { formatString, type Language } from '../strings.js';
 	import Icon from './Icon.svelte';
-	import type { BookingStringKey, BookingStrings } from './strings.js';
+	import { plural, type BookingStringKey, type BookingStrings } from './strings.js';
 	import { ZONE_GROUPS, currentTime, zoneListLabel } from './time.js';
 	import type { BookingTimeFormat } from './types.js';
 
@@ -49,6 +49,14 @@
 				);
 			return { key: group.key, name, zones };
 		}).filter((group) => group.zones.length);
+	});
+
+	/** What a search found, for a screen reader: nothing for the whole list. */
+	const found = $derived.by(() => {
+		if (!groups.length) return formatString(strings.noTimeZones, { query });
+		if (!query.trim()) return '';
+		const n = groups.reduce((sum, group) => sum + group.zones.length, 0);
+		return formatString(strings[`timeZonesFound${plural(language, n)}`], { n });
 	});
 
 	$effect(() => {
@@ -129,9 +137,9 @@
 					{/each}
 				</div>
 			{/each}
-			{#if !groups.length}
-				<p class="tz-none">{formatString(strings.noTimeZones, { query })}</p>
-			{/if}
+			<!-- Says what a search found. Always here, so that a change of its
+			     words is announced; drawn only when the search found nothing. -->
+			<p class="tz-none" class:tz-found={groups.length > 0} role="status">{found}</p>
 		</div>
 	</div>
 </dialog>
@@ -205,7 +213,7 @@
 	.tz-input {
 		width: 100%;
 		padding: 0.5rem 1rem 0.5rem 2.5rem;
-		border: 1px solid var(--pp-border);
+		border: 1px solid var(--pp-field);
 		border-radius: 0.5rem;
 		background: var(--pp-bg);
 		color: var(--pp-fg-strong);
@@ -277,5 +285,15 @@
 		padding: 2rem 1rem;
 		text-align: center;
 		color: var(--pp-muted);
+	}
+	.tz-found {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
 	}
 </style>

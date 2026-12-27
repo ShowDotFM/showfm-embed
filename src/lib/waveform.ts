@@ -15,6 +15,11 @@ export interface WaveDrawOptions {
 	played: string;
 	/** Bar color for the remainder */
 	track: string;
+	/**
+	 * The colour of the track line, 3:1 on the card: a line from end to end
+	 * under the bars, so the control is seen before anything has played.
+	 */
+	line?: string;
 	/** Knob outline color for the plain-bar fallback (the card background) */
 	knobRing: string;
 	compact: boolean;
@@ -89,6 +94,21 @@ export function drawWave(canvas: HTMLCanvasElement, options: WaveDrawOptions): v
 	ctx.clearRect(0, 0, w, h);
 
 	const progress = Math.max(0, Math.min(1, options.progress));
+	// Drawn last, over the bars, in the middle, where every bar crosses it.
+	// On whole device pixels: where a CSS pixel is not a whole number of
+	// them (a 125% display), a line laid on CSS pixels falls across two rows
+	// and is drawn fainter in each. One tall at 1, two up to 2, three up to
+	// 3: there the browser also fits the canvas to its box again, which
+	// spreads one row over two of the screen and leaves one of two whole.
+	const line = () => {
+		if (!options.line) return;
+		const y = Math.round(Math.floor((h - 1) / 2) * dpr) / dpr;
+		const tall = Math.ceil(dpr) / dpr;
+		ctx.fillStyle = options.line;
+		ctx.fillRect(0, y, w, tall);
+		ctx.fillStyle = options.played;
+		ctx.fillRect(0, y, w * progress, tall);
+	};
 
 	if (options.wave && options.peaks.length > 0) {
 		const gap = options.compact ? 2 : 2.5;
@@ -107,6 +127,7 @@ export function drawWave(canvas: HTMLCanvasElement, options: WaveDrawOptions): v
 			roundedRect(ctx, x, y, barWidth, barHeight, Math.min(barWidth / 2, 1.6));
 			ctx.fill();
 		}
+		line();
 		return;
 	}
 
@@ -116,6 +137,7 @@ export function drawWave(canvas: HTMLCanvasElement, options: WaveDrawOptions): v
 	ctx.fillStyle = options.track;
 	roundedRect(ctx, 0, y, w, barHeight, barHeight / 2);
 	ctx.fill();
+	line();
 	ctx.fillStyle = options.played;
 	roundedRect(ctx, 0, y, Math.max(barHeight, w * progress), barHeight, barHeight / 2);
 	ctx.fill();

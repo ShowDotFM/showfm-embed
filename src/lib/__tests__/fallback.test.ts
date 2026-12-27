@@ -45,7 +45,33 @@ describe('shared fixtures', () => {
 describe('renderEpisodeHTML', () => {
 	it('is the title link and a plain audio control (design page 7)', () => {
 		expect(server.renderEpisodeHTML(episode)).toMatchInlineSnapshot(
-			`"<a href="https://show.fm/test-signal/e/episode-one">Episode One</a><audio controls preload="none" src="https://m.cdn.media/one.mp3"></audio>"`
+			`"<a href="https://show.fm/test-signal/e/episode-one">Episode One</a><audio controls preload="none" src="https://m.cdn.media/one.mp3" aria-label="Episode One"></audio>"`
+		);
+	});
+
+	it('names the audio control with the episode’s title, escaped as the link’s text is', () => {
+		const label = (title: string) =>
+			/<audio controls preload="none" src="https:\/\/m\.cdn\.media\/one\.mp3" aria-label="([^"]*)"><\/audio>$/.exec(
+				server.renderEpisodeHTML({ ...episode, title })
+			)?.[1];
+		expect(label('Episode One')).toBe('Episode One');
+		// Nothing of a title can end the attribute or start a tag.
+		expect(label(HOSTILE)).toBe(server.escapeHtml(HOSTILE));
+		expect(label(HOSTILE)).not.toMatch(/[<>"']/);
+		expect(server.renderEpisodeHTML({ ...episode, title: HOSTILE }).match(/<[a-z]+/g)).toEqual([
+			'<a',
+			'<audio'
+		]);
+	});
+
+	it.each([
+		['empty', ''],
+		['only spaces, tabs and line breaks', ' \t\r\n ']
+	])('gives the audio control no name for a title that is %s', (_name, title) => {
+		const html = server.renderEpisodeHTML({ ...episode, title });
+		expect(html).not.toContain('aria-label');
+		expect(html).toContain(
+			'<audio controls preload="none" src="https://m.cdn.media/one.mp3"></audio>'
 		);
 	});
 

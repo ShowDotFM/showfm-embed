@@ -434,6 +434,15 @@ export function createBooking(options: BookingOptions) {
 		const who = given ? { show: given.show.slug, link: given.link.slug } : asked;
 		return `${hostOf() ?? ''} ${linkOf() ?? ''} ${who ? `${who.show}/${who.link}` : ''}`;
 	});
+	// A sentence said in one language is not left in the status line in
+	// another: the line is emptied, which says nothing.
+	let spokenIn: string | undefined;
+	$effect(() => {
+		const now = options.language();
+		if (spokenIn !== undefined && spokenIn !== now) untrack(() => (announcement = ''));
+		spokenIn = now;
+	});
+
 	let shown: string | undefined;
 	let known: BookingLinkData | null = null;
 	let confirmedOn: string | undefined;
@@ -837,6 +846,9 @@ export function createBooking(options: BookingOptions) {
 
 		selectDate(day: string) {
 			if (locked || !dates.includes(day)) return;
+			// The chosen day pressed again: its times, and a time chosen among
+			// them, stay as they are. Nothing asks for them a second time.
+			if (day === selectedDate) return;
 			// The form's status line says which day, and says it first: it is
 			// written to the page before the times open, whose own line then
 			// counts them when they arrive.

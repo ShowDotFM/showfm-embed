@@ -134,11 +134,15 @@
 	// An image still loading when the listener is added will be heard. One
 	// that has already failed (in markup drawn on a server, say) may have
 	// fired its event before: if none comes, an image off the page asks for
-	// the same address and answers for it.
+	// the same address and answers for it. If it fails, the initial is drawn;
+	// if it loads, the image on the page loads again: its address is taken
+	// away and given back, because one browser does not load a failed image
+	// again when it is only given the same address.
 	$effect(() => {
 		const image = coverImage;
 		if (!image) return;
-		const failed = () => (failedCover = cover);
+		// The address the image itself holds is the one that failed.
+		const failed = () => (failedCover = image.getAttribute('src'));
 		image.addEventListener('error', failed);
 		const timer =
 			image.complete && !image.naturalWidth
@@ -147,8 +151,14 @@
 						if (!address || address === failedCover) return;
 						const again = document.createElement('img');
 						again.setAttribute('referrerpolicy', 'no-referrer');
+						// An answer about an address the form has left is not taken.
 						again.addEventListener('error', () => {
 							if (address === cover) failedCover = address;
+						});
+						again.addEventListener('load', () => {
+							if (address !== cover) return;
+							image.removeAttribute('src');
+							image.setAttribute('src', address);
 						});
 						again.src = address;
 					})
@@ -281,7 +291,7 @@
 	class="bk"
 	part="booking"
 	bind:this={root}
-	style="{look.vars};{bookingAccentVars(look.accent, look.palette.bg)}"
+	style="{look.vars};{bookingAccentVars(look.accent, look.palette.bg, look.palette.border)}"
 	lang={lang ?? undefined}
 	data-step={booking.step}
 	data-phase={booking.phase}
@@ -371,7 +381,6 @@
 						<button
 							type="button"
 							class="bk-zone"
-							aria-label={s.changeTimeZone}
 							disabled={booking.locked}
 							onclick={() => (zoneOpen = true)}
 						>
@@ -382,6 +391,8 @@
 										booking.timeFormat
 									)}){/if}
 							</span>
+							<!-- The name starts with the words the button shows, then says what it does. -->
+							<span class="bk-vh">{s.changeTimeZone}</span>
 							<Icon name="down" />
 						</button>
 					</div>
@@ -647,9 +658,7 @@
 	}
 	.bk-zone-name {
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 	.bk-zone :global(svg:last-child) {
 		width: 0.875em;
@@ -778,10 +787,23 @@
 		text-align: center;
 		font-size: 0.929em;
 	}
+	/* This link is under the card, on the page. It stands on a patch of the
+	   form's own surface, so its colour reads whatever the page's colour is;
+	   the margin takes back the padding, and the line stays where it was. */
 	.bk-link {
+		display: inline-block;
+		max-width: 100%;
+		margin: -0.25rem 0;
+		padding: 0.25rem 0.625rem;
+		border-radius: 0.5rem;
+		background: var(--pp-bg);
 		color: var(--pp-accent-text);
 		text-decoration: underline;
 		text-underline-offset: 0.2em;
+	}
+	/* The ring is drawn on the patch, not on the page around it. */
+	.bk-link:focus-visible {
+		outline-offset: -2px;
 	}
 
 	/* ── Wide: the link's details, the calendar and the times side by side ─ */
