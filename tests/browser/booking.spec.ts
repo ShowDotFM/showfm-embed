@@ -41,6 +41,7 @@ import {
 	openDays,
 	refusal,
 	serveBooking,
+	slotsFor,
 	type BookingMock,
 	type BookingPage
 } from './booking-harness';
@@ -3265,6 +3266,104 @@ test.describe('level AA', () => {
 			}
 			expect(hidden).toEqual([]);
 		});
+	}
+
+	// Tab from the head of the step meets times that are inside the window
+	// and behind the bar, which stays at the window's foot. The browser
+	// scrolls such a time clear by the time's scroll margin (Chromium from
+	// 148, Firefox, WebKit; Chromium 143 scrolled for a focus only when the
+	// control was outside the window).
+	/** The focused control of the times step, and the share of it that is on top; null when the focus is elsewhere. */
+	const focusedInStep = (form: Locator) =>
+		form.evaluate((host) => {
+			const root = host.shadowRoot!;
+			const focused = root.activeElement as HTMLElement | null;
+			if (!focused?.closest('.ts') || focused.closest('.ts-confirm')) return null;
+			const box = focused.getBoundingClientRect();
+			let seen = 0;
+			let asked = 0;
+			for (let x = 1; x <= 5; x++) {
+				for (let y = 1; y <= 5; y++) {
+					asked += 1;
+					const top = root.elementFromPoint(
+						box.left + (box.width * x) / 6,
+						box.top + (box.height * y) / 6
+					);
+					if (top && (focused.contains(top) || top.contains(focused))) seen += 1;
+				}
+			}
+			return {
+				name: focused.textContent!.trim() || focused.getAttribute('value') || focused.localName,
+				time: focused.classList.contains('ts-slot'),
+				share: seen / asked,
+				top: Math.round(box.top)
+			};
+		});
+	/** A day with eight times. */
+	const eightTimes = () => {
+		const mock = bookingMock();
+		mock.day = {
+			status: 200,
+			body: {
+				data: {
+					date: DAY,
+					timezone: 'Europe/London',
+					link_timezone: mock.data.link.timezone,
+					slots: slotsFor(DAY).slice(0, 8)
+				}
+			}
+		};
+		return mock;
+	};
+	for (const [width, height] of [
+		[640, 450],
+		[320, 640]
+	] as const) {
+		for (const where of ['on a page', 'in a frame'] as const) {
+			test(`Tab through a day’s eight times ${where}, ${width} by ${height}: each focused control of the step is clear of the bar`, async ({
+				page
+			}) => {
+				const mock = eightTimes();
+				let form: Locator;
+				if (where === 'on a page') {
+					form = await open(page, { mock, viewport: width });
+					await page.setViewportSize({ width, height });
+				} else {
+					mocks.push(mock);
+					await page.setViewportSize({ width: width + 80, height: height + 200 });
+					await serveBooking(
+						page,
+						`<iframe src="/inner" title="Booking" width="${width}" height="${height}" frameborder="0"></iframe>`,
+						mock,
+						{ pages: { '/inner': bookingTag() } }
+					);
+					form = page.frameLocator('iframe').locator('showfm-booking');
+				}
+				// By the keyboard from the start: the day, then Tab by Tab.
+				await dayButton(form).focus();
+				await page.keyboard.press('Enter');
+				await expect(slot(form, '9:00 AM')).toBeVisible();
+				// From the top of the page, as a visitor who Tabs into the step.
+				await form.evaluate((host) => {
+					(host.shadowRoot!.activeElement as HTMLElement | null)?.blur();
+					scrollTo(0, 0);
+				});
+				const times: string[] = [];
+				const hidden: string[] = [];
+				for (let press = 0; press < 20 && times.length < 8; press++) {
+					await page.keyboard.press('Tab');
+					const state = await focusedInStep(form);
+					if (!state) continue;
+					if (state.time) times.push(state.name);
+					if (state.share < 1 || state.top < 0)
+						hidden.push(`${state.name}: ${Math.round(state.share * 100)}% at ${state.top}`);
+				}
+				expect(times).toHaveLength(8);
+				expect(hidden).toEqual([]);
+				// The page above a frame is left where it is.
+				if (where === 'in a frame') expect(await page.evaluate(() => scrollY)).toBe(0);
+			});
+		}
 	}
 
 	for (const [page_, background, text] of [
