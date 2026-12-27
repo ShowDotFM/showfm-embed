@@ -1,5 +1,28 @@
 # @showfm/embed
 
+## 1.10.0
+
+### Minor Changes
+
+- [#39](https://github.com/ShowDotFM/showfm-embed/pull/39) [`4778da3`](https://github.com/ShowDotFM/showfm-embed/commit/4778da3510d9d20dda45aad119c61c782eceb2bd) Thanks [@danmaby](https://github.com/danmaby)! - Accessibility, to WCAG 2.2 level AA.
+
+  - Booking form: a time zone button is named by the zone it shows and shows it in full; the edge of each field stands 3:1 against the form; a search of the time zones says what it finds (two new strings, `timeZonesFoundOne` and `timeZonesFoundOther`); a focused time is never under the Confirm bar; the link under the form reads on a page of any colour; a pressed button that goes hands its focus to a neighbour; each guest's fields are in a group named for the guest; the chosen day and the filled buttons keep a mark in forced colours; the 12h and 24h switch shows its focus ring after an arrow key in every browser.
+  - Player: a narrow compact player keeps Mute inside its card, and a standard player as narrow as a 320 pixel window keeps its whole row of controls there at every speed, in a font as wide as DejaVu Sans too; an audio that fails after Play is announced and focus goes to "Try again"; the scrubber has a track line that can be seen before anything has played, drawn on whole device pixels, at least two of them on a display scaled by a fraction such as 125%; the link and the credit of a player that could not load are 24 pixels tall and show the player's own focus ring; the sentence of a player that could not load, or whose show is not available, wraps in a narrow card and under wider text spacing and never widens the page, and the fall back's audio control stays inside the card.
+  - Mini-player: it keeps room for itself at the end of the page, and scrolls clear of its bar an element of the page that takes the focus under it with a focus ring, when the element fits in the room above the bar and nothing fixed or stuck holds it in its place; a focus that comes while a pointer's press is under way moves nothing.
+  - Transcript: in a narrow card the search field keeps a row to itself, and the count of a search and its buttons go under it.
+  - Fallback markup: `renderEpisodeHTML` names its audio control with the episode's title (`aria-label`, after `src`). A title that is empty or only white space gives no name. The cases in `fixtures/fallback/` say the new bytes, with two new ones, and a port of the markup has to follow them.
+  - `load="click"`: the facade's button has a focus ring of its own on any theme, and its words wrap in a narrow column, in the player's own facade too. A transcript loaded by a press says "Transcript loaded" (a new string, `transcriptLoaded`) and takes the focus, as a list does: its search field after a press from the keyboard, its text after a pointer's press. A page that pasted an earlier loader must paste this one to get the ring and the wrapping.
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`f1bf54f`](https://github.com/ShowDotFM/showfm-embed/commit/f1bf54f73a844dc47caad6c11f291cd9e0f4d3e2) Thanks [@danmaby](https://github.com/danmaby)! - The booking form tells screen readers the date when a day is chosen ("Selected date: Saturday, December 26, 2026"), in English, German and French, with a new `dateSelected` string to reword it.
+
+### Patch Changes
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`f60a995`](https://github.com/ShowDotFM/showfm-embed/commit/f60a9958d2ef0641424707908c901fa2562e5bb0) Thanks [@danmaby](https://github.com/danmaby)! - The booking form shows the show's initial when its cover image does not load.
+
+- [#39](https://github.com/ShowDotFM/showfm-embed/pull/39) [`a6b3264`](https://github.com/ShowDotFM/showfm-embed/commit/a6b3264b115c67fc3976e817d92a8da518592684) Thanks [@danmaby](https://github.com/danmaby)! - The booking form keeps a day's times when the chosen day is pressed a second time. On a wide form they were taken away and "Finding times…" stayed.
+
+- [#38](https://github.com/ShowDotFM/showfm-embed/pull/38) [`79f16ce`](https://github.com/ShowDotFM/showfm-embed/commit/79f16ce44716e53307b26901a361011547a18035) Thanks [@danmaby](https://github.com/danmaby)! - Ship `THIRD-PARTY-NOTICES.txt` next to `v1.js` (`@showfm/embed/cdn/THIRD-PARTY-NOTICES.txt`), with the licences and notices of the third-party code in the built files.
+
 ## 1.9.1
 
 ### Patch Changes
