@@ -752,6 +752,71 @@ underPolicies('a player with a video', async (page, served) => {
 	await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
 });
 
+// ── A player with a video moved to another document ───────────────────
+// A page moves the player into a frame's document, as it would into a
+// Document Picture-in-Picture window. The video's controls are in a shadow
+// root of their own inside the player's, and are given their CSS again
+// where they now are, as the player is.
+for (const [name, csp] of [
+	['no policy', undefined],
+	['a policy that allows no inline style', STRICT]
+] as const) {
+	test(`a player with a video moved into a frame’s document under ${name}: the video’s controls are drawn as they were`, async ({
+		page
+	}) => {
+		const errors: string[] = [];
+		// WebKit's notice of an observer that watches another window's
+		// document is not a throw of the player's.
+		page.on('pageerror', (error) => {
+			if (!/ResizeObserver loop/.test(String(error))) errors.push(String(error));
+		});
+		const refused = await styleViolations(page);
+		await serve(page, element(VIDEO_ID), { csp });
+		await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
+		/** Where the player is; what the controls' root adopts, each sheet by the start of its first rule; and how the bar and its first button are drawn. */
+		const controls = () =>
+			page.evaluate(() => {
+				const player = (document.querySelector('showfm-player') ??
+					document.querySelector('iframe')!.contentDocument!.querySelector('showfm-player'))!;
+				const view = player.ownerDocument.defaultView!;
+				const root = [...player.shadowRoot!.querySelectorAll('*')].find(
+					(node) => node.shadowRoot
+				)!.shadowRoot!;
+				const drawn = (selector: string, properties: string[]) => {
+					const style = view.getComputedStyle(root.querySelector(selector)!);
+					return properties.map((property) => style.getPropertyValue(property)).join(' ');
+				};
+				return {
+					inFrame: player.ownerDocument !== document,
+					sheets: root.adoptedStyleSheets.map(
+						(sheet) => sheet.cssRules[0]?.cssText.slice(0, 40) ?? ''
+					),
+					styles: root.querySelectorAll('style').length,
+					bar: drawn('.bar', ['display', 'column-gap']),
+					button: drawn('.btn', ['width', 'height', 'border-top-left-radius', 'cursor'])
+				};
+			});
+		const before = await controls();
+		expect(before).toMatchObject({ inFrame: false, styles: 0, bar: 'flex 6px' });
+		expect(before.sheets).toHaveLength(1);
+		expect(before.button).toMatch(/^36px 36px \d+px pointer$/);
+		await page.evaluate(async () => {
+			const frame = document.createElement('iframe');
+			frame.style.cssText = 'position:absolute;left:0;top:700px;width:100vw;height:600px;border:0';
+			document.body.append(frame);
+			// A frame's first document is settled a moment after the frame is in the page.
+			await new Promise((done) => setTimeout(done, 100));
+			frame.contentDocument!.body.append(document.querySelector('showfm-player')!);
+		});
+		expect(await controls()).toEqual({ ...before, inFrame: true });
+		await expect(
+			page.frameLocator('iframe').getByRole('button', { name: 'Play', exact: true }).first()
+		).toBeVisible();
+		expect(errors).toEqual([]);
+		expect(await refused()).toEqual([]);
+	});
+}
+
 // ── The Svelte entry, and a page's policy on styles ───────────────────
 // An app's own build of the Svelte source: the player stands in the app's
 // tree (the page, or a shadow root the app made), and the video's stage and

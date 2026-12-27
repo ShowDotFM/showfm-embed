@@ -95,9 +95,10 @@ function drop(root: Root, css: string): void {
 	root.adoptedStyleSheets = root.adoptedStyleSheets.filter((other) => other !== sheet);
 }
 
-/** Gives `root` its CSS again: an element calls it when it has moved to another document. */
+/** Gives `root` its CSS again, and each shadow root inside it its own: an element calls it when it has moved to another document. */
 export function restyle(root: ShadowRoot | null): void {
 	given.get(root!)?.forEach((order, css) => adopt(root!, css, order));
+	root?.querySelectorAll('*').forEach((node) => restyle(node.shadowRoot));
 }
 
 /** The nonce a <style> element is given, or ''. */
