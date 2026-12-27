@@ -1518,6 +1518,43 @@ test('a finger dragged up a text field that runs under the mini-player scrolls t
 	await context.close();
 });
 
+test('an arrow key in a group of radio buttons scrolls the next radio clear of the mini-player', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	// Two radio buttons of one group after the play button: the first clear
+	// of the bar, the second with its foot 20 pixels under the bar's head.
+	await page.evaluate(
+		([top, left]) => {
+			const radios = ['first', 'second'].map((id, index) => {
+				const radio = document.createElement('input');
+				radio.type = 'radio';
+				radio.name = 'choice';
+				radio.id = id;
+				radio.setAttribute('aria-label', id);
+				radio.style.cssText = `position:absolute;top:${index ? top : 300}px;left:${left}px;width:20px;height:20px;margin:0`;
+				return radio;
+			});
+			document
+				.querySelector('showfm-play')!
+				.closest('p')!
+				.after(...radios);
+		},
+		[bar.y, bar.x + bar.width / 2]
+	);
+	expect(await foot(page.locator('#second'))).toBeCloseTo(bar.y + 20, 0);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#first')).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('#second')).toBeFocused();
+	await expect(page.locator('#second')).toBeChecked();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	expect(await foot(page.locator('#second'))).toBeLessThanOrEqual(bar.y);
+});
+
 test('Shift+Tab back to a text field that runs under the mini-player scrolls it clear', async ({
 	page,
 	browserName
