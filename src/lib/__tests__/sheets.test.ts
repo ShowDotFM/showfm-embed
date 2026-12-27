@@ -184,7 +184,8 @@ describe('in the elements’ build, in a browser with constructed sheets', () =>
 
 	it('keeps its sheets in their order among sheets of the page’s own on the same root, which keep their places', async () => {
 		const { addStyles } = await load();
-		const page = (name: string) => Object.assign(new FakeSheet(), { css: name });
+		const page = (name: string) =>
+			Object.assign(new FakeSheet(), { css: name }) as CSSStyleSheet & FakeSheet;
 		// The page's sheet came first.
 		const before = adopting();
 		before.adoptedStyleSheets = [page('PAGE')];
@@ -256,7 +257,9 @@ describe('in the elements’ build, in a browser with constructed sheets', () =>
 		expect(css(shadow)).toEqual(['stage', 'reader', 'host', 'component']);
 		// Each is a sheet the other document's window made, not one of the first's.
 		expect(theirs).toHaveLength(4);
-		expect(shadow.adoptedStyleSheets.every((sheet) => theirs.includes(sheet))).toBe(true);
+		expect(
+			(shadow.adoptedStyleSheets as FakeSheet[]).every((sheet) => theirs.includes(sheet))
+		).toBe(true);
 		expect(made).toHaveLength(4);
 		// The one that stayed keeps its own.
 		expect(css(stays)).toEqual(['host']);

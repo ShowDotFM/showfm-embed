@@ -338,13 +338,15 @@ describe('the README', () => {
 			'The elements have no style attributes in their own markup'
 		);
 		expect(BUILT.flatMap((file) => styleAttributes(read(file)))).toEqual([]);
-		// One place makes a sheet for the elements, and one a <style> element.
-		expect(V1.match(/new CSSStyleSheet\b/g)).toHaveLength(1);
+		// One place makes a sheet for the elements (by the window of the root's
+		// own document), and one a <style> element.
+		expect(V1.match(/new [\w$]+\.defaultView\.CSSStyleSheet\b/g)).toHaveLength(1);
+		expect(V1).not.toMatch(/new CSSStyleSheet\b/);
 		expect(V1.match(/createElement\(["'`]style["'`]\)/g)).toHaveLength(1);
 		for (const file of CHUNKS) {
 			expect([
 				file,
-				/createElement\(["'`]style["'`]\)|new CSSStyleSheet\b/.test(read(`chunks/${file}`))
+				/createElement\(["'`]style["'`]\)|new [\w.]*CSSStyleSheet\b/.test(read(`chunks/${file}`))
 			]).toEqual([file, false]);
 		}
 	});
