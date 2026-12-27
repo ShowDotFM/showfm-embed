@@ -1319,6 +1319,27 @@ for (const key of ['Control', 'Shift', 'Alt']) {
 	});
 }
 
+test('a pointer press on a page that stops every pointerdown at the window is still seen at its mousedown: the field gets it and the page stays', async ({
+	page,
+	browserName
+}) => {
+	// The page's own listener, there before any element of the package is.
+	await page.addInitScript(() =>
+		addEventListener('pointerdown', (event) => event.stopImmediatePropagation(), true)
+	);
+	const bar = await withBar(page, browserName, '');
+	const x = await lowField(page, bar, 20);
+	await aKey(page);
+	await page.mouse.move(x, bar.y - 3);
+	await page.mouse.down();
+	await settled(page);
+	await page.mouse.up();
+	await expect(page.locator('#field')).toBeFocused();
+	expect(await got(page.locator('#field'))).toBe('mousedown mouseup click ');
+	expect(await got(page.locator('#send'))).toBe('');
+	expect(await scrolledTo(page)).toBe(0);
+});
+
 /**
  * After the play button: a label clear of the bar, for a text field 30
  * pixels tall that runs 20 pixels under it. Each records its clicks.
