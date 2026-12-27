@@ -19,10 +19,19 @@ import { defineShowfmEpisodes } from './episodes-element';
 import { defineShowfmPlay } from './play-element';
 import { defineShowfmTranscript } from './transcript-element';
 import { defineShowfmBooking } from './booking-element';
+import { restyle } from './sheets';
 
 // The `element` static only exists in the customElement build (and svelte-check
 // types the component without it), hence the cast and the runtime guard.
 const element = (ShowfmPlayer as unknown as { element?: typeof HTMLElement }).element;
+// A player moved to another document is given its CSS again there: its
+// shadow root has lost the sheets it adopted.
+if (element)
+	(element.prototype as { adoptedCallback?: () => void }).adoptedCallback = function (
+		this: HTMLElement
+	) {
+		restyle(this.shadowRoot);
+	};
 if (element && !customElements.get('showfm-player')) {
 	customElements.define('showfm-player', element);
 }

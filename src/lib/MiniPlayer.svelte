@@ -432,7 +432,9 @@
 			const target = event.composedPath()[0];
 			if (pressing || !(target instanceof Element) || bar.contains(target)) return;
 			try {
-				if (!target.matches(':focus-visible')) return;
+				// A radio button too: an arrow key in a group gives the next one
+				// the focus, and not every browser counts that as a focus with a ring.
+				if (!target.matches(':focus-visible,[type=radio]')) return;
 			} catch {
 				// A browser without the selector: the room at the end is enough.
 				return;

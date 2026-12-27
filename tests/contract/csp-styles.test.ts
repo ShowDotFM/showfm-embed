@@ -1,28 +1,32 @@
 /**
  * The README's "Content Security Policy" section, held to the built files.
  *
- * jsdom applies no policy, so this does not show a browser refusing
- * anything. It holds the facts the section's sentences rest on:
+ * jsdom applies no policy and has no constructed style sheets, so this
+ * does not show a browser refusing anything, and it runs the built files as
+ * a browser without constructed sheets does (tests/browser/csp.spec.ts has
+ * the real policies, in three engines). It holds the facts the section's
+ * sentences rest on:
  *
- * - each built loader adds one <style> element to the page's head, without
- *   the nonce its own script has;
- * - every element keeps its CSS in <style> elements inside its shadow root
- *   (no stylesheet file, no adopted sheet), and none of them carries the
- *   nonce v1.js ran with, although every script v1.js adds does, a chunk
- *   or a language;
- * - the elements' own style attributes are the three the section names,
- *   and no built file sets one from script by name;
+ * - each built loader adds one <style> element to the page's head, with
+ *   the nonce its own script has, and where that element has no sheet the
+ *   document adopts its rules;
+ * - without constructed sheets every element keeps its CSS in <style>
+ *   elements inside its shadow root (no stylesheet file), and each carries
+ *   the nonce v1.js ran with, as every script v1.js adds does, a chunk or
+ *   a language;
+ * - the built files' markup has no style attribute, and no built file sets
+ *   one from script by name;
  * - the hosts, the quoted message and the fallbacks the section speaks of
  *   are the built files' own;
- * - the section names every element, says what to allow, and says of a
- *   nonce what is true. llms.txt says nothing else of one.
+ * - the section names every element, and says of a nonce what is true.
+ *   llms.txt says nothing else of one.
  *
  * A change that breaks one of these changes what a page's policy must
  * allow: change the README's section with it.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { episodePayload } from '../fixtures/episode';
 import { listPage, podcastPayload, sampleEpisodes } from '../fixtures/episodes';
 import {
@@ -128,20 +132,73 @@ afterAll(async () => {
 
 // First, while no element is defined: the loaders run on a page as a consent tool leaves it.
 describe.each(['click-loader.js', 'click-loader-local.js'])('%s', (file) => {
-	it('adds one <style> element to the head, without the nonce its own script has', () => {
+	/** Runs the loader on an empty page and returns the <style> elements it added. */
+	const added = (nonce: string) => {
 		(window as unknown as { showfmEmbedSrc?: string }).showfmEmbedSrc =
 			'https://embed.cdn.media/player/v1.js';
 		const before = new Set(document.head.querySelectorAll('style'));
-		const script = Object.assign(document.createElement('script'), { nonce: 'n0nce' });
-		run(read(file), script);
-		const added = [...document.head.querySelectorAll('style')].filter(
-			(style) => !before.has(style)
-		);
-		expect(added).toHaveLength(1);
-		expect(added[0].textContent).toContain('[data-showfm-facade-ui]');
-		expect(added[0].nonce).toBe('');
-		expect(added[0].hasAttribute('nonce')).toBe(false);
+		run(read(file), Object.assign(document.createElement('script'), { nonce }));
 		delete (window as unknown as { showfmEmbedSrc?: string }).showfmEmbedSrc;
+		return [...document.head.querySelectorAll('style')].filter((style) => !before.has(style));
+	};
+
+	it('adds one <style> element to the head, with the nonce its own script has', () => {
+		const styles = added('n0nce');
+		expect(styles).toHaveLength(1);
+		expect(styles[0].textContent).toContain('[data-showfm-facade-ui]');
+		expect(styles[0].nonce).toBe('n0nce');
+	});
+
+	it('adds it with no nonce when its own script has none', () => {
+		const styles = added('');
+		expect(styles).toHaveLength(1);
+		expect(styles[0].nonce).toBe('');
+		expect(styles[0].hasAttribute('nonce')).toBe(false);
+	});
+
+	describe('in a browser with constructed sheets', () => {
+		/** A stand-in: what the loader uses of a constructed sheet, and no more. */
+		class Sheet {
+			css = '';
+			replaceSync(css: string) {
+				this.css = css;
+			}
+		}
+		const page = globalThis as unknown as { CSSStyleSheet: unknown };
+		const real = page.CSSStyleSheet;
+		const sheet = Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'sheet')!;
+		const adopted = () =>
+			(document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
+
+		beforeEach(() => {
+			page.CSSStyleSheet = Sheet;
+			Object.defineProperty(document, 'adoptedStyleSheets', {
+				configurable: true,
+				writable: true,
+				value: []
+			});
+		});
+		afterEach(() => {
+			page.CSSStyleSheet = real;
+			delete (document as unknown as { adoptedStyleSheets?: unknown }).adoptedStyleSheets;
+			Object.defineProperty(HTMLStyleElement.prototype, 'sheet', sheet);
+		});
+
+		it('the document adopts nothing when the <style> element has its sheet', () => {
+			const [style] = added('');
+			expect(style.sheet).not.toBeNull();
+			expect(adopted()).toEqual([]);
+		});
+
+		it('the document adopts the same rules when the <style> element has none, as one a page refuses has none', () => {
+			Object.defineProperty(HTMLStyleElement.prototype, 'sheet', {
+				configurable: true,
+				get: () => null
+			});
+			const [style] = added('');
+			expect(adopted()).toHaveLength(1);
+			expect(adopted()[0].css).toBe(style.textContent);
+		});
 	});
 
 	it.each(['n0nce', ''])('gives its nonce (%j) to the v1.js it adds', (nonce) => {
@@ -204,7 +261,7 @@ describe('the elements', () => {
 	});
 
 	it.each(Object.keys(ELEMENTS))(
-		'%s keeps its CSS in <style> elements in its shadow root, none with a nonce',
+		'%s keeps its CSS in <style> elements in its shadow root, each with the nonce v1.js ran with',
 		(tag) => {
 			const host = document.querySelector(tag)!;
 			expect(host).not.toBeNull();
@@ -213,13 +270,9 @@ describe('the elements', () => {
 			expect(styles.length).toBeGreaterThan(0);
 			for (const style of styles) {
 				expect(style.textContent!.length).toBeGreaterThan(0);
-				expect(style.nonce).toBe('');
-				expect(style.hasAttribute('nonce')).toBe(false);
+				expect(style.nonce).toBe('n0nce');
 			}
-			for (const root of roots) {
-				expect(root.querySelector('link')).toBeNull();
-				expect(root.adoptedStyleSheets ?? []).toHaveLength(0);
-			}
+			for (const root of roots) expect(root.querySelector('link')).toBeNull();
 		}
 	);
 
@@ -247,20 +300,12 @@ describe('the elements', () => {
 });
 
 describe('the style attributes in the built files', () => {
-	it("are three: the play icon's 2px in v1.js and the skeleton's two widths in the list's chunk", () => {
-		expect(styleAttributes(V1)).toEqual(['margin-left:2px']);
-		for (const file of CHUNKS) {
-			expect([file.replace(/-[\w-]+\.js$/, ''), styleAttributes(read(`chunks/${file}`))]).toEqual([
-				file.replace(/-[\w-]+\.js$/, ''),
-				file.startsWith('episodes-') ? ['width:30%', 'width:85%'] : []
-			]);
-		}
-		for (const file of ['click-loader.js', 'click-loader-local.js']) {
-			expect(styleAttributes(read(file))).toEqual([]);
-		}
+	it('are none', () => {
+		for (const file of BUILT) expect([file, styleAttributes(read(file))]).toEqual([file, []]);
 	});
 
-	it("the list's stylesheet sets the skeleton's two widths too, on the first and the last line", () => {
+	it("the stylesheets set what three of them set: the play icon's 2px and the skeleton's two widths", () => {
+		expect(V1).toContain('.play-glyph{margin-left:2px}');
 		expect(chunk('episodes-')).toContain('.sk-lines .sk:nth-child(1){width:30%}');
 		expect(chunk('episodes-')).toContain('.sk-lines .sk:nth-child(3){width:85%}');
 	});
@@ -280,30 +325,76 @@ describe('the README', () => {
 	});
 
 	it('names every element in its sentence on styles', () => {
-		const styles = SECTION.split('\n').find((line) => line.startsWith('- **Styles.**'))!;
+		const styles = bullet('Styles.');
 		for (const words of new Set(Object.values(ELEMENTS))) expect(styles).toContain(words);
-		expect(styles).toContain('`<style>` elements inside its shadow root');
-		expect(styles).toContain("one `<style>` element to the page's `<head>`");
+		expect(styles).toContain('Each shadow root adopts its CSS as constructed style sheets');
 	});
 
-	it('says what to allow for the styles', () => {
+	it('says the styles need nothing of a policy, and what the built files rest that on', () => {
 		expect(bullet('Styles.')).toContain(
-			"Allow them with `'unsafe-inline'` in `style-src`, or in `style-src-elem` alone."
+			"the elements are drawn under `style-src 'self'` as they are with no policy, and `style-src` needs nothing for them."
 		);
+		expect(bullet('Styles.')).toContain(
+			'The elements have no style attributes in their own markup'
+		);
+		expect(BUILT.flatMap((file) => styleAttributes(read(file)))).toEqual([]);
+		// One place makes a sheet for the elements (by the window of the root's
+		// own document), and one a <style> element.
+		expect(V1.match(/new [\w$]+\.defaultView\.CSSStyleSheet\b/g)).toHaveLength(1);
+		expect(V1).not.toMatch(/new CSSStyleSheet\b/);
+		expect(V1.match(/createElement\(["'`]style["'`]\)/g)).toHaveLength(1);
+		for (const file of CHUNKS) {
+			expect([
+				file,
+				/createElement\(["'`]style["'`]\)|new [\w.]*CSSStyleSheet\b/.test(read(`chunks/${file}`))
+			]).toEqual([file, false]);
+		}
 	});
 
 	it('says of a nonce what is true, in these words', () => {
-		expect(bullet('A nonce')).toBe(
-			"- **A nonce does not cover the styles.** `v1.js` gives the page's nonce to the script files it adds, and the loader gives its own to `v1.js`. The `<style>` elements carry none, so a nonce in `style-src` does not allow them. A browser also ignores `'unsafe-inline'` in a `style-src` that holds a nonce, so adding it there does not bring the styles back."
+		expect(bullet('A browser without constructed style sheets')).toContain(
+			'The `<style>` elements carry the page\'s nonce, so a nonce in `style-src` allows them: the nonce of the `v1.js` script tag, which the loader gives `v1.js` from its own, and without one the nonce of a `<meta property="csp-nonce" nonce="...">` in the page.'
+		);
+		expect(bullet('A browser without constructed style sheets')).toContain(
+			'With no nonce, or under a policy that names none, such a browser refuses the `<style>` elements: the element still loads and works, but it has no styles.'
+		);
+		expect(V1).toContain('meta[property=csp-nonce]');
+	});
+
+	it('names the browsers its build targets that have no constructed sheets', () => {
+		// Constructed sheets: Chrome 73, Edge 79, Firefox 101, Safari 16.4.
+		const targets = /target: \[([^\]]+)\]/.exec(
+			readFileSync(resolve(ROOT, 'vite.cdn.config.ts'), 'utf-8')
+		)![1];
+		expect(targets.replace(/['\s]/g, '')).toBe('chrome87,edge88,firefox78,safari14');
+		expect(bullet('A browser without constructed style sheets')).toContain(
+			'By compatibility data those are Firefox before 101 and Safari before 16.4 (Chrome has them from 73, Edge from 79); none of those versions was run for this.'
 		);
 	});
 
-	it('counts the style attributes the built files have, and says where they are', () => {
-		const count = BUILT.flatMap((file) => styleAttributes(read(file))).length;
-		const word = ['no', 'one', 'two', 'three', 'four', 'five'][count];
-		expect(bullet('Style attributes.')).toContain(
-			`The elements have ${word} style attributes of their own that can then be refused: the 2px that centres the player's play icon, and the widths of the first and the last line of each row in the list's loading skeleton, which the list's stylesheet sets too.`
+	it("says where the loader's rules go, and that only a refused <style> element moves them", () => {
+		expect(bullet("The loader's facades.")).toBe(
+			'- **The loader\'s facades.** The `load="click"` loader adds one `<style>` element to the page\'s `<head>` for its facades, with the nonce of its own tag. A loader allowed by its hash has no nonce to give it. Where the page refuses that element, the document adopts the same rules as a constructed style sheet instead, and the facades are drawn the same. Adopted rules come after every stylesheet of the page, wherever the loader stands in it. A page that does not refuse the `<style>` element adopts nothing. In a browser without constructed style sheets a refused `<style>` element leaves the facades without their styles.'
 		);
+		for (const file of ['click-loader.js', 'click-loader-local.js']) {
+			expect(read(file).match(/new CSSStyleSheet\b/g)).toHaveLength(1);
+			expect(read(file).match(/createElement\(["'`]style["'`]\)/g)).toHaveLength(1);
+		}
+	});
+
+	it('says what the Svelte source does with a refused <style> element, and keeps that out of v1.js', () => {
+		expect(bullet('In Svelte')).toContain(
+			'Where your policy refuses that element, the document (or that shadow root) adopts the same rules as a constructed style sheet instead, after its own stylesheets, and gives them up when the last player that needs them has gone; the browser still reports the refused element.'
+		);
+		// The elements' build defines the name the helper asks for, so what an
+		// app's build does with a refused element is not in v1.js at all (the
+		// helper is there and in no chunk): nothing in v1.js asks whether a
+		// <style> element has its sheet.
+		const source = readFileSync(resolve(ROOT, 'dist/svelte/sheets.js'), 'utf-8');
+		expect(source).toContain("typeof __SHOWFM_ELEMENTS__ !== 'undefined'");
+		expect(source).toMatch(/style\.sheet\b/);
+		for (const file of BUILT) expect(read(file), file).not.toContain('__SHOWFM_ELEMENTS__');
+		expect(V1).not.toMatch(/\.sheet\b/);
 	});
 
 	it("quotes the player's own message, here and wherever else the README quotes it", () => {
@@ -398,15 +489,14 @@ describe('the README', () => {
 		expect(instead).not.toMatch(/book/i);
 	});
 
-	it('speaks of a nonce only for scripts, wherever else it speaks of one', () => {
+	it('speaks of a nonce only for the scripts it adds, wherever else it speaks of one', () => {
 		const outside = README.replace(SECTION, '')
 			.split('\n')
 			.filter((line) => /nonce/i.test(line));
 		expect(outside).toHaveLength(2);
 		for (const line of outside) {
-			expect(line).toContain('The nonce is for that script: the ');
-			expect(line).toContain(
-				'styles need what [Content Security Policy](#content-security-policy) says'
+			expect(line).toMatch(
+				/with the page's CSP nonce\. What a page's policy must allow for the (list|button) is in \[Content Security Policy\]\(#content-security-policy\)\./
 			);
 		}
 	});
@@ -416,8 +506,9 @@ describe('the README', () => {
 		expect(lines).toHaveLength(1);
 		expect(lines[0]).toMatch(/^- Content Security Policy: /);
 		expect(lines[0]).toContain(
-			"A nonce does not cover them: `v1.js` gives the page's nonce to the script files it adds, not to its styles."
+			'is given `<style>` elements instead, with the page\'s nonce: the nonce of the `v1.js` script tag, else of a `<meta property="csp-nonce" nonce="...">` in the page (the way to give it from npm)'
 		);
+		expect(lines[0]).toContain('`style-src` needs nothing for the elements');
 		expect(lines[0]).toContain("the player's and the list's iframes");
 		expect(lines[0]).not.toMatch(/book[^.]*iframe|framed booking/i);
 	});

@@ -13,8 +13,17 @@ import { defineConfig, devices } from '@playwright/test';
  *   layout, focus, dialog and form behaviour, which differs by engine too.
  * - the accessibility spec (aa.spec.ts): where the focus goes, what a status
  *   line says and what a narrow window cuts differ by engine as well.
+ * - the policy spec (csp.spec.ts): what a Content Security Policy refuses,
+ *   and what an engine tells a script of it.
+ *
+ * The "-strict" projects run the accessibility spec and the booking form's
+ * "level AA" group once more in each engine, every page served with the
+ * strictest policy on styles (tests/browser/policy.ts): what those tests
+ * hold of focus rings, edges and colours must hold under a policy too.
  */
-const EVERY_ENGINE = /(video|booking|aa)\.spec\.ts/;
+const EVERY_ENGINE = /(video|booking|aa|csp)\.spec\.ts/;
+// A test's whole title starts with its file's name.
+const UNDER_POLICY = { testMatch: /(aa|booking)\.spec\.ts/, grep: /aa\.spec\.ts|level AA/ };
 
 export default defineConfig({
 	testDir: 'tests/browser',
@@ -24,6 +33,9 @@ export default defineConfig({
 	projects: [
 		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
 		{ name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: EVERY_ENGINE },
-		{ name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: EVERY_ENGINE }
+		{ name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: EVERY_ENGINE },
+		{ name: 'chromium-strict', use: { ...devices['Desktop Chrome'] }, ...UNDER_POLICY },
+		{ name: 'firefox-strict', use: { ...devices['Desktop Firefox'] }, ...UNDER_POLICY },
+		{ name: 'webkit-strict', use: { ...devices['Desktop Safari'] }, ...UNDER_POLICY }
 	]
 });

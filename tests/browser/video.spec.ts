@@ -24,6 +24,17 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { episodePayload } from '../fixtures/episode';
 import { expectNoAxeViolations } from './axe';
+import {
+	NONCE,
+	STRICT,
+	WITH_NONCE,
+	drawn,
+	nonceAttribute,
+	pageHeaders,
+	styleViolations,
+	underPolicies,
+	withoutConstructedSheets
+} from './policy';
 import { VIDEO_FIXTURE } from './video-fixture';
 
 const PAGE_ORIGIN = 'https://host.example.test';
@@ -89,7 +100,7 @@ interface Served {
 async function serve(
 	page: Page,
 	body: string,
-	{ width = 640, apple = false }: { width?: number; apple?: boolean } = {}
+	{ width = 640, apple = false, csp }: { width?: number; apple?: boolean; csp?: string } = {}
 ): Promise<Served> {
 	const served: Served = { requests: [] };
 	if (apple) {
@@ -111,17 +122,15 @@ async function serve(
 				contentType: 'text/javascript'
 			});
 		}
-		const harness = /^\/harness\/([\w.-]+\.js)$/.exec(path);
+		const harness = /^\/(harness|styles-harness)\/([\w.-]+\.(js|css))$/.exec(path);
 		if (harness) {
 			return route.fulfill({
-				body: readFileSync(resolve(VIDEO_FIXTURE, 'harness', harness[1])),
-				contentType: 'text/javascript'
+				body: readFileSync(resolve(VIDEO_FIXTURE, harness[1], harness[2])),
+				contentType: harness[3] === 'css' ? 'text/css' : 'text/javascript'
 			});
 		}
-		return route.fulfill({
-			contentType: 'text/html',
-			body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;width:${width}px;box-sizing:border-box;font-family:sans-serif}</style></head><body>${body}</body></html>`
-		});
+		const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0;padding:16px;width:${width}px;box-sizing:border-box;font-family:sans-serif}</style></head><body>${body}</body></html>`;
+		return route.fulfill({ contentType: 'text/html', headers: pageHeaders(html, csp), body: html });
 	});
 	await page.route(`${API_ORIGIN}/**`, (route) => {
 		const id = new URL(route.request().url()).pathname.split('/').pop()!;
@@ -726,5 +735,364 @@ test.describe('the Svelte entry, fluid', () => {
 		await played(page, 'video', 0.3);
 		expect(served.requests).toContain(`${VIDEO_ORIGIN}/fixture/master.m3u8`);
 		await expectNoAxeViolations(page);
+	});
+});
+
+// ── A page's Content Security Policy on styles (policy.ts) ────────────
+underPolicies('a player with a video', async (page, served) => {
+	await serve(
+		page,
+		element(VIDEO_ID).replace('<script src', `<script${nonceAttribute(served)} src`),
+		{ csp: served.csp }
+	);
+	await expect(media(page, 'video')).toHaveAttribute(
+		'poster',
+		`${VIDEO_ORIGIN}/fixture/poster.jpg`
+	);
+	await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
+});
+
+// ── A player with a video moved to another document ───────────────────
+// A page moves the player into a frame's document, as it would into a
+// Document Picture-in-Picture window. The video's controls are in a shadow
+// root of their own inside the player's, and are given their CSS again
+// where they now are, as the player is.
+for (const [name, csp] of [
+	['no policy', undefined],
+	['a policy that allows no inline style', STRICT]
+] as const) {
+	test(`a player with a video moved into a frame’s document under ${name}: the video’s controls are drawn as they were`, async ({
+		page
+	}) => {
+		const errors: string[] = [];
+		// WebKit's notice of an observer that watches another window's
+		// document is not a throw of the player's.
+		page.on('pageerror', (error) => {
+			if (!/ResizeObserver loop/.test(String(error))) errors.push(String(error));
+		});
+		const refused = await styleViolations(page);
+		await serve(page, element(VIDEO_ID), { csp });
+		await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
+		/** Where the player is; what the controls' root adopts, each sheet by the start of its first rule; and how the bar and its first button are drawn. */
+		const controls = () =>
+			page.evaluate(() => {
+				const player = (document.querySelector('showfm-player') ??
+					document.querySelector('iframe')!.contentDocument!.querySelector('showfm-player'))!;
+				const view = player.ownerDocument.defaultView!;
+				const root = [...player.shadowRoot!.querySelectorAll('*')].find(
+					(node) => node.shadowRoot
+				)!.shadowRoot!;
+				const drawn = (selector: string, properties: string[]) => {
+					const style = view.getComputedStyle(root.querySelector(selector)!);
+					return properties.map((property) => style.getPropertyValue(property)).join(' ');
+				};
+				return {
+					inFrame: player.ownerDocument !== document,
+					sheets: root.adoptedStyleSheets.map(
+						(sheet) => sheet.cssRules[0]?.cssText.slice(0, 40) ?? ''
+					),
+					styles: root.querySelectorAll('style').length,
+					bar: drawn('.bar', ['display', 'column-gap']),
+					button: drawn('.btn', ['width', 'height', 'border-top-left-radius', 'cursor'])
+				};
+			});
+		const before = await controls();
+		expect(before).toMatchObject({ inFrame: false, styles: 0, bar: 'flex 6px' });
+		expect(before.sheets).toHaveLength(1);
+		expect(before.button).toMatch(/^36px 36px \d+px pointer$/);
+		await page.evaluate(async () => {
+			const frame = document.createElement('iframe');
+			frame.style.cssText = 'position:absolute;left:0;top:700px;width:100vw;height:600px;border:0';
+			document.body.append(frame);
+			// A frame's first document is settled a moment after the frame is in the page.
+			await new Promise((done) => setTimeout(done, 100));
+			frame.contentDocument!.body.append(document.querySelector('showfm-player')!);
+		});
+		expect(await controls()).toEqual({ ...before, inFrame: true });
+		await expect(
+			page.frameLocator('iframe').getByRole('button', { name: 'Play', exact: true }).first()
+		).toBeVisible();
+		expect(errors).toEqual([]);
+		expect(await refused()).toEqual([]);
+	});
+}
+
+// ── The Svelte entry, and a page's policy on styles ───────────────────
+// An app's own build of the Svelte source: the player stands in the app's
+// tree (the page, or a shadow root the app made), and the video's stage and
+// the reader's frame each put one <style> element there. The app's build
+// has the components' own CSS in a file (styles-harness.svelte.ts).
+test.describe('the Svelte entry, and a page’s policy on styles', () => {
+	const STAGE = '.video-stage > video';
+	const READER = '.rd[open]';
+
+	/** A page of the app with `players` players, each in the page or in a shadow root the app makes. */
+	async function app(
+		page: Page,
+		{
+			players = 1,
+			csp,
+			head = '',
+			shadow = false,
+			where
+		}: {
+			players?: number;
+			csp?: string;
+			head?: string;
+			shadow?: boolean;
+			/** Built in no document ('loose'), or drawn in the document of a frame of the page. */
+			where?: 'loose' | 'frame';
+		} = {}
+	) {
+		const list = Array.from({ length: players }, () => ({
+			episode: payload(VIDEO_ID),
+			transcript: 'reader',
+			sourceTag: 'listen'
+		}));
+		await serve(
+			page,
+			`${head}<link rel="stylesheet" href="/styles-harness/harness.css">${list
+				.map((_, index) => `<div id="app-${index}"></div>`)
+				.join(
+					''
+				)}${where === 'frame' ? '<iframe></iframe>' : ''}<script>window.showfmHarness=${JSON.stringify(list)};window.showfmHarnessShadow=${shadow};window.showfmHarnessWhere=${JSON.stringify(where ?? null)}</script><script type="module" src="/styles-harness/harness.js"></script>`,
+			{ csp }
+		);
+		if (where) return;
+		await expect(page.locator('.video-stage video')).toHaveCount(players);
+		await expect(page.getByRole('button', { name: 'Play', exact: true }).first()).toBeVisible();
+	}
+
+	async function openReader(page: Page) {
+		await page.getByRole('button', { name: 'Transcript', exact: true }).click();
+		await expect(page.locator('dialog')).toHaveJSProperty('open', true);
+		await expect
+			.poll(() =>
+				page
+					.locator('dialog .rd-tr')
+					.evaluate((host) => host.shadowRoot?.textContent?.includes('Hello there.') ?? false)
+			)
+			.toBe(true);
+	}
+
+	/**
+	 * In the tree the first player stands in (the page, or the app's shadow
+	 * root): the <style> elements the package put there, whether each has
+	 * its sheet and its nonce; and what that root and the document adopt,
+	 * each sheet by its first selector.
+	 */
+	const styles = (page: Page) =>
+		page.evaluate(() => {
+			const root = document.getElementById('app-0')!.shadowRoot ?? document;
+			const first = (sheet: CSSStyleSheet) =>
+				(sheet.cssRules[0] as CSSStyleRule | undefined)?.selectorText ?? '';
+			return {
+				elements: [...root.querySelectorAll<HTMLStyleElement>('style')]
+					.filter((style) => !style.closest('head'))
+					.map((style) => ({ applies: !!style.sheet, nonce: style.nonce })),
+				adopted: [...root.adoptedStyleSheets].map(first),
+				document: [...document.adoptedStyleSheets].map(first)
+			};
+		});
+
+	const remove = (page: Page, index: number) =>
+		page.evaluate(
+			(index) =>
+				(
+					window as unknown as { showfmHarnessRemove: (index: number) => Promise<void> }
+				).showfmHarnessRemove(index),
+			index
+		);
+
+	/** How the first video on the page is laid out by the stage's CSS. */
+	const picture = (page: Page) =>
+		page
+			.locator('.video-stage video')
+			.first()
+			.evaluate((video) => {
+				const box = video.getBoundingClientRect();
+				const style = getComputedStyle(video);
+				return `${style.display} ${style.objectFit} ${Math.round(box.width)}x${Math.round(box.height)}`;
+			});
+
+	test('with no policy the stage’s and the reader’s CSS are <style> elements, and nothing is adopted', async ({
+		page
+	}) => {
+		await app(page);
+		await openReader(page);
+		expect(await styles(page)).toEqual({
+			elements: [
+				{ applies: true, nonce: '' },
+				{ applies: true, nonce: '' }
+			],
+			adopted: [],
+			document: []
+		});
+	});
+
+	test('under a policy that allows no inline style and gives no nonce, the document adopts what was refused and the player is drawn as with no policy', async ({
+		page,
+		context
+	}) => {
+		await app(page);
+		await openReader(page);
+		const strict = await context.newPage();
+		await strict.setViewportSize(page.viewportSize()!);
+		const refused = await styleViolations(strict);
+		await app(strict, { csp: STRICT });
+		await openReader(strict);
+		const state = await styles(strict);
+		expect(state.elements.map((style) => style.applies)).toEqual([false, false]);
+		// The stage's before the reader's, as their <style> elements stand in the tree.
+		expect(state.document).toEqual([STAGE, READER]);
+		expect(await drawn(strict)).toEqual(await drawn(page));
+		// The browser reports the two elements it refused, and nothing else.
+		expect(await refused()).toEqual(['style-src-elem inline', 'style-src-elem inline']);
+		// Closed, the reader's CSS goes; the stage's stays for the player.
+		await strict.keyboard.press('Escape');
+		await expect(strict.locator('dialog')).toHaveCount(0);
+		expect((await styles(strict)).document).toEqual([STAGE]);
+	});
+
+	test('with a nonce in the policy and on <meta property="csp-nonce">, the <style> elements carry it and nothing is refused or adopted', async ({
+		page,
+		context
+	}) => {
+		await app(page);
+		await openReader(page);
+		const strict = await context.newPage();
+		await strict.setViewportSize(page.viewportSize()!);
+		const refused = await styleViolations(strict);
+		await app(strict, {
+			csp: WITH_NONCE,
+			head: `<meta property="csp-nonce" nonce="${NONCE}">`
+		});
+		await openReader(strict);
+		expect(await styles(strict)).toEqual({
+			elements: [
+				{ applies: true, nonce: NONCE },
+				{ applies: true, nonce: NONCE }
+			],
+			adopted: [],
+			document: []
+		});
+		expect(await refused()).toEqual([]);
+		expect(await drawn(strict)).toEqual(await drawn(page));
+	});
+
+	test('two players on a page that refuses inline styles: the document adopts the stage’s CSS once and keeps it until the last player has gone', async ({
+		page,
+		context
+	}) => {
+		const plain = await context.newPage();
+		await plain.setViewportSize(page.viewportSize()!);
+		await app(plain, { players: 2 });
+		await app(page, { players: 2, csp: STRICT });
+		expect((await styles(page)).document).toEqual([STAGE]);
+		expect(await drawn(page)).toEqual(await drawn(plain));
+		const laidOut = await picture(page);
+		expect(laidOut).toContain('block contain');
+		// The first player goes: the second is drawn as it was.
+		await remove(page, 0);
+		await expect(page.locator('.video-stage video')).toHaveCount(1);
+		expect((await styles(page)).document).toEqual([STAGE]);
+		expect(await picture(page)).toBe(laidOut);
+		// The last one goes, and the document is as the app left it.
+		await remove(page, 1);
+		await expect(page.locator('.video-stage video')).toHaveCount(0);
+		expect((await styles(page)).document).toEqual([]);
+	});
+
+	test('in a shadow root the app made: a <style> element with no policy, and under a policy that refuses it that root adopts the CSS, not the document', async ({
+		page,
+		context
+	}) => {
+		await app(page, { shadow: true });
+		expect(await styles(page)).toEqual({
+			elements: [{ applies: true, nonce: '' }],
+			adopted: [],
+			document: []
+		});
+		const strict = await context.newPage();
+		await strict.setViewportSize(page.viewportSize()!);
+		await app(strict, { csp: STRICT, shadow: true });
+		expect(await styles(strict)).toEqual({
+			elements: [{ applies: false, nonce: '' }],
+			adopted: [STAGE],
+			document: []
+		});
+		expect(await drawn(strict)).toEqual(await drawn(page));
+		await remove(strict, 0);
+		expect(
+			await strict.evaluate(
+				() => document.getElementById('app-0')!.shadowRoot!.adoptedStyleSheets.length
+			)
+		).toBe(0);
+	});
+
+	test('a player built outside the page and then put into one that refuses inline styles: the document adopts the stage’s CSS once the player is there', async ({
+		page,
+		context
+	}) => {
+		const plain = await context.newPage();
+		await plain.setViewportSize(page.viewportSize()!);
+		await app(plain);
+		await app(page, { csp: STRICT, where: 'loose' });
+		await page.waitForFunction(() => 'showfmHarnessPlace' in window);
+		// Not in the page yet: nothing is refused, and nothing adopted.
+		await expect(page.locator('.video-stage video')).toHaveCount(0);
+		expect((await styles(page)).document).toEqual([]);
+		await page.evaluate(() =>
+			(window as unknown as { showfmHarnessPlace: () => void }).showfmHarnessPlace()
+		);
+		await expect(page.locator('.video-stage video')).toHaveCount(1);
+		await expect.poll(async () => (await styles(page)).document).toEqual([STAGE]);
+		expect(await picture(page)).toBe(await picture(plain));
+		expect(await picture(page)).toContain('block contain');
+		await remove(page, 0);
+		expect((await styles(page)).document).toEqual([]);
+	});
+
+	test('a player drawn in a frame’s document that refuses inline styles: that document adopts the stage’s CSS in a sheet of its own, and nothing throws', async ({
+		page
+	}) => {
+		const errors: string[] = [];
+		// WebKit says "ResizeObserver loop completed with undelivered
+		// notifications" when an observer of one window watches an element in
+		// another's document. It is a notice, not a throw of the player's.
+		page.on('pageerror', (error) => {
+			if (!/ResizeObserver loop/.test(String(error))) errors.push(String(error));
+		});
+		await app(page, { csp: STRICT, where: 'frame' });
+		await expect(page.frameLocator('iframe').locator('.video-stage video')).toHaveCount(1);
+		const adopted = () =>
+			page.evaluate(() => {
+				const other = document.querySelector('iframe')!.contentDocument!;
+				return {
+					frame: [...other.adoptedStyleSheets].map(
+						(sheet) => (sheet.cssRules[0] as CSSStyleRule | undefined)?.selectorText ?? ''
+					),
+					page: document.adoptedStyleSheets.length,
+					refused: [...other.querySelectorAll<HTMLStyleElement>('.video-stage > style')].map(
+						(style) => !style.sheet
+					)
+				};
+			});
+		expect(await adopted()).toEqual({ frame: [STAGE], page: 0, refused: [true] });
+		expect(errors).toEqual([]);
+		await remove(page, 0);
+		expect((await adopted()).frame).toEqual([]);
+	});
+
+	test('in a browser without constructed sheets and with no nonce, a page that refuses inline styles leaves the stage’s CSS out', async ({
+		page
+	}) => {
+		await withoutConstructedSheets(page);
+		await app(page, { csp: STRICT });
+		// The player is there and can be pressed; the stage's rules are not.
+		expect(await picture(page)).not.toContain('block contain');
+		expect(
+			await page.evaluate(() => [...document.querySelectorAll('.video-stage > style')].length)
+		).toBe(1);
 	});
 });

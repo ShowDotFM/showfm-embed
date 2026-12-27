@@ -15,6 +15,7 @@ import PlayButton from './PlayButton.svelte';
 import MiniPlayer from './MiniPlayer.svelte';
 import buttonStyles from './play-button.css?inline';
 import miniStyles from './mini-player.css?inline';
+import { addStyles } from './sheets';
 
 /**
  * Every attribute the play button reads. `lang` is read for its strings.
@@ -53,9 +54,7 @@ function attach(
 	disconnect?: () => void
 ): (connected: boolean) => void {
 	const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
-	const style = document.createElement('style');
-	style.textContent = css;
-	root.append(style);
+	addStyles(root, css);
 	let app: Record<string, unknown> | null = connect(root);
 	return (connected) => {
 		if (connected && !app) app = connect(root);

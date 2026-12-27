@@ -257,6 +257,76 @@ describe('a transcript facade', () => {
 	});
 });
 
+describe('the facades’ <style> element and a page’s policy', () => {
+	const style = () => document.head.querySelector('style')!;
+	/** A stand-in: what the loader uses of a constructed sheet, and no more. */
+	class Sheet {
+		css = '';
+		replaceSync(css: string) {
+			this.css = css;
+		}
+	}
+	const adopted = () => (document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
+	const real = Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'sheet')!;
+	/** The page is one whose browser has constructed sheets, with `already` adopted. */
+	const withConstructedSheets = (already: Sheet[] = []) => {
+		vi.stubGlobal('CSSStyleSheet', Sheet);
+		Object.defineProperty(document, 'adoptedStyleSheets', {
+			configurable: true,
+			writable: true,
+			value: already
+		});
+	};
+	/** A <style> element the page's policy refuses has no sheet. */
+	const refuse = () =>
+		Object.defineProperty(HTMLStyleElement.prototype, 'sheet', {
+			configurable: true,
+			get: () => null
+		});
+
+	afterEach(() => {
+		delete (document as unknown as { adoptedStyleSheets?: unknown }).adoptedStyleSheets;
+		Object.defineProperty(HTMLStyleElement.prototype, 'sheet', real);
+	});
+
+	it.each([undefined, '', 'host-nonce'])(
+		'gives the element only a non-empty nonce of its own script (%s)',
+		async (nonce) => {
+			const self = document.createElement('script');
+			if (nonce !== undefined) self.nonce = nonce;
+			await runLoader(self);
+			expect(document.head.querySelectorAll('style')).toHaveLength(1);
+			expect(style().nonce).toBe(nonce || '');
+			expect(style().hasAttribute('nonce')).toBe(!!nonce);
+		}
+	);
+
+	it('adopts nothing when the element has its sheet', async () => {
+		withConstructedSheets();
+		await runLoader();
+		expect(style().sheet).not.toBeNull();
+		expect(adopted()).toEqual([]);
+	});
+
+	it('has the document adopt the same rules when the element has no sheet, after what the page adopted', async () => {
+		const pages = new Sheet();
+		withConstructedSheets([pages]);
+		refuse();
+		await runLoader();
+		expect(adopted()).toHaveLength(2);
+		expect(adopted()[0]).toBe(pages);
+		expect(adopted()[1].css).toBe(style().textContent);
+		expect(adopted()[1].css).toContain('[data-showfm-facade-ui]');
+	});
+
+	it('leaves a refused element as it is in a browser without constructed sheets', async () => {
+		refuse();
+		await runLoader();
+		expect(document.head.querySelectorAll('style')).toHaveLength(1);
+		expect('adoptedStyleSheets' in document).toBe(false);
+	});
+});
+
 describe('the press', () => {
 	it.each([undefined, '', 'host-nonce'])(
 		'propagates only a non-empty nonce (%s)',

@@ -13,6 +13,7 @@
  * Versioning: compatible changes update v1.js in place; breaking player
  * changes ship as a new v2 entry.
  */
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { minify } from 'terser';
 import {
@@ -82,6 +83,62 @@ const noHydration: Plugin = {
 			throw new Error('no-hydration: svelte/src/internal/client/dom/hydration.js has changed');
 		}
 		return { code: pinned, map: null };
+	}
+};
+
+/**
+ * Where Svelte puts a component's CSS. Its runtime appends a <style>
+ * element to the component's root (append_styles). Here the CSS goes where
+ * all of an element's CSS goes (src/lib/sheets.ts): a constructed sheet the
+ * shadow root adopts, which a page's Content Security Policy does not
+ * refuse, or in a browser without those the same <style> element with the
+ * page's nonce. A root's CSS must all go one way, because adopted sheets
+ * come after <style> elements in the cascade.
+ *
+ * The build fails unless Svelte's file is, byte for byte, the one this was
+ * written for (SVELTE_CSS_SHA256). After an upgrade of Svelte that changes
+ * it: read the new append_styles, keep this in step, then pin the new hash
+ * (scripts/__tests__/svelte-styles.test.ts says the same before a build does).
+ *
+ * A file that has moved is not found here, so nothing is rewritten and this
+ * says nothing: the build then fails at booking-own-copies, which finds a
+ * copy of sheets.ts in a chunk. Look here first when it does.
+ */
+const SVELTE_CSS = 'svelte/src/internal/client/dom/css.js';
+const SVELTE_CSS_SHA256 = 'eebebf9df494e15bc00acc60a3eba1fac003a2a7047e3cd769862de2eb1fcb36';
+const SVELTE_STYLE_ELEMENT = [
+	"\t\t\tconst style = create_element('style');",
+	'\t\t\tstyle.id = css.hash;',
+	'\t\t\tstyle.textContent = css.code;',
+	'',
+	'\t\t\ttarget.appendChild(style);',
+	'',
+	'\t\t\tif (DEV) {',
+	'\t\t\t\tregister_style(css.hash, style);',
+	'\t\t\t}',
+	''
+].join('\n');
+const SHEETS = fileURLToPath(new URL('./src/lib/sheets.ts', import.meta.url));
+
+const adoptedStyles: Plugin = {
+	name: 'adopted-styles',
+	transform(code, id) {
+		if (!id.split('?')[0].replace(/\\/g, '/').endsWith(`/${SVELTE_CSS}`)) return null;
+		if (
+			createHash('sha256').update(code).digest('hex') !== SVELTE_CSS_SHA256 ||
+			code.split(SVELTE_STYLE_ELEMENT).length !== 2
+		) {
+			throw new Error(`adopted-styles: ${SVELTE_CSS} has changed. Read its append_styles first.`);
+		}
+		return {
+			code:
+				`import { addStyles } from ${JSON.stringify(SHEETS)};\n` +
+				code.replace(
+					SVELTE_STYLE_ELEMENT,
+					'\t\t\taddStyles(target, css.code, 0, false, css.hash);\n'
+				),
+			map: null
+		};
 	}
 };
 
@@ -272,10 +329,14 @@ const classicChunks: Plugin = {
  * minifying, and Rollup may share modules between chunks there.
  */
 const cdnBuild = (inV1: Set<string> | null): UserConfig => ({
+	// Tells sheets.ts that this is the elements' build: every component is in
+	// an element's own shadow root, whose CSS is all adopted.
+	define: { __SHOWFM_ELEMENTS__: 'true' },
 	plugins: [
 		lazyLocales,
 		...(inV1 ? [bookingOwnCopies(inV1), classicChunks, recordBundled('cdn', 'dist/cdn')] : []),
 		noHydration,
+		adoptedStyles,
 		unscopedStyles,
 		svelte({
 			configFile: false,

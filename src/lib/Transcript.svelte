@@ -37,6 +37,7 @@
 	import { safeUrl } from './fallback';
 	import styles from './transcript.css?inline';
 	import readerStyles from './reader.css?inline';
+	import { addStyles } from './sheets';
 	import { pageController, type AudioEntry, type ControllerEpisode } from './controller';
 	import { PLAYER_DEFAULT_API_URL } from './hosts';
 	import { elementGet, episodeEndpoint } from './api';
@@ -596,14 +597,11 @@
 		if (!reader) return;
 		const { dialog, head } = reader;
 		const root = head.shadowRoot ?? head.attachShadow({ mode: 'open' });
-		const style = document.createElement('style');
-		style.textContent = styles;
-		root.append(style);
+		const unstyle = addStyles(root, styles);
 		// The dialog's own layout, in the player's tree (reader.css): a
-		// child of the header's host, which shows only its shadow root.
-		const frame = document.createElement('style');
-		frame.textContent = readerStyles;
-		head.append(frame);
+		// child of the header's host, which shows only its shadow root. It
+		// stands before the player's own styles, after the video stage's.
+		const unframe = addStyles(head, readerStyles, -1);
 		const app = mount(ReaderHead, {
 			target: root,
 			props: {
@@ -631,8 +629,8 @@
 			dialog.removeEventListener('close', closed);
 			page.overflow = overflow;
 			void unmount(app);
-			style.remove();
-			frame.remove();
+			unstyle();
+			unframe();
 		};
 	});
 

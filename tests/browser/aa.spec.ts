@@ -225,6 +225,47 @@ test('the standard player keeps Mute inside its card in a 320 window at every sp
 	expect(await noSidewaysScroll(page)).toBe(true);
 });
 
+test('the standard player with a Transcript button keeps its whole row inside its card in a 320 window at every speed', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await serveTranscript(
+		page,
+		`<showfm-player episode="${TRANSCRIPT_EPISODE_ID}" api="${API_ORIGIN}" transcript="on"></showfm-player>`,
+		{ width: 288 }
+	);
+	const host = page.locator('showfm-player');
+	await expect(host.getByRole('button', { name: 'Transcript' })).toBeVisible();
+	const speed = host.getByRole('button', { name: /^Playback speed/ });
+	const seen: string[] = [];
+	do {
+		seen.push((await speed.textContent())!.trim());
+		// Where the row's controls are, against the row's own room in the card.
+		const row = await host.evaluate((element) => {
+			const row = element.shadowRoot!.querySelector('[part="controls"]')!;
+			const controls = [...row.querySelectorAll('button')].map((button) =>
+				button.getBoundingClientRect()
+			);
+			return {
+				controls: controls.length,
+				narrowest: Math.min(...controls.map((box) => box.width)),
+				right: Math.max(...controls.map((box) => box.right)),
+				room: row.getBoundingClientRect().right
+			};
+		});
+		// Back, Play, Forward, Transcript, the speed and Mute.
+		expect(row.controls, seen.at(-1)).toBe(6);
+		expect(row.right, seen.at(-1)).toBeLessThanOrEqual(row.room + 0.5);
+		expect(row.narrowest, seen.at(-1)).toBeGreaterThanOrEqual(24);
+		for (const name of ['Forward 30 seconds', 'Transcript', 'Mute']) {
+			expect(await shareOnTop(host.getByRole('button', { name, exact: true }))).toBe(1);
+		}
+		await speed.click();
+	} while ((await speed.textContent())!.trim() !== seen[0]);
+	expect(seen).toContain('1.25×');
+	expect(await noSidewaysScroll(page)).toBe(true);
+});
+
 // ── The player that could not load, with the page's own link ──────────
 /**
  * How the sentence of a player that could not load is set: how wide its
@@ -349,10 +390,11 @@ for (const size of ['standard', 'compact'] as const) {
 		expect(await noSidewaysScroll(page)).toBe(true);
 		// The spacing of WCAG 1.4.12: the visitor's own text wins over the height.
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		expect(await uncut(message)).toBe(true);
 		expect(await noSidewaysScroll(page)).toBe(true);
@@ -488,12 +530,14 @@ for (const size of ['standard', 'compact'] as const) {
 		const host = page.locator('showfm-player');
 		const message = host.getByText('This show isn’t available right now.');
 		await expect(message).toBeVisible();
-		// The spacing of WCAG 1.4.12, inside the element, where a page's rule does not reach.
+		// The spacing of WCAG 1.4.12, inside the element, where a page's rule does not reach
+		// (in a sheet the root adopts, which no policy of the page refuses).
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		expect(
 			await page.evaluate(
@@ -944,7 +988,8 @@ test('a focusable region taller than the window keeps its top in view when Tab r
  * element styled `wrapper` is round the slot (after one styled `before`).
  * With `deep` 2 the slot they are given is itself slotted into that
  * component. With `closed` the root is a closed one, which tells the page
- * nothing of what is in it. The styles are set by script.
+ * nothing of what is in it. The styles are set by script, which no policy
+ * refuses.
  */
 async function slotted(
 	page: Page,
@@ -1518,6 +1563,43 @@ test('a finger dragged up a text field that runs under the mini-player scrolls t
 	await context.close();
 });
 
+test('an arrow key in a group of radio buttons scrolls the next radio clear of the mini-player', async ({
+	page,
+	browserName
+}) => {
+	const bar = await withBar(page, browserName, '');
+	// Two radio buttons of one group after the play button: the first clear
+	// of the bar, the second with its foot 20 pixels under the bar's head.
+	await page.evaluate(
+		([top, left]) => {
+			const radios = ['first', 'second'].map((id, index) => {
+				const radio = document.createElement('input');
+				radio.type = 'radio';
+				radio.name = 'choice';
+				radio.id = id;
+				radio.setAttribute('aria-label', id);
+				radio.style.cssText = `position:absolute;top:${index ? top : 300}px;left:${left}px;width:20px;height:20px;margin:0`;
+				return radio;
+			});
+			document
+				.querySelector('showfm-play')!
+				.closest('p')!
+				.after(...radios);
+		},
+		[bar.y, bar.x + bar.width / 2]
+	);
+	expect(await foot(page.locator('#second'))).toBeCloseTo(bar.y + 20, 0);
+	await page.locator('showfm-play [data-play]').focus();
+	await page.keyboard.press('Tab');
+	await expect(page.locator('#first')).toBeFocused();
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('#second')).toBeFocused();
+	await expect(page.locator('#second')).toBeChecked();
+	await settled(page);
+	expect(await scrolledTo(page)).toBe(28);
+	expect(await foot(page.locator('#second'))).toBeLessThanOrEqual(bar.y);
+});
+
 test('Shift+Tab back to a text field that runs under the mini-player scrolls it clear', async ({
 	page,
 	browserName
@@ -1551,18 +1633,25 @@ test('Tab out of a frame the pointer went into scrolls the next stop clear of th
 	// in it, and a button of the page 2 pixels under the frame.
 	const left = bar.x + bar.width / 2 - 150;
 	await page.evaluate(
-		([top, left]) => {
+		async ([top, left]) => {
 			const frame = document.createElement('iframe');
 			frame.id = 'frame';
 			frame.title = 'A form in a frame';
-			frame.srcdoc =
-				'<body style="margin:0"><input aria-label="In the frame" style="width:280px;height:30px;margin:0;box-sizing:border-box">';
+			frame.srcdoc = '<body><input aria-label="In the frame">';
 			frame.style.cssText = `position:absolute;top:${top}px;left:${left}px;width:300px;height:40px;border:0`;
 			const send = document.createElement('button');
 			send.id = 'send';
 			send.textContent = 'Send';
 			send.style.cssText = `position:absolute;top:${top + 42}px;left:${left}px;width:300px;height:30px;margin:0`;
 			document.querySelector('showfm-play')!.closest('p')!.after(frame, send);
+			// The frame's own styles are set as properties, which no policy
+			// refuses: a frame made from `srcdoc` keeps the policy of its page.
+			let field: HTMLInputElement | null | undefined;
+			while (!(field = frame.contentDocument?.querySelector('input'))) {
+				await new Promise(requestAnimationFrame);
+			}
+			frame.contentDocument!.body.style.margin = '0';
+			field.style.cssText = 'width:280px;height:30px;margin:0;box-sizing:border-box';
 		},
 		[bar.y + 20 - 40, left]
 	);
@@ -1709,10 +1798,11 @@ for (const [size, height] of [
 		await expectNoAxeViolations(page);
 		// The spacing of WCAG 1.4.12: still whole, and inside the card.
 		await host.evaluate((element) => {
-			const style = document.createElement('style');
-			style.textContent =
-				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}';
-			element.shadowRoot!.append(style);
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(
+				'*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}'
+			);
+			element.shadowRoot!.adoptedStyleSheets = [...element.shadowRoot!.adoptedStyleSheets, sheet];
 		});
 		const card = (await host.boundingBox())!;
 		for (const line of words) {

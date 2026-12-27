@@ -13,6 +13,7 @@
  * `showfm.load()` runs. Until then the loader's facade, or without the
  * loader the fallback, is what shows.
  */
+import { restyle } from './sheets';
 
 /** What a chunk's mount function gives back: called with false on disconnect, true on reconnect. */
 export type Connection = (connected: boolean) => void;
@@ -99,6 +100,11 @@ export function lazyElement(chunk: () => string | Promise<unknown>, mount: strin
 
 		disconnectedCallback() {
 			this.showfmConnection?.(false);
+		}
+
+		// In another document the shadow root has lost the sheets it adopted.
+		adoptedCallback() {
+			restyle(this.shadowRoot);
 		}
 	};
 }

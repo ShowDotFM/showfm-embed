@@ -295,9 +295,10 @@ describe('collapse, expand and close (focus goes with them)', () => {
 		const broughtBy = <T extends Element>(element: T, keyboard: boolean | 'unknown'): T => {
 			const matches = element.matches.bind(element);
 			element.matches = (selector: string) => {
-				if (selector !== ':focus-visible') return matches(selector);
+				if (!selector.startsWith(':focus-visible')) return matches(selector);
 				if (keyboard === 'unknown') throw new SyntaxError('not a selector here');
-				return keyboard;
+				// The mini-player asks for a radio button in the same selector.
+				return keyboard || matches('[type=radio]');
 			};
 			return element;
 		};
