@@ -947,7 +947,7 @@ test.describe('the Svelte entry, and a page’s policy on styles', () => {
 		expect(state.document).toEqual([STAGE, READER]);
 		expect(await drawn(strict)).toEqual(await drawn(page));
 		// The browser reports the two elements it refused, and nothing else.
-		expect(await refused()).toEqual(['style-src-elem inline', 'style-src-elem inline']);
+		await expect.poll(refused).toEqual(['style-src-elem inline', 'style-src-elem inline']);
 		// Closed, the reader's CSS goes; the stage's stays for the player.
 		await strict.keyboard.press('Escape');
 		await expect(strict.locator('dialog')).toHaveCount(0);

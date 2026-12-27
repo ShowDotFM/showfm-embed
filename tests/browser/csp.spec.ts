@@ -65,6 +65,19 @@ const ready = (page: Page, element: string, inside: string) =>
 		([element, inside]) => !!document.querySelector(element)?.shadowRoot?.querySelector(inside),
 		[element, inside] as const
 	);
+/**
+ * A page with a player, a list and a play button, each with its episodes'
+ * answer. The player is asked for its own Play button: the play button is
+ * named "Play" too until it knows its episode's title, and is ready only
+ * then.
+ */
+const loaded = async (page: Page) => {
+	await expect(
+		page.locator('showfm-player').getByRole('button', { name: 'Play', exact: true })
+	).toBeVisible();
+	await ready(page, 'showfm-episodes', '.row');
+	await ready(page, 'showfm-play', '[data-play]:not([aria-label="Play"])');
+};
 
 // ── Each element, in each state with CSS of its own ───────────────────
 underPolicies('the standard player', async (page, served) => {
@@ -160,9 +173,7 @@ test.describe('a browser without constructed sheets', () => {
 		const all = async (page: Page, csp?: string, head = '') => {
 			await withoutConstructedSheets(page);
 			await serveList(page, body, {}, { csp, head });
-			await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-			await ready(page, 'showfm-episodes', '.row');
-			await ready(page, 'showfm-play', '[data-play]');
+			await loaded(page);
 		};
 		await all(page);
 		const strict = await context.newPage();
@@ -182,7 +193,7 @@ test.describe('a browser without constructed sheets', () => {
 		await playableAudio(page);
 		const button = page.getByRole('button', { name: 'Play', exact: true });
 		await expect(button).toBeVisible();
-		expect((await refused()).length).toBeGreaterThan(0);
+		await expect.poll(async () => (await refused()).length).toBeGreaterThan(0);
 		// The button is the browser's own, not the player's round one.
 		expect(await button.evaluate((element) => getComputedStyle(element).borderRadius)).not.toBe(
 			'50%'
@@ -202,9 +213,7 @@ test('the elements are drawn under `default-src` with no `style-src` as they are
 	const body = player() + list() + `<p>${play()}</p>`;
 	const all = async (page: Page, csp?: string) => {
 		await serveList(page, body, {}, { csp });
-		await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-		await ready(page, 'showfm-episodes', '.row');
-		await ready(page, 'showfm-play', '[data-play]');
+		await loaded(page);
 	};
 	await all(page);
 	const strict = await context.newPage();
@@ -277,7 +286,7 @@ test.describe('the click-to-load facades, and a page’s policy on styles', () =
 		await facades(strict, { csp: STRICT });
 		expect(await drawn(strict)).toEqual(await drawn(page));
 		// The one <style> that was tried is the one thing the browser refused.
-		expect(await refused()).toEqual(['style-src-elem inline']);
+		await expect.poll(refused).toEqual(['style-src-elem inline']);
 		expect(await strict.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
 		// With no policy nothing is adopted: the facade's rules stay where they were.
 		expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
@@ -297,7 +306,7 @@ test.describe('the click-to-load facades, and a page’s policy on styles', () =
 		const refused = await styleViolations(strict);
 		await pressed(strict, { csp: STRICT });
 		expect(await drawn(strict)).toEqual(await drawn(page));
-		expect(await refused()).toEqual(['style-src-elem inline']);
+		await expect.poll(refused).toEqual(['style-src-elem inline']);
 	});
 });
 
@@ -495,34 +504,39 @@ test('a root that also adopts sheets of the page’s own keeps the element’s i
 	test.skip(strictProject(), 'this test reads one page of its own');
 	await serveTranscript(page, readerPlayer, {});
 	await page.getByRole('button', { name: 'Transcript' }).waitFor();
-	/** The root's sheets: the page's by the name it gave them, the element's by their first rule. */
+	/**
+	 * The root's sheets, each by the start of its first rule. The page's own
+	 * two are named by a rule in them ("page-before", "page-after"): a name
+	 * kept on the script's object for a sheet would go with that object,
+	 * which no script holds on to between two readings.
+	 */
 	const sheets = () =>
 		page.evaluate(() =>
 			[...document.querySelector('showfm-player')!.shadowRoot!.adoptedStyleSheets].map(
-				(sheet) =>
-					(sheet as CSSStyleSheet & { mine?: string }).mine ??
-					sheet.cssRules[0]?.cssText.slice(0, 40) ??
-					''
+				(sheet) => sheet.cssRules[0]?.cssText.slice(0, 40) ?? ''
 			)
 		);
+	const ofThePage = (sheet: string) => sheet.startsWith('page-');
 	const own = await sheets();
 	expect(own.length).toBeGreaterThan(1);
 	// One of the page's before the element's, one after.
 	await page.evaluate(() => {
 		const root = document.querySelector('showfm-player')!.shadowRoot!;
-		const [before, after] = ['PAGE before', 'PAGE after'].map((mine) =>
-			Object.assign(new CSSStyleSheet(), { mine })
-		);
+		const [before, after] = ['page-before', 'page-after'].map((name) => {
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync(`${name}{}`);
+			return sheet;
+		});
 		root.adoptedStyleSheets = [before, ...root.adoptedStyleSheets, after];
 	});
 	await page.getByRole('button', { name: 'Transcript' }).click();
 	await expect(page.locator('dialog')).toHaveJSProperty('open', true);
 	const open = await sheets();
 	// The reader's frame stands before the player's own CSS, as its <style> element did.
-	const reader = open.filter((sheet) => !own.includes(sheet) && !sheet.startsWith('PAGE'));
+	const reader = open.filter((sheet) => !own.includes(sheet) && !ofThePage(sheet));
 	expect(reader.length).toBeGreaterThan(0);
 	expect(open.indexOf(reader[0])).toBe(1);
 	expect(open.filter((sheet) => own.includes(sheet))).toEqual(own);
-	expect(open[0]).toBe('PAGE before');
-	expect(open.at(-1)).toBe('PAGE after');
+	expect(open[0]).toMatch(/^page-before\b/);
+	expect(open.at(-1)).toMatch(/^page-after\b/);
 });
