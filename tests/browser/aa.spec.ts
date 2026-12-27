@@ -225,6 +225,47 @@ test('the standard player keeps Mute inside its card in a 320 window at every sp
 	expect(await noSidewaysScroll(page)).toBe(true);
 });
 
+test('the standard player with a Transcript button keeps its whole row inside its card in a 320 window at every speed', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await serveTranscript(
+		page,
+		`<showfm-player episode="${TRANSCRIPT_EPISODE_ID}" api="${API_ORIGIN}" transcript="on"></showfm-player>`,
+		{ width: 288 }
+	);
+	const host = page.locator('showfm-player');
+	await expect(host.getByRole('button', { name: 'Transcript' })).toBeVisible();
+	const speed = host.getByRole('button', { name: /^Playback speed/ });
+	const seen: string[] = [];
+	do {
+		seen.push((await speed.textContent())!.trim());
+		// Where the row's controls are, against the row's own room in the card.
+		const row = await host.evaluate((element) => {
+			const row = element.shadowRoot!.querySelector('[part="controls"]')!;
+			const controls = [...row.querySelectorAll('button')].map((button) =>
+				button.getBoundingClientRect()
+			);
+			return {
+				controls: controls.length,
+				narrowest: Math.min(...controls.map((box) => box.width)),
+				right: Math.max(...controls.map((box) => box.right)),
+				room: row.getBoundingClientRect().right
+			};
+		});
+		// Back, Play, Forward, Transcript, the speed and Mute.
+		expect(row.controls, seen.at(-1)).toBe(6);
+		expect(row.right, seen.at(-1)).toBeLessThanOrEqual(row.room + 0.5);
+		expect(row.narrowest, seen.at(-1)).toBeGreaterThanOrEqual(24);
+		for (const name of ['Forward 30 seconds', 'Transcript', 'Mute']) {
+			expect(await shareOnTop(host.getByRole('button', { name, exact: true }))).toBe(1);
+		}
+		await speed.click();
+	} while ((await speed.textContent())!.trim() !== seen[0]);
+	expect(seen).toContain('1.25×');
+	expect(await noSidewaysScroll(page)).toBe(true);
+});
+
 // ── The player that could not load, with the page's own link ──────────
 /**
  * How the sentence of a player that could not load is set: how wide its

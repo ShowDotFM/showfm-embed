@@ -1689,6 +1689,17 @@
 		.transport .rate-btn {
 			padding: 0 6px;
 		}
+		/* With a Transcript button the row holds one control more. */
+		.transport:has(.tr-btn) {
+			gap: 2px;
+		}
+		.transport:has(.tr-btn) .transport-btn {
+			width: 28px;
+		}
+		.transport:has(.tr-btn) .rate-btn {
+			min-width: 32px;
+			padding: 0 4px;
+		}
 	}
 
 	/* The reader's dialog is styled by reader.css, which the transcript's
