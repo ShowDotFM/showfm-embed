@@ -398,11 +398,58 @@ describe('in an app’s build of the Svelte source, in a browser with constructe
 		expect(css(shadow)).toEqual([]);
 	});
 
-	it('adopts nothing for an element that is not in a document yet: it has no sheet there either', async () => {
+	/** Frames that run when the test says so. */
+	const frames = () => {
+		let waiting: (() => void)[] = [];
+		vi.stubGlobal('requestAnimationFrame', (run: () => void) => waiting.push(run));
+		vi.stubGlobal('cancelAnimationFrame', (id: number) => delete waiting[id - 1]);
+		return Object.assign(
+			() => {
+				const now = waiting;
+				waiting = [];
+				now.forEach((run) => run());
+			},
+			{ waiting: () => waiting.filter(Boolean).length }
+		);
+	};
+
+	it('adopts nothing for an element that is not in a document yet, and looks again when it is in one', async () => {
 		const { addStyles } = await load();
+		const frame = frames();
+		refusing();
 		const loose = document.createElement('div');
-		addStyles(loose, 'stage', -2, true);
+		const remove = addStyles(loose, 'stage', -2, true);
 		expect(loose.querySelectorAll('style')).toHaveLength(1);
+		expect(css(document)).toEqual([]);
+		expect(made).toHaveLength(0);
+		// Still outside: nothing yet.
+		frame();
+		expect(css(document)).toEqual([]);
+		// Put into a page that refuses the element: the document adopts its CSS.
+		document.body.append(loose);
+		frame();
+		expect(css(document)).toEqual(['stage']);
+		remove();
+		expect(css(document)).toEqual([]);
+	});
+
+	it('adopts nothing for a tree that comes into a page that accepts its <style> element, or that has gone before it came', async () => {
+		const { addStyles } = await load();
+		const frame = frames();
+		const accepted = document.createElement('div');
+		addStyles(accepted, 'stage', -2, true);
+		document.body.append(accepted);
+		frame();
+		expect(css(document)).toEqual([]);
+		refusing();
+		const gone = document.createElement('div');
+		const remove = addStyles(gone, 'reader', -1);
+		expect(frame.waiting()).toBe(1);
+		remove();
+		// Nothing is left to look at it again.
+		expect(frame.waiting()).toBe(0);
+		document.body.append(gone);
+		frame();
 		expect(css(document)).toEqual([]);
 		expect(made).toHaveLength(0);
 	});

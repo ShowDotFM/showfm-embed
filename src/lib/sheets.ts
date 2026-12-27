@@ -27,7 +27,8 @@
  * is a <style> element first, because adopted there it would come after
  * every stylesheet of the page or of that root. Only when the page's policy
  * refused the element does the root it is in adopt the CSS, until the last
- * component that needs it has gone. A shadow root a component makes for
+ * component that needs it has gone. A tree that is built outside a document
+ * is looked at once it is in one. A shadow root a component makes for
  * itself adopts its CSS at once, as an element's does.
  */
 
@@ -134,20 +135,34 @@ export function addStyles(
 	style.textContent = css;
 	if (first) parent.prepend(style);
 	else parent.append(style);
+	if (elements || !constructed) return () => style.remove();
 	// A <style> element has its sheet as soon as it is in a document, unless
-	// the page's policy refused it.
-	if (elements || !constructed || style.sheet || !style.isConnected) return () => style.remove();
-	const users = needed.get(root) ?? new Map<string, number>();
-	needed.set(root, users);
-	users.set(css, (users.get(css) ?? 0) + 1);
-	adopt(root, css, order);
-	let there = true;
+	// the page's policy refused it. One that is in none yet is looked at
+	// again at each frame until it is, or has gone.
+	let frame = 0;
+	let undo: (() => void) | undefined;
+	const look = () => {
+		if (!style.isConnected) {
+			frame = requestAnimationFrame(look);
+			return;
+		}
+		if (style.sheet) return;
+		const where = style.getRootNode() as Root;
+		const users = needed.get(where) ?? new Map<string, number>();
+		needed.set(where, users);
+		users.set(css, (users.get(css) ?? 0) + 1);
+		adopt(where, css, order);
+		undo = () => {
+			const left = users.get(css)! - 1;
+			users.set(css, left);
+			if (!left) drop(where, css);
+		};
+	};
+	look();
 	return () => {
+		cancelAnimationFrame(frame);
 		style.remove();
-		if (!there) return;
-		there = false;
-		const left = users.get(css)! - 1;
-		users.set(css, left);
-		if (!left) drop(root, css);
+		undo?.();
+		undo = undefined;
 	};
 }

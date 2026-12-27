@@ -965,6 +965,29 @@ test.describe('the Svelte entry, and a page’s policy on styles', () => {
 		).toBe(0);
 	});
 
+	test('a player built outside the page and then put into one that refuses inline styles: the document adopts the stage’s CSS once the player is there', async ({
+		page,
+		context
+	}) => {
+		const plain = await context.newPage();
+		await plain.setViewportSize(page.viewportSize()!);
+		await app(plain);
+		await app(page, { csp: STRICT, where: 'loose' });
+		await page.waitForFunction(() => 'showfmHarnessPlace' in window);
+		// Not in the page yet: nothing is refused, and nothing adopted.
+		await expect(page.locator('.video-stage video')).toHaveCount(0);
+		expect((await styles(page)).document).toEqual([]);
+		await page.evaluate(() =>
+			(window as unknown as { showfmHarnessPlace: () => void }).showfmHarnessPlace()
+		);
+		await expect(page.locator('.video-stage video')).toHaveCount(1);
+		await expect.poll(async () => (await styles(page)).document).toEqual([STAGE]);
+		expect(await picture(page)).toBe(await picture(plain));
+		expect(await picture(page)).toContain('block contain');
+		await remove(page, 0);
+		expect((await styles(page)).document).toEqual([]);
+	});
+
 	test('a player drawn in a frame’s document that refuses inline styles: that document adopts the stage’s CSS in a sheet of its own, and nothing throws', async ({
 		page
 	}) => {
